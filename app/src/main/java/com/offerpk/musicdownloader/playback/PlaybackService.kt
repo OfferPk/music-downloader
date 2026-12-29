@@ -84,8 +84,9 @@ import java.util.Calendar
  *
  * Android Auto: this is a MediaLibraryService, so the car shows the
  * library itself — one node per section (Songs / Naat / Qawwali,
- * each with All + Recent + Favourites, labels in the phone's
- * English/Urdu) and one node per custom library —
+ * each with All + Recent + Favourites, labels in the app
+ * language the user chose, v4.48 Core 7) and one node per
+ * custom library —
  * and plays from it. Section queues are strictly one category;
  * only a custom library the user assembled may mix. The browse
  * tree serves the same local songs the phone UI plays — playback
@@ -98,6 +99,21 @@ import java.util.Calendar
 // few internal callers, which opt in explicitly.
 @UnstableApi
 class PlaybackService : MediaLibraryService() {
+
+    // App language (v4.48 Core 7): a service gets its own
+    // base context, so the Application wrap never reached
+    // here — Android Auto browse labels, the media
+    // notification and its Stop/Resume actions spoke the
+    // phone language while the app spoke the language
+    // the user chose. Wrap exactly like MainActivity;
+    // Phone returns the base untouched. Language wrap
+    // only — no playback logic changes.
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(
+            com.offerpk.musicdownloader.data
+                .AppLanguageContext.wrap(newBase),
+        )
+    }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var player: ExoPlayer
@@ -4506,8 +4522,9 @@ class PlaybackService : MediaLibraryService() {
     //
     // Root -> Songs / Naat / Qawwali (each: All + Recent +
     // Favourites, strictly that section) / one node per custom
-    // library. Labels come from strings.xml so the car follows
-    // the phone language (English / Urdu).
+    // library. Labels come from strings.xml through the
+    // language-wrapped service context (v4.48 Core 7), so
+    // the car follows the app language the user chose.
     // Song items are the same local MediaItems as the phone UI (their
     // media id is the numeric song id, so the resume logic keeps working).
 

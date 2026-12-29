@@ -22,11 +22,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,7 +80,10 @@ import com.offerpk.musicdownloader.ai.PodcastRecommendation
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.ai.PodcastAutoRecheckBus
+import com.offerpk.musicdownloader.download.PodcastCategoryPlanner
 import com.offerpk.musicdownloader.download.PodcastEpisode
+import com.offerpk.musicdownloader.download.PodcastInterestLedgerStore
 import com.offerpk.musicdownloader.download.PodcastSubscription
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -457,6 +462,11 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                             // window — old 429 backoff ends.
                             GeminiPodcastClient
                                 .clearRateLimit()
+                            // v4.48 Core 2: a saved key
+                            // rechecks auto classify +
+                            // daily pick at once; gates
+                            // decide exactly as before.
+                            PodcastAutoRecheckBus.request()
                             hasKey = true
                             keyText = ""
                             statusRes = R.string.ai_key_saved
@@ -638,6 +648,10 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                     AiPrivacySettings.setPodcastAiAutoNetwork(
                         context, it,
                     )
+                    // Switch on (v4.48 Core 2): look
+                    // again now instead of waiting for
+                    // the next screen open.
+                    if (it) PodcastAutoRecheckBus.request()
                 },
             )
             AiSwitchRow(
@@ -664,6 +678,8 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                     AiPrivacySettings.setAutoNetworkWifiOnly(
                         context, it,
                     )
+                    // Gate loosened (v4.48 Core 2).
+                    if (!it) PodcastAutoRecheckBus.request()
                 },
             )
             Text(
@@ -920,6 +936,24 @@ fun PodcastAiCard(
                 recommendation = null
                 return
             }
+            // v4.48 Core 3: profile from really-played
+            // accrued listening + category interest,
+            // both phone-only. Buffered accrual flushes
+            // first so the pick sees the latest minute
+            // too. Weights rank locally; they never
+            // enter the Gemini summary/prompt.
+            val interestStore =
+                PodcastInterestLedgerStore(context)
+            runCatching { interestStore.flushPending() }
+            val accruedById = runCatching {
+                interestStore.accruedEffectiveMsIfPresent()
+            }.getOrNull()
+            val interestWeights = runCatching {
+                interestStore.weightsIfPresent(
+                    episodes,
+                    System.currentTimeMillis(),
+                )
+            }.getOrNull().orEmpty()
             val history = episodes.map {
                 PodcastHistoryItem(
                     id = it.id,
@@ -928,12 +962,21 @@ fun PodcastAiCard(
                     durationMs = it.durationMs,
                     positionMs = it.positionMs,
                     played = it.played,
+                    // Ledger present + no row = zero
+                    // accrued: seek/mark-played weigh
+                    // nothing. No ledger yet = legacy.
+                    accruedMs = accruedById?.let { map ->
+                        map[it.id] ?: 0L
+                    },
+                    category = PodcastCategoryPlanner
+                        .displayCategory(it),
                 )
             }
             val profile = PodcastAiPolicy.buildProfile(
                 history,
                 subscriptions.map { it.title },
                 state.feedback,
+                categoryInterestWeights = interestWeights,
             )
             // Seen/feedback excluded (v3.75); history itself
             // is the offline candidate pool, never excluded
@@ -1083,6 +1126,84 @@ fun PodcastAiCard(
             AiPrivacySettings.mayAutoFetchPodcastAi(context)
         ) {
             generate()
+        }
+    }
+
+    // v4.48 Core 2 daily-pick recheck: key saved /
+    // auto switch on / Wi-Fi gate loosened (settings
+    // bell) or Wi-Fi coming back re-runs the same
+    // gate check, so a blocked or failed pick does
+    // not wait for the next screen open. A pick that
+    // already exists for today is never regenerated,
+    // and mayAutoFetchPodcastAi decides exactly as
+    // before — a ring bypasses no gate.
+    val recheckState = rememberUpdatedState(
+        Triple(recommendation, autoBlocked, failed),
+    )
+    val recheckLoading = rememberUpdatedState(loading)
+    // Fresh episodes/subscriptions on every recheck,
+    // never the first composition's snapshot.
+    val currentGenerate = rememberUpdatedState {
+        scope.launch { generate() }
+    }
+    fun recheckDailyPick() {
+        val (pick, blocked, hasFailed) = recheckState.value
+        if (pick != null || recheckLoading.value) return
+        if (!blocked && !hasFailed) return
+        if (!AiPrivacySettings
+                .mayAutoFetchPodcastAi(context)
+        ) {
+            return
+        }
+        autoBlocked = false
+        currentGenerate.value()
+    }
+    LaunchedEffect(Unit) {
+        var first = true
+        PodcastAutoRecheckBus.requests.collect {
+            if (first) {
+                first = false
+            } else {
+                recheckDailyPick()
+            }
+        }
+    }
+    DisposableEffect(context) {
+        val manager = context.getSystemService(
+            android.net.ConnectivityManager::class.java,
+        )
+        var lastRecheckAtMs = 0L
+        val callback = object :
+            android.net.ConnectivityManager
+                .NetworkCallback() {
+            override fun onAvailable(
+                network: android.net.Network,
+            ) {
+                maybeRecheck()
+            }
+
+            override fun onCapabilitiesChanged(
+                network: android.net.Network,
+                capabilities:
+                android.net.NetworkCapabilities,
+            ) {
+                maybeRecheck()
+            }
+
+            private fun maybeRecheck() {
+                val now = System.currentTimeMillis()
+                if (now - lastRecheckAtMs < 3_000L) return
+                lastRecheckAtMs = now
+                scope.launch { recheckDailyPick() }
+            }
+        }
+        runCatching {
+            manager?.registerDefaultNetworkCallback(callback)
+        }
+        onDispose {
+            runCatching {
+                manager?.unregisterNetworkCallback(callback)
+            }
         }
     }
 

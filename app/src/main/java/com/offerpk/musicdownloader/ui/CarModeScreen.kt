@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.WarningAmber
@@ -147,6 +148,15 @@ fun CarModeScreen(
      */
     repeatMode: Int = Player.REPEAT_MODE_OFF,
     onCycleRepeat: () -> Unit = {},
+    /**
+     * Shuffle state (v4.48 Core 10): shown, never
+     * hidden — but read-only here, because a Car list
+     * tap always plays the exact order shown
+     * (playExactOrder) whatever this standing choice
+     * says. The card names both truths together so
+     * the driver is never misled either way.
+     */
+    shuffleEnabled: Boolean = false,
     /** One-tap Auto-DJ for the shown section (v3.60). */
     onAutoDj: (List<Song>) -> Unit = {},
     /** Voice control (v2.86): result, ducking start and end. */
@@ -279,6 +289,7 @@ fun CarModeScreen(
             isBuffering = isBuffering,
             repeatMode = repeatMode,
             onCycleRepeat = onCycleRepeat,
+            shuffleEnabled = shuffleEnabled,
         )
     }
 
@@ -920,6 +931,7 @@ private fun CarNowPlayingCard(
     isBuffering: Boolean = false,
     repeatMode: Int = Player.REPEAT_MODE_OFF,
     onCycleRepeat: () -> Unit = {},
+    shuffleEnabled: Boolean = false,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -1213,6 +1225,69 @@ private fun CarNowPlayingCard(
                     onClick = onCycleRepeat,
                     modifier = repeatModifier,
                 ) { repeatContent() }
+            }
+            // Shuffle state (v4.48 Core 10): visible at
+            // a glance, with the exact-order truth
+            // beside it. Read-only on purpose — a Car
+            // list tap plays the order shown whatever
+            // shuffle says (playExactOrder), so a toggle
+            // here would promise a reordering this
+            // screen deliberately never does. One
+            // merged TalkBack stop; the icon is silent.
+            val shuffleStateText = stringResource(
+                if (shuffleEnabled) {
+                    R.string.v448c_car_shuffle_on
+                } else {
+                    R.string.v448c_car_shuffle_off
+                },
+            )
+            val shuffleExactText = stringResource(
+                R.string.v448c_car_shuffle_exact_order,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(
+                        min = CarControlSizes
+                            .MIN_TOUCH_DP.dp,
+                    )
+                    .semantics(mergeDescendants = true) {
+                        contentDescription =
+                            shuffleStateText + ". " +
+                                shuffleExactText
+                        stateDescription =
+                            shuffleStateText
+                    }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement =
+                    Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Shuffle,
+                    contentDescription = null,
+                    modifier = Modifier.size(36.dp),
+                    tint = if (shuffleEnabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme
+                            .onSurfaceVariant
+                    },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = shuffleStateText,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = shuffleExactText,
+                        style = MaterialTheme.typography
+                            .bodyLarge,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
             }
         }
     }

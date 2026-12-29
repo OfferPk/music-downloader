@@ -2,6 +2,8 @@ package com.offerpk.musicdownloader.ai
 
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
+import com.offerpk.musicdownloader.download.PodcastCategory
+import com.offerpk.musicdownloader.download.PodcastCategoryClassifier
 import com.offerpk.musicdownloader.search.SearchResult
 import java.net.HttpURLConnection
 import java.net.URL
@@ -41,6 +43,19 @@ data class PodcastHistoryItem(
     val durationMs: Long,
     val positionMs: Long,
     val played: Boolean,
+
+    /**
+     * Really-played ms from the phone-only interest
+     * ledger (v4.48 Core 3), when a ledger exists.
+     * Non-null is the profile's listening truth: a
+     * seek to the end or a mark-played tap accrues
+     * nothing there, so it weighs nothing here.
+     * Null = no ledger yet (legacy position weight).
+     */
+    val accruedMs: Long? = null,
+
+    /** Podcast-internal category, when known. */
+    val category: PodcastCategory? = null,
 )
 
 enum class PodcastFeedbackAction { SKIP, LISTEN }
@@ -76,6 +91,17 @@ data class PodcastProfile(
     val skippedEpisodes: List<Pair<String, String>> = emptyList(),
     /** v4.29: full-title skipped fingerprint keys. */
     val skippedFingerprints: List<String> = emptyList(),
+
+    /**
+     * Category interest weights (v4.48 Core 3),
+     * decayed minutes from really-played listening.
+     * LOCAL ONLY: they steer the on-phone query
+     * variants and candidate ranking, and are never
+     * put in [summaryForGemini] or any prompt — the
+     * weights themselves never leave the phone.
+     */
+    val categoryInterest: Map<PodcastCategory, Double> =
+        emptyMap(),
 ) {
     val hasHistory: Boolean get() = listenedCount > 0 || topics.isNotEmpty()
     val topTopic: String? get() = topics.firstOrNull()?.first
@@ -83,7 +109,9 @@ data class PodcastProfile(
 
     /**
      * The only thing ever sent to Gemini: an aggregate summary.
-     * No titles of individual episodes, no URLs or ids.
+     * No titles of individual episodes, no URLs or ids,
+     * and never the category interest weights (v4.48
+     * Core 3) — those rank locally only.
      */
     fun summaryForGemini(): String = buildString {
         append("Topics by interest: ")
@@ -321,13 +349,48 @@ object PodcastAiPolicy {
 
     /** How much one history item says "this is my style". */
     fun listenWeight(item: PodcastHistoryItem): Double {
+        val accrued = item.accruedMs
+        if (accrued != null) {
+            // v4.48 Core 3: accrued really-played time
+            // is the truth. Position and the played
+            // flag say nothing here — seeking to the
+            // end or tapping mark-played accrues zero,
+            // so it weighs zero, never a full like.
+            if (accrued <= 0L) return 0.0
+            if (item.durationMs > 0) {
+                val ratio = accrued.toDouble() /
+                    item.durationMs
+                return when {
+                    ratio >= 0.8 -> 5.0
+                    ratio >= 0.5 -> 3.0
+                    ratio >= 0.2 -> 1.5
+                    accrued >= 60_000L -> 0.5
+                    // Heard a little and left: a mild
+                    // dislike (an interruption is also
+                    // possible; the ledger's quick-skip
+                    // penalty already spoke at category
+                    // level, so this never doubles it
+                    // at full strength).
+                    else -> -1.0
+                }
+            }
+            val minutes = accrued / 60_000.0
+            return when {
+                minutes >= 30.0 -> 5.0
+                minutes >= 15.0 -> 3.0
+                minutes >= 5.0 -> 1.5
+                minutes >= 1.0 -> 0.5
+                else -> -1.0
+            }
+        }
         val ratio = if (item.durationMs > 0) {
             item.positionMs.toDouble() / item.durationMs
         } else {
             0.0
         }
         // Play % signals (v3.68): stopped before 20% is a
-        // clear dislike, 80%+ a clear like.
+        // clear dislike, 80%+ a clear like. Legacy path
+        // only, until an interest ledger exists.
         return when {
             item.played || ratio >= 0.8 -> 5.0
             ratio >= 0.5 -> 3.0
@@ -337,10 +400,29 @@ object PodcastAiPolicy {
         }
     }
 
+    /**
+     * Finished, truthfully (v4.48 Core 3): with a
+     * ledger, only really-played time near the full
+     * duration counts — mark-played alone never
+     * completes an episode in the profile.
+     */
+    fun isCompleted(item: PodcastHistoryItem): Boolean {
+        val accrued = item.accruedMs
+        if (accrued != null) {
+            return item.durationMs > 0 &&
+                accrued >= item.durationMs * 0.85
+        }
+        return item.played ||
+            (item.durationMs > 0 &&
+                item.positionMs >= item.durationMs * 0.85)
+    }
+
     fun buildProfile(
         history: List<PodcastHistoryItem>,
         subscriptionTitles: List<String>,
         feedback: List<PodcastFeedback>,
+        categoryInterestWeights:
+        Map<PodcastCategory, Double> = emptyMap(),
     ): PodcastProfile {
         val topics = mutableMapOf<String, Double>()
         // v4.24: channels aggregate on the canonical key
@@ -382,10 +464,7 @@ object PodcastAiPolicy {
                         (item.durationMs / 60_000L).toInt().coerceAtLeast(1)
                 }
             }
-            if (item.played ||
-                (item.durationMs > 0 &&
-                    item.positionMs >= item.durationMs * 0.85)
-            ) {
+            if (isCompleted(item)) {
                 completed++
             }
             topicsIn("${item.title} ${item.channel}").forEach {
@@ -461,13 +540,116 @@ object PodcastAiPolicy {
                 .map { feedbackFingerprint(it) }
                 .filter { it != "|" }
                 .distinct(),
+            // Local-only interest (v4.48 Core 3):
+            // sanitised copy, never sent to Gemini.
+            categoryInterest = categoryInterestWeights
+                .filterValues { it > 0.0 && it.isFinite() },
         )
+    }
+
+    // ---- Category interest, local only (v4.48 Core 3) ----
+    // The daily pick evolves with what Chief really
+    // listens to: interest weights steer the on-phone
+    // query wording and candidate ranking. The
+    // weights, their order and their size never enter
+    // a Gemini prompt (summaryForGemini has no field
+    // for them) and never leave the phone.
+
+    /** Interest share a category needs to steer a query. */
+    const val INTEREST_QUERY_MIN_SHARE = 0.35
+
+    /** Ranking bonus at a 100% interest share. */
+    const val INTEREST_RANK_BONUS = 8.0
+
+    /** Local search words per podcast-internal field. */
+    private val CATEGORY_QUERY_WORDS =
+        mapOf(
+            PodcastCategory.ISP to
+                "internet fiber router",
+            PodcastCategory.BUSINESS to "business",
+            PodcastCategory.NEWS to
+                "news current affairs",
+            PodcastCategory.MUSIC to "music",
+            PodcastCategory.PODCAST to "podcast",
+            // OTHERS says nothing searchable.
+        )
+
+    /**
+     * The field Chief's real listening favours, when
+     * it holds at least [INTEREST_QUERY_MIN_SHARE] of
+     * all interest. Null when listening is spread out
+     * or absent — the pick then evolves by topic and
+     * channel exactly as before.
+     */
+    fun topInterestCategory(
+        weights: Map<PodcastCategory, Double>,
+    ): PodcastCategory? {
+        val clean = weights.filterValues {
+            it > 0.0 && it.isFinite()
+        }
+        val total = clean.values.sum()
+        if (total <= 0.0) return null
+        val top = clean.maxByOrNull { it.value }
+            ?: return null
+        return top.key.takeIf {
+            top.value / total >= INTEREST_QUERY_MIN_SHARE &&
+                it in CATEGORY_QUERY_WORDS
+        }
+    }
+
+    /**
+     * Local ranking bonus for one candidate in
+     * [category]: its interest share scaled to
+     * [INTEREST_RANK_BONUS]. No interest recorded =
+     * no bonus and no penalty — unknown fields are
+     * never punished for being new.
+     */
+    fun interestBonus(
+        category: PodcastCategory,
+        weights: Map<PodcastCategory, Double>,
+    ): Double {
+        val total = weights.values
+            .filter { it > 0.0 && it.isFinite() }.sum()
+        if (total <= 0.0) return 0.0
+        val share = (weights[category] ?: 0.0)
+            .takeIf { it > 0.0 && it.isFinite() }
+            ?.div(total) ?: 0.0
+        return share * INTEREST_RANK_BONUS
+    }
+
+    /**
+     * Interest-steered local query (v4.48 Core 3):
+     * the favoured field's words lead, podcast
+     * evidence stays in the wording, and the topic
+     * still rides along. Null when no field favours
+     * strongly enough to steer.
+     */
+    fun interestQuery(profile: PodcastProfile): String? {
+        val category = topInterestCategory(
+            profile.categoryInterest,
+        ) ?: return null
+        val words = CATEGORY_QUERY_WORDS[category]
+            ?: return null
+        val topic = profile.topTopic
+        return if (topic != null &&
+            topic !in words
+        ) {
+            "$words $topic podcast"
+        } else {
+            "$words podcast Urdu English"
+        }
     }
 
     /** Local query when Gemini is absent/offline/fails. */
     fun localQuery(profile: PodcastProfile): String {
         val topic = profile.topTopic
         val channel = profile.topChannel
+        // v4.48 Core 3: a strongly favoured field
+        // (real listening) steers the local query;
+        // topic+channel wording stays the fallback
+        // and a variant, so nothing that worked is
+        // lost when interest is spread out.
+        interestQuery(profile)?.let { return it }
         return when {
             topic != null && channel != null ->
                 "$topic podcast $channel"
@@ -494,6 +676,10 @@ object PodcastAiPolicy {
         val candidates = listOfNotNull(
             primary.trim().takeIf { it.isNotBlank() },
             localQuery(profile),
+            // Interest wording as its own variant too
+            // (v4.48 Core 3), in case a Gemini query
+            // led and returned nothing usable.
+            interestQuery(profile),
             topic?.let { "$it podcast Urdu English" },
             channel?.let { "$it podcast" },
             "popular podcast Urdu English",
@@ -720,6 +906,15 @@ object PodcastAiPolicy {
             if (hasStrongPodcastWord(result.title, result.artist)) {
                 value += 2.0
             }
+            // v4.48 Core 3: real-listening interest
+            // ranks locally; the weights never left
+            // the phone to earn this bonus.
+            value += interestBonus(
+                PodcastCategoryClassifier.classify(
+                    result.title, result.artist,
+                ),
+                profile.categoryInterest,
+            )
             return value
         }
         val ranked = candidates
@@ -799,12 +994,28 @@ object PodcastAiPolicy {
                 }
             val minutes = item.durationMs / 60_000.0
             value -= abs(minutes - profile.preferredMinutes) / 60.0
+            // v4.48 Core 3: same local interest bonus
+            // offline; the episode's own category wins
+            // over a title guess when it is known.
+            value += interestBonus(
+                item.category
+                    ?: PodcastCategoryClassifier.classify(
+                        item.title, item.channel,
+                    ),
+                profile.categoryInterest,
+            )
             return value
         }
         return episodes
             .filter { item ->
+                // v4.48 Core 3: heard-ness from accrued
+                // listening when a ledger exists — an
+                // episode seeked through or marked
+                // played is still unheard and may pick;
+                // one really heard past 20% may not.
                 val ratio = if (item.durationMs > 0) {
-                    item.positionMs.toDouble() / item.durationMs
+                    (item.accruedMs ?: item.positionMs)
+                        .toDouble() / item.durationMs
                 } else {
                     0.0
                 }
@@ -814,7 +1025,8 @@ object PodcastAiPolicy {
                         profile.skippedEpisodes,
                         profile.skippedFingerprints,
                     ) &&
-                    !item.played && ratio < 0.2 &&
+                    (item.accruedMs != null || !item.played) &&
+                    ratio < 0.2 &&
                     item.durationMs >= MIN_OFFLINE_SEC * 1000L &&
                     // v4.23: offline gate = online gate — a
                     // live stream or >6h compilation the
@@ -1210,6 +1422,23 @@ enum class GeminiKeyStatus {
 enum class GeminiGenerateOutcome {
     OK, INVALID_KEY, RATE_LIMITED, MODEL_NOT_FOUND,
     NETWORK, DEADLINE, EMPTY, BACKOFF,
+
+    /**
+     * Answer cut off at the output-token cap
+     * (finishReason MAX_TOKENS, v4.48 Core 1): any
+     * text that arrived may be partial — classify
+     * parses what it can and the omitted rows retry
+     * bounded — but the outcome never claims a
+     * clean OK or a malformed answer.
+     */
+    TRUNCATED,
+
+    /**
+     * Gemini refused the prompt/answer on safety
+     * grounds (blockReason / SAFETY finishReason,
+     * v4.48 Core 1), distinct from an empty answer.
+     */
+    BLOCKED,
 }
 
 object GeminiGeneratePolicy {
@@ -1261,6 +1490,83 @@ object GeminiGeneratePolicy {
      */
     fun testKeyAllowed(untilMs: Long, nowMs: Long): Boolean =
         !inBackoff(untilMs, nowMs)
+
+    /**
+     * Outcome truth from the candidate's finishReason
+     * (v4.48 Core 1). Before, finishReason was never
+     * read: a MAX_TOKENS cut-off read as a clean OK
+     * (or, when nothing parsed, a malformed answer),
+     * and a safety block with no candidates left the
+     * PREVIOUS call's outcome standing as this call's
+     * reason. Now every 200 answer names its own end:
+     * truncated stays truncated even when partial text
+     * arrived, safety ends are blocked, blank text is
+     * empty, anything else with text is OK.
+     */
+    fun finishOutcome(
+        finishReason: String?,
+        blockReason: String?,
+        hasText: Boolean,
+    ): GeminiGenerateOutcome = when {
+        finishReason == "MAX_TOKENS" ->
+            GeminiGenerateOutcome.TRUNCATED
+        finishReason in BLOCKED_FINISH_REASONS ||
+            !blockReason.isNullOrBlank() ->
+            GeminiGenerateOutcome.BLOCKED
+        !hasText -> GeminiGenerateOutcome.EMPTY
+        else -> GeminiGenerateOutcome.OK
+    }
+
+    private val BLOCKED_FINISH_REASONS = setOf(
+        "SAFETY", "RECITATION", "BLOCKLIST",
+        "PROHIBITED_CONTENT", "SPII",
+    )
+
+    /**
+     * The exact generateContent body. [thinkingBudget]
+     * null leaves the model default (plan/song calls
+     * unchanged); classify passes 0 (v4.48 Core 1) —
+     * on gemini-2.5-flash thinking tokens spend from
+     * the same maxOutputTokens budget, so a thinking
+     * classify could burn its 1024 tokens reasoning
+     * and return a truncated JSON array. Category
+     * judging needs no reasoning chain; the whole
+     * budget belongs to the answer.
+     */
+    fun buildGenerateBody(
+        prompt: String,
+        maxOutputTokens: Int,
+        temperature: Double,
+        thinkingBudget: Int?,
+    ): String {
+        val config = JSONObject()
+            .put("temperature", temperature)
+            .put("maxOutputTokens", maxOutputTokens)
+            .put("responseMimeType", "application/json")
+        if (thinkingBudget != null) {
+            config.put(
+                "thinkingConfig",
+                JSONObject().put(
+                    "thinkingBudget",
+                    thinkingBudget.coerceAtLeast(0),
+                ),
+            )
+        }
+        return JSONObject()
+            .put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(
+                            JSONObject().put("text", prompt),
+                        ),
+                    ),
+                ),
+            )
+            .put("generationConfig", config)
+            .toString()
+    }
 }
 
 /**
@@ -1443,15 +1749,26 @@ object GeminiPodcastClient {
         // 20 strict-JSON answers need more room than a
         // one-line plan; truncation would read as a
         // malformed answer and waste the call.
-        maxOutputTokens = 1024,
+        maxOutputTokens = CLASSIFY_MAX_OUTPUT_TOKENS,
         temperature = 0.1,
+        // v4.48 Core 1: thinking off for classify, so
+        // the output budget is spent on the answer,
+        // never on a reasoning chain that truncates it.
+        thinkingBudget = CLASSIFY_THINKING_BUDGET,
     )
+
+    /** Classify output budget (20 strict-JSON rows). */
+    const val CLASSIFY_MAX_OUTPUT_TOKENS = 1024
+
+    /** Classify thinking budget: none (v4.48 Core 1). */
+    const val CLASSIFY_THINKING_BUDGET = 0
 
     private suspend fun generateText(
         apiKey: String,
         prompt: String,
         maxOutputTokens: Int = 256,
         temperature: Double = 0.4,
+        thinkingBudget: Int? = null,
     ): String? = callGate.withLock {
         withContext(Dispatchers.IO) {
         val key = apiKey.trim()
@@ -1545,22 +1862,39 @@ object GeminiPodcastClient {
                 return@withContext null
             }
             val root = JSONObject(String(bytes, Charsets.UTF_8))
-            val parts = root.optJSONArray("candidates")
+            val candidate = root.optJSONArray("candidates")
                 ?.optJSONObject(0)
+            val parts = candidate
                 ?.optJSONObject("content")
                 ?.optJSONArray("parts")
-                ?: return@withContext null
             val text = buildString {
-                for (i in 0 until parts.length()) {
-                    append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                if (parts != null) {
+                    for (i in 0 until parts.length()) {
+                        append(
+                            parts.optJSONObject(i)
+                                ?.optString("text").orEmpty(),
+                        )
+                    }
                 }
             }
             val result = text.takeIf { it.isNotBlank() }
-            lastGenerateOutcome = if (result != null) {
-                GeminiGenerateOutcome.OK
-            } else {
-                GeminiGenerateOutcome.EMPTY
-            }
+            // v4.48 Core 1: this call names its own end
+            // (finishReason/blockReason) — a truncated
+            // or blocked answer never inherits the
+            // previous call's outcome, and partial text
+            // still returns so classify can parse the
+            // rows that did arrive.
+            lastGenerateOutcome = GeminiGeneratePolicy
+                .finishOutcome(
+                    finishReason = candidate
+                        ?.optString("finishReason")
+                        ?.takeIf { it.isNotBlank() },
+                    blockReason = root
+                        .optJSONObject("promptFeedback")
+                        ?.optString("blockReason")
+                        ?.takeIf { it.isNotBlank() },
+                    hasText = result != null,
+                )
             result
         } catch (e: CancellationException) {
             throw e
@@ -1571,5 +1905,5 @@ object GeminiPodcastClient {
             connection?.disconnect()
         }
         }
-    }
 }
+    }

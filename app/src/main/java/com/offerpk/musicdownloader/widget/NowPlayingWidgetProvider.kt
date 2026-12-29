@@ -316,6 +316,16 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 )
                 views.setViewVisibility(R.id.widget_play, View.VISIBLE)
                 views.setViewVisibility(R.id.widget_pause, View.GONE)
+                // Empty-face names (v4.48 Core 9): plain
+                // Play (nothing to resume) and No next
+                // track on the disabled Next — a previous
+                // live face's Resume / Next description
+                // must never linger here.
+                setDescription(
+                    views, R.id.widget_play,
+                    localized.getString(R.string.widget_play),
+                )
+                setNextFace(views, localized, hasNext = false)
                 setPreviousFace(views, localized, hasPrevious = true)
                 setControlEnabled(views, R.id.widget_play, false)
                 setControlEnabled(views, R.id.widget_previous, false)
@@ -410,10 +420,24 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                     },
                 ),
             )
+            // Resume truth (v4.48 Core 9): this play face
+            // sits over a live paused session and the tap
+            // continues it, so it names Resume — plain
+            // Play is only the empty face above.
             setDescription(
                 views,
                 R.id.widget_play,
-                localized.getString(R.string.widget_play),
+                localized.getString(
+                    when (
+                        NowPlayingWidgetPolicy
+                            .playLabel(state)
+                    ) {
+                        WidgetPlayLabel.RESUME ->
+                            R.string.v448c_widget_resume
+                        WidgetPlayLabel.PLAY ->
+                            R.string.widget_play
+                    },
+                ),
             )
             setControlEnabled(views, R.id.widget_play, true)
             setControlEnabled(views, R.id.widget_pause, true)
@@ -422,6 +446,10 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             // icon/label say restart then, never Previous.
             setPreviousFace(views, localized, state.hasPrevious)
             setControlEnabled(views, R.id.widget_previous, true)
+            // Disabled Next names itself truthfully
+            // (v4.48 Core 9): No next track, never the
+            // plain Next track of a dead button.
+            setNextFace(views, localized, state.hasNext)
             setControlEnabled(views, R.id.widget_next, state.hasNext)
 
             val summaryTitle = state.title.ifBlank {
@@ -507,6 +535,35 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                         R.string.widget_restart_track
                     } else {
                         R.string.widget_previous
+                    },
+                ),
+            )
+        }
+
+        /**
+         * Next button name (v4.48 Core 9): Next track
+         * only when a next track exists; otherwise the
+         * disabled button says No next track. Dynamic
+         * description needs API 31, older versions keep
+         * the layout's static label, as with Previous.
+         */
+        private fun setNextFace(
+            views: RemoteViews,
+            localized: Context,
+            hasNext: Boolean,
+        ) {
+            setDescription(
+                views,
+                R.id.widget_next,
+                localized.getString(
+                    when (
+                        NowPlayingWidgetPolicy
+                            .nextLabel(hasNext)
+                    ) {
+                        WidgetNextLabel.NEXT ->
+                            R.string.widget_next
+                        WidgetNextLabel.NO_NEXT ->
+                            R.string.v448c_widget_no_next
                     },
                 ),
             )

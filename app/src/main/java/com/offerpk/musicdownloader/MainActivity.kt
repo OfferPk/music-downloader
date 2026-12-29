@@ -1719,6 +1719,10 @@ private fun MainScreen(
                 onCycleRepeat = {
                     playerViewModel.cycleRepeatMode()
                 },
+                // Shuffle state (v4.48 Core 10): shown in
+                // Car Mode with the exact-order truth;
+                // the standing choice itself is unchanged.
+                shuffleEnabled = shuffleEnabled,
                 onAutoDj = { pool ->
                     playerViewModel.startAutoDjFromPool(pool)
                 },
@@ -1816,6 +1820,12 @@ private fun MainScreen(
                     playerViewModel.stopPreview()
                     searchViewModel.clearPreviewSession()
                 },
+                // Buffering truth (v4.48 Core 8): the
+                // same playback state Car Mode and the
+                // Mini Player already read.
+                isBuffering = com.offerpk.musicdownloader
+                    .playback.PlayIntentPolicy
+                    .isBuffering(playbackStateNow),
                 errorMessage = previewError,
                 isRecovering = previewRecovering,
                 onRetry = { searchViewModel.retryPreview() },

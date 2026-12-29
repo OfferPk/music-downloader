@@ -705,7 +705,7 @@ class AsalGapsV447SliceBTest {
             )
         }
         assertEquals(
-            8, PodcastCategoryClassifyFailure.entries.size,
+            9, PodcastCategoryClassifyFailure.entries.size,
         )
     }
 

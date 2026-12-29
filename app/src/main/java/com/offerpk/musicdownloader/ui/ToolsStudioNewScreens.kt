@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -453,19 +454,32 @@ fun WorldRadioEntryCard(
     modifier: Modifier = Modifier,
 ) {
     val title = stringResource(R.string.tools_radio_title)
+    val subtitle = stringResource(R.string.radio_entry_sub)
     Card(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .clickable(role = Role.Button) { onClick() }
-            .semantics { contentDescription = title },
+            // One TalkBack stop (v4.48 Enh4): title and
+            // subtitle speak together as the button's
+            // name; the emoji and chevron below are
+            // decoration and stay silent instead of
+            // adding their own stops ("radio emoji",
+            // "greater-than") on the way through.
+            .semantics(mergeDescendants = true) {
+                contentDescription = title + ". " + subtitle
+            },
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(text = "📻", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = "📻",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -474,7 +488,7 @@ fun WorldRadioEntryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = stringResource(R.string.radio_entry_sub),
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -490,6 +504,7 @@ fun WorldRadioEntryCard(
                     "›"
                 },
                 style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.clearAndSetSemantics {},
             )
         }
     }

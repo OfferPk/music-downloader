@@ -369,6 +369,46 @@ object DownloadQueueUx {
         }
     }
 
+    // ---- Playlist entry cap (v4.48 Core 5) ----
+
+    /**
+     * Most distinct playlist entries one share takes.
+     * Entries past it are refused and COUNTED in the
+     * summary — the old silent take(2000) dropped the
+     * remainder without a word, so a 2,500-song
+     * playlist reported itself as 2,000.
+     */
+    const val MAX_PLAYLIST_ENTRIES = 2000
+
+    /** Kept entries plus the exact refused remainder. */
+    data class PlaylistCapResult<T>(
+        val kept: List<T>,
+        /** Distinct entries the playlist really had. */
+        val totalDistinct: Int,
+        /** Distinct entries past the cap, not taken. */
+        val refusedBeyondCap: Int,
+    )
+
+    /**
+     * Cap already-distinct [entries] at [cap] (v4.48):
+     * the first [cap] in playlist order are kept,
+     * every later distinct entry is counted refused —
+     * never silently cut, and the count is what the
+     * summary names. A non-positive cap refuses all
+     * (counted), never crashes.
+     */
+    fun <T> capPlaylistEntries(
+        entries: List<T>,
+        cap: Int = MAX_PLAYLIST_ENTRIES,
+    ): PlaylistCapResult<T> {
+        val kept = entries.take(cap.coerceAtLeast(0))
+        return PlaylistCapResult(
+            kept = kept,
+            totalDistinct = entries.size,
+            refusedBeyondCap = entries.size - kept.size,
+        )
+    }
+
     // ---- Pending-downloads persistence format ----
     // One job per line: "owner|CATEGORY|url" (category may be
     // empty). The legacy "owner|url" line still decodes, so an
@@ -643,28 +683,44 @@ object DownloadQueueUx {
      * Blank URLs are dropped and owner+URL duplicates collapse to
      * one line, so a job can never restore twice.
      */
-    fun encodePending(jobs: List<PendingJob>): String {
+    fun encodePending(jobs: List<PendingJob>): String =
         // v4.02 pair identity, same rule as held: same link as
         // Songs and Naat (or two option snapshots) is two jobs
         // and both survive process death. Only compatible
         // copies collapse, known category/options winning.
+        mergeCompatibleCopies(jobs)
+            .joinToString("\n") { encodeLine(it) }
+
+    /**
+     * Compatible copies collapsed, order kept (v4.48
+     * Enh 2): the mirror encode used to scan the whole
+     * kept list for every job — O(n²) on the main
+     * thread at queue-cap sizes, jank on every mirror
+     * write. Compatible copies must share owner+link,
+     * so candidates live in one bucket per owner+link
+     * and only that bucket is searched, in kept order:
+     * the first compatible copy found is exactly the
+     * one the full scan found, merges (grant-wins,
+     * held truth, retry truth) are unchanged, and no
+     * job is dropped to buy the speed — the queue cap
+     * stays where it was.
+     */
+    private fun mergeCompatibleCopies(
+        jobs: List<PendingJob>,
+    ): List<PendingJob> {
         val kept = mutableListOf<PendingJob>()
+        val buckets =
+            HashMap<Pair<String, String>, MutableList<Int>>()
         for (job in jobs) {
             if (!isPersistable(job)) continue
-            val index = kept.indexOfFirst { other ->
-                other.owner == job.owner && other.url == job.url &&
-                    (other.category == null || job.category == null ||
-                        other.category == job.category) &&
-                    (other.options == null || job.options == null ||
-                        other.options == job.options) &&
-                    // Never cross-pair halves from two copies.
-                    !(other.category != null && other.options == null &&
-                        job.category == null && job.options != null) &&
-                    !(job.category != null && job.options == null &&
-                        other.category == null &&
-                        other.options != null)
+            val bucket = buckets.getOrPut(job.owner to job.url) {
+                mutableListOf()
             }
-            if (index < 0) {
+            val index = bucket.firstOrNull { candidate ->
+                compatibleCopies(kept[candidate], job)
+            }
+            if (index == null) {
+                bucket.add(kept.size)
                 kept.add(job)
             } else {
                 // v4.32 override-wins merge; score no
@@ -673,7 +729,7 @@ object DownloadQueueUx {
                 kept[index] = mergePendingCopies(kept[index], job)
             }
         }
-        return kept.joinToString("\n") { encodeLine(it) }
+        return kept
     }
 
     /**
@@ -796,22 +852,11 @@ object DownloadQueueUx {
      * wins and one download satisfies both asks; when both
      * copies know a half and disagree, both lines stay.
      */
-    fun encodeHeld(jobs: List<PendingJob>): String {
-        val kept = mutableListOf<PendingJob>()
-        for (job in jobs) {
-            if (!isPersistable(job)) continue
-            val index = kept.indexOfFirst { other ->
-                compatibleCopies(other, job)
-            }
-            if (index < 0) {
-                kept.add(job)
-            } else {
-                kept[index] =
-                    mergePendingCopies(kept[index], job)
-            }
-        }
-        return kept.joinToString("\n") { encodeLine(it) }
-    }
+    fun encodeHeld(jobs: List<PendingJob>): String =
+        // Same bucketed merge as the pending mirror
+        // (v4.48 Enh 2): identical kept list, O(n).
+        mergeCompatibleCopies(jobs)
+            .joinToString("\n") { encodeLine(it) }
 
     /**
      * The only owners a persisted pending/failed/held
@@ -903,14 +948,20 @@ object DownloadQueueUx {
         // the grant wins (mergePendingCopies), exactly
         // as encode does. (Unknown-owner lines drop in
         // the loop above and are counted corrupt.)
+        // v4.48 Enh 2: exact-pair index instead of a
+        // full scan per line — same first-copy merge,
+        // O(n) at held-store sizes.
         val kept = mutableListOf<PendingJob>()
+        val indexByPair =
+            HashMap<List<String?>, Int>()
         for (job in decoded) {
-            val index = kept.indexOfFirst {
-                it.owner == job.owner && it.url == job.url &&
-                    it.category == job.category &&
-                    it.options == job.options
-            }
-            if (index < 0) {
+            val key = listOf(
+                job.owner, job.url,
+                job.category?.name, job.options,
+            )
+            val index = indexByPair[key]
+            if (index == null) {
+                indexByPair[key] = kept.size
                 kept.add(job)
             } else {
                 kept[index] =
@@ -1345,6 +1396,19 @@ object DownloadQueueUx {
         cap: Int = MAX_HELD,
     ): HeldSaveResult {
         val kept = decodePending(saved).toMutableList()
+        // v4.48 Enh 2: owner+link buckets over the
+        // saved list, so a batch against a full held
+        // store is O(saved + batch), not their product.
+        // Bucket order is kept order, so the merge
+        // target is the same first compatible copy the
+        // full scan chose; cap/refused truth unchanged.
+        val buckets =
+            HashMap<Pair<String, String>, MutableList<Int>>()
+        kept.forEachIndexed { index, job ->
+            buckets.getOrPut(job.owner to job.url) {
+                mutableListOf()
+            }.add(index)
+        }
         var savedCount = 0
         var refused = 0
         for (job in jobs) {
@@ -1354,16 +1418,20 @@ object DownloadQueueUx {
             }
             val stamped =
                 withHeldReason(job, job.heldGate, nowMs)
-            val index = kept.indexOfFirst { other ->
-                compatibleCopies(other, stamped)
+            val bucket = buckets.getOrPut(
+                stamped.owner to stamped.url,
+            ) { mutableListOf() }
+            val index = bucket.firstOrNull { candidate ->
+                compatibleCopies(kept[candidate], stamped)
             }
             when {
-                index >= 0 -> {
+                index != null -> {
                     kept[index] =
                         mergePendingCopies(kept[index], stamped)
                     savedCount++
                 }
                 kept.size < cap -> {
+                    bucket.add(kept.size)
                     kept.add(stamped)
                     savedCount++
                 }
