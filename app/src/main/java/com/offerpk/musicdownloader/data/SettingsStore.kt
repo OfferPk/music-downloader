@@ -199,6 +199,37 @@ class SettingsStore(context: Context) {
         ).apply()
 
     /**
+     * TalkBack announces each synced lyrics line politely
+     * as it becomes active (v4.35). Default off — an
+     * explicit opt-in, because a line-by-line voice over
+     * the music is a surprise nobody asked for. Turning
+     * it off only stops the announcements; the lyrics,
+     * highlight and tap-to-seek are untouched.
+     */
+    var lyricsTalkBackAnnounce: Boolean
+        get() = prefs.getBoolean(
+            KEY_LYRICS_TALKBACK_ANNOUNCE, false,
+        )
+        set(value) = prefs.edit()
+            .putBoolean(KEY_LYRICS_TALKBACK_ANNOUNCE, value)
+            .apply()
+
+    /**
+     * Dim the Now Playing window while a sleep timer is
+     * armed and the screen has not been touched for
+     * 30 seconds (v4.35). Default off — an explicit
+     * opt-in. Window brightness only: the screen is
+     * never kept on for this, and any touch, leaving
+     * Now Playing or the timer ending restores the
+     * brightness that was there before.
+     */
+    var sleepDimEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SLEEP_DIM_ENABLED, false)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_SLEEP_DIM_ENABLED, value)
+            .apply()
+
+    /**
      * Gemini 429 backoff deadline (v4.31): timestamp
      * only — never the key, taste or prompt. Persisted
      * so process death does not restart hammering a
@@ -1596,6 +1627,10 @@ class SettingsStore(context: Context) {
             "lyrics_alternate_visible"
         const val KEY_LYRICS_FONT_SIZE_SP =
             "lyrics_font_size_sp"
+        const val KEY_LYRICS_TALKBACK_ANNOUNCE =
+            "lyrics_talkback_announce"
+        const val KEY_SLEEP_DIM_ENABLED =
+            "sleep_dim_enabled"
         const val KEY_GEMINI_RATE_LIMITED_UNTIL =
             "gemini_rate_limited_until_ms"
         const val KEY_WIFI_ONLY = "wifi_only"

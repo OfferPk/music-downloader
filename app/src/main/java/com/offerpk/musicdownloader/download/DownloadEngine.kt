@@ -782,6 +782,42 @@ class DownloadEngine(
         )
     }
 
+    /** Last manual low-storage warning (v4.35). */
+    @Volatile
+    private var lastLowStorageWarnAtMs = 0L
+
+    /**
+     * Non-blocking low-storage warning for a manual
+     * download that really queued (v4.35): measured on
+     * the save folder's own volume (musicDir, rescue
+     * override included), silent when space is unknown,
+     * at most once per cooldown so a batch warns once.
+     * The download is never stopped here; the measured
+     * 50 MiB storage-full floor still guards the write.
+     */
+    private fun warnLowStorageIfNeeded() {
+        val freeBytes = freeBytesIn(musicDir)
+        val nowMs = System.currentTimeMillis()
+        if (!LowStoragePolicy.shouldWarnManual(
+                freeBytes, lastLowStorageWarnAtMs, nowMs,
+            )
+        ) {
+            return
+        }
+        lastLowStorageWarnAtMs = nowMs
+        val freeMb = LowStoragePolicy.freeMb(freeBytes)
+        scope.launch {
+            android.widget.Toast.makeText(
+                context,
+                context.getString(
+                    R.string.download_low_storage_warning,
+                    freeMb,
+                ),
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
     /**
      * Budget decision for a download about to start; a WARN also
      * tells the user once, at the moment it matters, instead of
@@ -1378,6 +1414,10 @@ class DownloadEngine(
         // v4.32: original grant time on restore; 0 on a
         // fresh explicit tap means stamp it now.
         gateOverrideAtMs: Long = 0L,
+        // v4.35: the user's own tap (or a bulk offer the
+        // user confirmed) earns the low-storage warning;
+        // automatic AI downloads pass false.
+        manual: Boolean = true,
     ): ShareDownloadOutcome {
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
@@ -1531,6 +1571,7 @@ class DownloadEngine(
                     existing == null -> enqueueDownload(
                             url, category, snapshot,
                             explicitGateOverride, grantAtMs,
+                            manual,
                         )
                     repository.audioFileExists(existing) -> {
                         if (DownloadQueueGuard
@@ -1566,6 +1607,7 @@ class DownloadEngine(
                         enqueueDownload(
                             url, category, snapshot,
                             explicitGateOverride, grantAtMs,
+                            manual,
                         )
                     }
                 }
@@ -1574,7 +1616,7 @@ class DownloadEngine(
         }
         return enqueueDownload(
             url, category, snapshot, explicitGateOverride,
-            grantAtMs,
+            grantAtMs, manual,
         )
     }
 
@@ -1967,6 +2009,7 @@ class DownloadEngine(
         snapshot: QueueDownloadOptions.Snapshot,
         gateOverride: Boolean = false,
         gateOverrideAtMs: Long = 0L,
+        manual: Boolean = true,
     ): ShareDownloadOutcome {
         // v4.02: exact duplicate must not overwrite the live
         // job's progress with a queued placeholder.
@@ -2055,6 +2098,7 @@ class DownloadEngine(
                 },
             ),
         )
+        if (added && manual) warnLowStorageIfNeeded()
         return if (added) {
             ShareDownloadOutcome.QUEUED
         } else {
@@ -2284,6 +2328,8 @@ class DownloadEngine(
         ignoreScheduleGate: Boolean = false,
         explicitGateOverride: Boolean = false,
         gateOverrideAtMs: Long = 0L,
+        // v4.35: manual tap earns the low-storage warning.
+        manual: Boolean = true,
     ): ShareDownloadOutcome {
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
@@ -2458,6 +2504,7 @@ class DownloadEngine(
         ) {
             _state.value = DownloadState.Idle
         }
+        if (added && manual) warnLowStorageIfNeeded()
         return if (added) {
             ShareDownloadOutcome.QUEUED
         } else {

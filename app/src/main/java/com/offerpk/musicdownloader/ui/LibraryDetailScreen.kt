@@ -20,14 +20,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -52,12 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
@@ -131,11 +137,30 @@ fun LibraryDetailScreen(
     var songForArtwork by remember { mutableStateOf<Song?>(null) }
     val alreadyInLibraryIds = remember(songs) { songs.map { it.id }.toSet() }
     var playlistSort by rememberSaveable { mutableStateOf(PlaylistSort.CUSTOM) }
+    // v4.35 detail search, remembered per playlist so a
+    // rotation keeps it and another playlist never
+    // inherits it.
+    var searchQuery by rememberSaveable(library.id) {
+        mutableStateOf("")
+    }
+    // Back clears the search before leaving (v4.35),
+    // like the Library list; the add-picker keeps its
+    // own earlier Back above.
+    BackHandler(
+        enabled = !showAddPicker && searchQuery.isNotBlank(),
+    ) {
+        searchQuery = ""
+    }
     // View-only order: sorting never rewrites stored positions and
     // never category-filters — this playlist may mix Songs / Naat /
-    // Qawwali on purpose, and Play / tap queue exactly this list.
-    val displayedSongs = remember(songs, playlistSort) {
+    // Qawwali on purpose. sortedSongs is the whole playlist in
+    // the chosen order (export/share always use it, whole);
+    // filteredSongs is what is shown, played and tapped.
+    val sortedSongs = remember(songs, playlistSort) {
         PlaylistPolish.sortSongs(songs, playlistSort)
+    }
+    val filteredSongs = remember(sortedSongs, searchQuery) {
+        PlaylistPolish.searchSongs(sortedSongs, searchQuery)
     }
     val totalDuration = remember(songs) {
         PlaylistPolish.formatTotalDuration(PlaylistPolish.totalDurationSec(songs))
@@ -169,7 +194,7 @@ fun LibraryDetailScreen(
                     runCatching {
                         context.contentResolver.openOutputStream(uri)?.use {
                             it.write(
-                                PlaylistM3u.format(library.name, displayedSongs)
+                                PlaylistM3u.format(library.name, sortedSongs)
                                     .toByteArray(),
                             )
                         } ?: error("no output stream")
@@ -230,7 +255,19 @@ fun LibraryDetailScreen(
                 .padding(start = 16.dp, top = 16.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+            IconButton(
+                onClick = {
+                    // v4.35: first Back clears the search.
+                    if (searchQuery.isNotBlank() &&
+                        !showAddPicker
+                    ) {
+                        searchQuery = ""
+                    } else {
+                        onBack()
+                    }
+                },
+                modifier = Modifier.size(48.dp),
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = stringResource(R.string.content_back),
@@ -254,11 +291,29 @@ fun LibraryDetailScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = stringResource(
-                        R.string.library_detail_count_duration,
-                        songs.size,
-                        totalDuration,
-                    ),
+                    // v4.35: while searching the count says
+                    // filtered of total, with the shown
+                    // songs' own duration — never the whole
+                    // playlist's numbers over a short list.
+                    text = if (searchQuery.isBlank()) {
+                        stringResource(
+                            R.string
+                                .library_detail_count_duration,
+                            songs.size,
+                            totalDuration,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.playlist_search_count,
+                            filteredSongs.size,
+                            songs.size,
+                            PlaylistPolish.formatTotalDuration(
+                                PlaylistPolish.totalDurationSec(
+                                    filteredSongs,
+                                ),
+                            ),
+                        )
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -308,9 +363,14 @@ fun LibraryDetailScreen(
                                 putExtra(
                                     android.content.Intent
                                         .EXTRA_TEXT,
+                                    // v4.35: share is always
+                                    // the whole playlist in
+                                    // the chosen order — a
+                                    // search never silently
+                                    // shrinks the export.
                                     PlaylistPolish.exportText(
                                         library.name,
-                                        displayedSongs,
+                                        sortedSongs,
                                     ),
                                 )
                             }
@@ -409,6 +469,65 @@ fun LibraryDetailScreen(
                 )
             }
             if (songs.isNotEmpty()) {
+                // v4.35 playlist search: same field shape
+                // as the Library list (label stays while
+                // typing, clear button, keyboard Search
+                // dismisses — filtering is already live).
+                val focusManager = LocalFocusManager.current
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string.playlist_search_label,
+                            ),
+                        )
+                    },
+                    placeholder = {
+                        Text(
+                            stringResource(
+                                R.string.search_field_hint,
+                            ),
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription =
+                                        stringResource(
+                                            R.string
+                                                .content_clear_search,
+                                        ),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Search,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { focusManager.clearFocus() },
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 16.dp, top = 12.dp, end = 16.dp,
+                        ),
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -416,12 +535,29 @@ fun LibraryDetailScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    // v4.35: Library sort parity, existing
+                    // labels reused; CUSTOM stays first
+                    // and remains the default.
                     val sortOptions = listOf(
                         PlaylistSort.CUSTOM to R.string.playlist_sort_custom,
                         PlaylistSort.TITLE to R.string.library_sort_title,
                         PlaylistSort.ARTIST to R.string.library_sort_artist,
                         PlaylistSort.NEWEST to R.string.library_sort_newest,
                         PlaylistSort.DURATION to R.string.playlist_sort_duration,
+                        PlaylistSort.MOST_PLAYED to
+                            R.string.library_sort_most_played,
+                        PlaylistSort.RECENTLY_PLAYED to
+                            R.string.library_sort_recently_played,
+                        PlaylistSort.OLDEST to
+                            R.string.library_sort_oldest,
+                        PlaylistSort.LONGEST to
+                            R.string.library_sort_longest,
+                        PlaylistSort.ALBUM to
+                            R.string.library_sort_album,
+                        PlaylistSort.YEAR to
+                            R.string.library_sort_year,
+                        PlaylistSort.FAVOURITES_FIRST to
+                            R.string.library_sort_favourites_first,
                     )
                     sortOptions.forEach { (option, labelRes) ->
                         FilterChip(
@@ -439,8 +575,10 @@ fun LibraryDetailScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(
-                    onClick = { onPlay(displayedSongs) },
-                    enabled = songs.isNotEmpty(),
+                    // v4.35: Play queues exactly what the
+                    // search shows, nothing hidden.
+                    onClick = { onPlay(filteredSongs) },
+                    enabled = filteredSongs.isNotEmpty(),
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(
@@ -502,7 +640,7 @@ fun LibraryDetailScreen(
                                     file.writeText(
                                         PlaylistM3u.format(
                                             library.name,
-                                            displayedSongs,
+                                            sortedSongs,
                                         ),
                                     )
                                     FileProvider.getUriForFile(
@@ -607,13 +745,31 @@ fun LibraryDetailScreen(
                     icon = Icons.Filled.QueueMusic,
                     text = stringResource(R.string.library_detail_empty),
                 )
+            } else if (filteredSongs.isEmpty()) {
+                // v4.35: songs exist, the search matched
+                // none — say so, with the way back.
+                EmptyState(
+                    icon = Icons.Filled.Search,
+                    text = stringResource(
+                        R.string.library_no_match,
+                        searchQuery.trim(),
+                    ),
+                    actionLabel = stringResource(
+                        R.string.content_clear_search,
+                    ),
+                    onAction = { searchQuery = "" },
+                    live = true,
+                )
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(displayedSongs, key = { it.id }, contentType = { "song" }) { song ->
+                    items(filteredSongs, key = { it.id }, contentType = { "song" }) { song ->
                         SongRow(
                             song = song,
                             isCurrent = song.id == currentSongId,
-                            onTap = { onSongTap(song, displayedSongs) },
+                            // v4.35: tap queues the filtered
+                            // list exactly as shown.
+                            onTap = { onSongTap(song, filteredSongs) },
+                            searchQuery = searchQuery,
                             onToggleFavourite = { onToggleFavourite(song) },
                             onDelete = { },
                             showDelete = false,

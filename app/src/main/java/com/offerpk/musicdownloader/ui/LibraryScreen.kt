@@ -239,6 +239,15 @@ fun LibraryScreen(
     // v4.07: rotation must not reset filter/selection.
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    // v4.35: Smart and Libraries own their searches —
+    // typing in one tab never filters (or clears)
+    // another tab's list.
+    var smartSearchQuery by rememberSaveable {
+        mutableStateOf("")
+    }
+    var librariesSearchQuery by rememberSaveable {
+        mutableStateOf("")
+    }
     // v4.34: suggestion chips show only while the search
     // box holds focus; they never push the list around
     // when the user is just browsing.
@@ -271,6 +280,10 @@ fun LibraryScreen(
     var browseGroupKey by rememberSaveable {
         mutableStateOf<String?>(null)
     }
+    // v4.35 group-list order; Name (Year: newest) default.
+    var browseGroupSort by rememberSaveable {
+        mutableStateOf(LibraryBrowseGroupSort.NAME)
+    }
     var browseGroupLabel by rememberSaveable { mutableStateOf("") }
     var songToDelete by remember { mutableStateOf<Song?>(null) }
     var songForArtwork by remember { mutableStateOf<Song?>(null) }
@@ -295,6 +308,8 @@ fun LibraryScreen(
         // section — a stale search query must not make
         // the library look empty.
         searchQuery = ""
+        smartSearchQuery = ""
+        librariesSearchQuery = ""
         filter = if (requestedFavourites) {
             LibraryFilter.FAVOURITES
         } else {
@@ -313,6 +328,8 @@ fun LibraryScreen(
         val landing = AiNavRouting.artistLanding(song) ?: return
         section = landing.section ?: section
         searchQuery = ""
+        smartSearchQuery = ""
+        librariesSearchQuery = ""
         filter = LibraryFilter.BROWSE
         browseDimension = LibraryBrowseDimension.ARTIST
         browseGroupKey = landing.browseGroupKey
@@ -328,6 +345,8 @@ fun LibraryScreen(
         val landing = request.landing
         landing.section?.let { section = it }
         searchQuery = ""
+        smartSearchQuery = ""
+        librariesSearchQuery = ""
         filter = LibraryFilter.valueOf(landing.filterName)
         // v4.33 browse-group landing (Go-To-Artist): open
         // exactly that dimension + group; anything else
@@ -409,15 +428,11 @@ fun LibraryScreen(
     // Search text is instant in the field, but re-filtering a large
     // library waits for a short typing pause. Clearing applies at
     // once so the full list comes back without a laggy beat.
-    var debouncedQuery by remember { mutableStateOf(searchQuery) }
-    LaunchedEffect(searchQuery) {
-        if (searchQuery.isEmpty()) {
-            debouncedQuery = ""
-        } else {
-            delay(LibraryListLogic.SEARCH_DEBOUNCE_MS)
-            debouncedQuery = searchQuery
-        }
-    }
+    val debouncedQuery = rememberDebouncedQuery(searchQuery)
+    val debouncedSmartQuery =
+        rememberDebouncedQuery(smartSearchQuery)
+    val debouncedLibrariesQuery =
+        rememberDebouncedQuery(librariesSearchQuery)
     // One pass per library change, not one scan per chip per
     // recomposition.
     val categoryCounts = remember(songs) {
@@ -454,8 +469,13 @@ fun LibraryScreen(
     val base = remember(source, section) {
         LibraryListLogic.inCategory(source, section.name)
     }
-    val shown = remember(base, debouncedQuery, sort) {
-        LibraryListLogic.searchAndSort(base, debouncedQuery, sort)
+    val shown = remember(
+        base, debouncedQuery, sort, libraryNumbers,
+    ) {
+        // v4.35: badge-number search over this section.
+        LibraryListLogic.searchAndSort(
+            base, debouncedQuery, sort, libraryNumbers,
+        )
     }
     // Select-all uses the branch's displayed list (v4.09).
     var displayedForSelectAll by remember {
@@ -483,6 +503,17 @@ fun LibraryScreen(
             filter != LibraryFilter.LIBRARIES &&
                 filter != LibraryFilter.SMART &&
                 filter != LibraryFilter.DEFAULT100,
+        // v4.35: Back clears only the visible tab's
+        // own search.
+        searchTab = when (filter) {
+            LibraryFilter.SMART -> LibrarySearchTab.SMART
+            LibraryFilter.LIBRARIES ->
+                LibrarySearchTab.LIBRARIES
+            LibraryFilter.DEFAULT100 -> LibrarySearchTab.NONE
+            else -> LibrarySearchTab.SONGS
+        },
+        smartQuery = smartSearchQuery,
+        librariesQuery = librariesSearchQuery,
     )
     BackHandler(enabled = backAction != LibraryBackAction.NONE) {
         when (backAction) {
@@ -494,6 +525,10 @@ fun LibraryScreen(
                 browseGroupKey = null
             LibraryBackAction.CLEAR_SEARCH ->
                 searchQuery = ""
+            LibraryBackAction.CLEAR_SMART_SEARCH ->
+                smartSearchQuery = ""
+            LibraryBackAction.CLEAR_LIBRARIES_SEARCH ->
+                librariesSearchQuery = ""
             LibraryBackAction.NONE -> Unit
         }
     }
@@ -577,29 +612,55 @@ fun LibraryScreen(
             ),
         )
 
-        // Search filters the song tabs by title or artist, right here in
-        // the UI. The libraries tab has its own names, so the box hides
-        // there instead of sitting dead.
-        if (
-            filter != LibraryFilter.LIBRARIES &&
-            filter != LibraryFilter.SMART &&
-            filter != LibraryFilter.DEFAULT100
-        ) {
+        // Search filters the visible tab right here in
+        // the UI (v4.35): song tabs by title/artist/badge,
+        // Smart inside the selected collection, Libraries
+        // by playlist name — each tab its own query.
+        // Default 100 keeps no box, as before.
+        if (filter != LibraryFilter.DEFAULT100) {
             val focusManager = LocalFocusManager.current
+            val activeQuery = when (filter) {
+                LibraryFilter.SMART -> smartSearchQuery
+                LibraryFilter.LIBRARIES -> librariesSearchQuery
+                else -> searchQuery
+            }
+            fun setActiveQuery(value: String) {
+                when (filter) {
+                    LibraryFilter.SMART ->
+                        smartSearchQuery = value
+                    LibraryFilter.LIBRARIES ->
+                        librariesSearchQuery = value
+                    else -> searchQuery = value
+                }
+            }
             OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
+                value = activeQuery,
+                onValueChange = { setActiveQuery(it) },
                 // v4.04: accessible name stays after typing.
                 label = {
-                    Text(stringResource(R.string.v404_library_search_label))
+                    Text(
+                        stringResource(
+                            when (filter) {
+                                LibraryFilter.SMART ->
+                                    R.string.smart_search_label
+                                LibraryFilter.LIBRARIES ->
+                                    R.string
+                                        .libraries_search_label
+                                else -> R.string
+                                    .v404_library_search_label
+                            },
+                        ),
+                    )
                 },
                 placeholder = { Text(stringResource(R.string.search_field_hint)) },
                 leadingIcon = {
                     Icon(imageVector = Icons.Filled.Search, contentDescription = null)
                 },
-                trailingIcon = if (searchQuery.isNotEmpty()) {
+                trailingIcon = if (activeQuery.isNotEmpty()) {
                     {
-                        IconButton(onClick = { searchQuery = "" }) {
+                        IconButton(
+                            onClick = { setActiveQuery("") },
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
                                 contentDescription = stringResource(R.string.content_clear_search),
@@ -627,7 +688,10 @@ fun LibraryScreen(
             // strongest artists / title openings; typing
             // narrows to prefix completions. A tap only
             // sets the query — nothing plays.
-            if (suggestionsVisible) {
+            if (suggestionsVisible &&
+                filter != LibraryFilter.SMART &&
+                filter != LibraryFilter.LIBRARIES
+            ) {
                 val suggestions = remember(base, searchQuery) {
                     LibrarySearchSuggestions.suggest(base, searchQuery)
                 }
@@ -687,6 +751,7 @@ fun LibraryScreen(
             LibraryBrowseLogic.songsInGroup(
                 base, browseDimension,
                 browseGroupKey!!, debouncedQuery, sort,
+                libraryNumbers,
             ).size
         } else {
             null
@@ -1489,6 +1554,9 @@ fun LibraryScreen(
                                 isAiDownload = AiTagPolicy
                                     .isAiDownload(song, aiTaggedKeys),
                                 onGoToArtist = { goToArtist(it) },
+                                // v4.35: paint the applied
+                                // (debounced) search match.
+                                searchQuery = debouncedQuery,
                             )
                            }
                            // Keep a short last row aligned to the grid.
@@ -1528,18 +1596,24 @@ fun LibraryScreen(
                 // so groups and their Play All queues can never mix
                 // Songs with Naat or Qawwali. The search box narrows
                 // group names here, and songs inside a group.
-                val browseGroups = remember(base, browseDimension) {
-                    LibraryBrowseLogic.groups(base, browseDimension)
+                val browseGroups = remember(
+                    base, browseDimension, browseGroupSort,
+                ) {
+                    LibraryBrowseLogic.groups(
+                        base, browseDimension, browseGroupSort,
+                    )
                 }
                 val visibleGroups = remember(
-                    browseGroups, base, browseDimension, debouncedQuery,
+                    browseGroups, base, browseDimension,
+                    debouncedQuery, libraryNumbers,
                 ) {
                     // v4.34: base songs go in too, so a song
                     // name keeps its group in the list; the
                     // card count stays the real group count.
+                    // v4.35: a badge number keeps its group.
                     val exact = LibraryBrowseLogic.filterGroups(
                         browseGroups, debouncedQuery,
-                        base, browseDimension,
+                        base, browseDimension, libraryNumbers,
                     )
                     // v4.33 fuzzy fallback for browse search
                     // only: exact/alias found no group, so
@@ -1632,6 +1706,55 @@ fun LibraryScreen(
                     )
                 }
                 val groupKey = browseGroupKey
+                if (groupKey == null && base.isNotEmpty()) {
+                    // v4.35 group-list order chips; the
+                    // Name chip reads "Newest first" for
+                    // Year, which is its honest order.
+                    val groupSortChoices = listOf(
+                        LibraryBrowseGroupSort.NAME to
+                            if (browseDimension ==
+                                LibraryBrowseDimension.YEAR
+                            ) {
+                                R.string.library_sort_newest
+                            } else {
+                                R.string.browse_group_sort_name
+                            },
+                        LibraryBrowseGroupSort.MOST_SONGS to
+                            R.string
+                                .browse_group_sort_most_songs,
+                        LibraryBrowseGroupSort.LONGEST_TOTAL to
+                            R.string.browse_group_sort_longest,
+                        LibraryBrowseGroupSort.MOST_FAVOURITES to
+                            R.string
+                                .browse_group_sort_most_favourites,
+                    )
+                    SelectedChipScrollRow(
+                        selectedIndex = groupSortChoices
+                            .indexOfFirst {
+                                it.first == browseGroupSort
+                            }
+                            .coerceAtLeast(0),
+                        topPadding = 0.dp,
+                        bottomPadding = 12.dp,
+                    ) { chipModifier ->
+                        groupSortChoices.forEachIndexed {
+                                index, (choice, labelRes) ->
+                            FilterChip(
+                                selected =
+                                    browseGroupSort == choice,
+                                onClick = {
+                                    browseGroupSort = choice
+                                },
+                                label = {
+                                    Text(
+                                        stringResource(labelRes),
+                                    )
+                                },
+                                modifier = chipModifier(index),
+                            )
+                        }
+                    }
+                }
                 if (groupKey == null) {
                     LaunchedEffect(Unit) {
                         displayedForSelectAll = emptyList()
@@ -1692,11 +1815,11 @@ fun LibraryScreen(
                 } else {
                     val groupSongs = remember(
                         base, browseDimension, groupKey,
-                        debouncedQuery, sort,
+                        debouncedQuery, sort, libraryNumbers,
                     ) {
                         LibraryBrowseLogic.songsInGroup(
                             base, browseDimension, groupKey,
-                            debouncedQuery, sort,
+                            debouncedQuery, sort, libraryNumbers,
                         )
                     }
                     LaunchedEffect(groupSongs) {
@@ -1860,6 +1983,7 @@ fun LibraryScreen(
                                     onGoToArtist = {
                                         goToArtist(it)
                                     },
+                                    searchQuery = debouncedQuery,
                                 )
                             }
                         }
@@ -1908,6 +2032,9 @@ fun LibraryScreen(
                     onDisplayedSongs = {
                         displayedForSelectAll = it
                     },
+                    // v4.35: Smart tab's own search.
+                    searchQuery = debouncedSmartQuery,
+                    onClearSearch = { smartSearchQuery = "" },
                 )
             }
             LibraryFilter.LIBRARIES -> {
@@ -1923,10 +2050,35 @@ fun LibraryScreen(
                     Text(stringResource(R.string.library_new_library))
                 }
 
+                // v4.35: Libraries search by playlist name
+                // (Urdu-aware); the chip count above stays
+                // the honest total.
+                val visibleLibraries = remember(
+                    libraries, debouncedLibrariesQuery,
+                ) {
+                    LibraryListLogic.filterByName(
+                        libraries, debouncedLibrariesQuery,
+                    ) { it.library.name }
+                }
                 if (libraries.isEmpty()) {
                     EmptyState(
                         icon = Icons.Filled.QueueMusic,
                         text = stringResource(R.string.library_no_libraries),
+                    )
+                } else if (visibleLibraries.isEmpty()) {
+                    EmptyState(
+                        icon = Icons.Filled.Search,
+                        text = stringResource(
+                            R.string.library_no_match,
+                            debouncedLibrariesQuery.trim(),
+                        ),
+                        actionLabel = stringResource(
+                            R.string.content_clear_search,
+                        ),
+                        onAction = {
+                            librariesSearchQuery = ""
+                        },
+                        live = true,
                     )
                 } else {
                     val libraryColumns = ResponsiveLayout.gridColumns(
@@ -1934,7 +2086,7 @@ fun LibraryScreen(
                     )
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(
-                            ResponsiveLayout.gridRows(libraries, libraryColumns),
+                            ResponsiveLayout.gridRows(visibleLibraries, libraryColumns),
                             key = { row -> row.first().library.id },
                             contentType = { "libraryRow" },
                         ) { row ->
@@ -2615,6 +2767,9 @@ private fun SmartCollectionsSection(
     onToggleSelect: (Song) -> Unit = {},
     onLongPressSelect: (Song) -> Unit = {},
     onDisplayedSongs: (List<Song>) -> Unit = {},
+    /** Smart tab's own search (v4.35), already debounced. */
+    searchQuery: String = "",
+    onClearSearch: () -> Unit = {},
 ) {
     val stats = remember(songs, section) {
         SmartCollections.stats(songs, section)
@@ -2631,8 +2786,21 @@ private fun SmartCollectionsSection(
         mutableStateOf(SmartCollectionKind.RECENTLY_PLAYED)
     }
     val selected = collections.first { it.kind == selectedKind }
-    LaunchedEffect(selected.songs) {
-        onDisplayedSongs(selected.songs)
+    // v4.35: search filters inside the selected
+    // collection only, keeping the collection's own
+    // order (most played / recently added / …) exactly;
+    // badge numbers match too, section-scoped as the
+    // collection itself is. Select-all counts this
+    // filtered list, never the hidden remainder.
+    val filteredSelected = remember(
+        selected.songs, searchQuery, libraryNumbers,
+    ) {
+        LibraryListLogic.filterByQuery(
+            selected.songs, searchQuery, libraryNumbers,
+        )
+    }
+    LaunchedEffect(filteredSelected) {
+        onDisplayedSongs(filteredSelected)
     }
 
     // Smart playlists (v2.77): only the rules are stored
@@ -2763,25 +2931,92 @@ private fun SmartCollectionsSection(
             key = { "smart-${it.kind.name}" },
             contentType = { "collection" },
         ) { collection ->
+            val isSelectedCollection =
+                collection.kind == selectedKind
+            val playSongs = if (isSelectedCollection &&
+                searchQuery.isNotBlank()
+            ) {
+                filteredSelected
+            } else {
+                collection.songs
+            }
             SmartCollectionCard(
                 collection = collection,
                 section = section,
-                isSelected = collection.kind == selectedKind,
+                isSelected = isSelectedCollection,
                 onSelect = { selectedKind = collection.kind },
-                onPlayAll = { onPlayAll(collection.songs) },
+                onPlayAll = { onPlayAll(playSongs) },
+                playCount = playSongs.size,
                 shuffleEnabled = shuffleEnabled,
             )
         }
         item(key = "smart-selected-title", contentType = "heading") {
-            Text(
-                text = smartCollectionTitle(selected.kind),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier
-                    .padding(start = 16.dp, top = 16.dp, end = 16.dp)
-                    .semantics { heading() },
-            )
+            Column {
+                Text(
+                    text = smartCollectionTitle(selected.kind),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier
+                        .padding(
+                            start = 16.dp, top = 16.dp, end = 16.dp,
+                        )
+                        .semantics { heading() },
+                )
+                if (searchQuery.isNotBlank()) {
+                    // v4.35: filtered of total, honestly.
+                    Text(
+                        text = stringResource(
+                            R.string.playlist_search_count,
+                            filteredSelected.size,
+                            selected.songs.size,
+                            formatTotalDuration(
+                                filteredSelected.sumOf {
+                                    it.durationSec
+                                        .coerceAtLeast(0L)
+                                },
+                            ),
+                        ),
+                        style =
+                            MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        modifier = Modifier.padding(
+                            start = 16.dp, end = 16.dp, top = 4.dp,
+                        ),
+                    )
+                }
+            }
         }
-        if (selected.songs.isEmpty()) {
+        if (selected.songs.isNotEmpty() &&
+            filteredSelected.isEmpty()
+        ) {
+            // v4.35: collection has songs, search matched
+            // none — not the collection's own empty text.
+            item(key = "smart-search-empty", contentType = "empty") {
+                Column(
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp, vertical = 12.dp,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.library_no_match,
+                            searchQuery.trim(),
+                        ),
+                        style =
+                            MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    TextButton(onClick = onClearSearch) {
+                        Text(
+                            stringResource(
+                                R.string.content_clear_search,
+                            ),
+                        )
+                    }
+                }
+            }
+        } else if (selected.songs.isEmpty()) {
             item(key = "smart-selected-empty", contentType = "empty") {
                 Text(
                     text = smartCollectionEmpty(selected.kind),
@@ -2795,7 +3030,7 @@ private fun SmartCollectionsSection(
             }
         } else {
             items(
-                selected.songs,
+                filteredSelected,
                 key = { "smart-song-${it.id}" },
                 contentType = { "song" },
             ) { song ->
@@ -2806,7 +3041,9 @@ private fun SmartCollectionsSection(
                         if (selectionMode) {
                             onToggleSelect(song)
                         } else {
-                            onSongTap(song, selected.songs, true)
+                            // v4.35: tap queues the filtered
+                            // collection exactly as shown.
+                            onSongTap(song, filteredSelected, true)
                         }
                     },
                     onLongPress = { onLongPressSelect(song) },
@@ -2829,6 +3066,7 @@ private fun SmartCollectionsSection(
                         song, aiTaggedKeys,
                     ),
                     onGoToArtist = onGoToArtist,
+                    searchQuery = searchQuery,
                 )
             }
         }
@@ -2943,6 +3181,9 @@ private fun SmartCollectionCard(
     isSelected: Boolean,
     onSelect: () -> Unit,
     onPlayAll: () -> Unit,
+    /** Songs Play will queue (v4.35: filtered while
+     *  searching the selected collection). */
+    playCount: Int = collection.count,
     shuffleEnabled: Boolean = false,
 ) {
     val title = smartCollectionTitle(collection.kind)
@@ -2992,7 +3233,7 @@ private fun SmartCollectionCard(
             }
             Button(
                 onClick = onPlayAll,
-                enabled = collection.songs.isNotEmpty(),
+                enabled = playCount > 0,
                 modifier = Modifier.semantics {
                     contentDescription = playAllDescription
                 },
@@ -3008,7 +3249,7 @@ private fun SmartCollectionCard(
                             playAllLabelRes(shuffleEnabled),
                         ),
                         stringResource(section.labelRes),
-                        collection.count,
+                        playCount,
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -3132,6 +3373,26 @@ private fun SelectedChipScrollRow(
     }
 }
 
+/**
+ * One tab's search debounce (v4.35): typing waits a
+ * short pause before re-filtering; clearing applies at
+ * once so the full list returns without a laggy beat.
+ * Each tab calls this with its own query.
+ */
+@Composable
+private fun rememberDebouncedQuery(query: String): String {
+    var debounced by remember { mutableStateOf(query) }
+    LaunchedEffect(query) {
+        if (query.isEmpty()) {
+            debounced = ""
+        } else {
+            delay(LibraryListLogic.SEARCH_DEBOUNCE_MS)
+            debounced = query
+        }
+    }
+    return debounced
+}
+
 /** Sort chips (v4.32): one row, scrolls at 360dp. */
 @Composable
 private fun LibrarySortChips(
@@ -3152,6 +3413,11 @@ private fun LibrarySortChips(
             R.string.library_sort_oldest,
         LibrarySort.LONGEST to
             R.string.library_sort_longest,
+        // v4.35 metadata sorts, unknown last.
+        LibrarySort.ALBUM to R.string.library_sort_album,
+        LibrarySort.YEAR to R.string.library_sort_year,
+        LibrarySort.FAVOURITES_FIRST to
+            R.string.library_sort_favourites_first,
     )
     SelectedChipScrollRow(
         selectedIndex = choices.indexOfFirst { it.first == sort }

@@ -1115,6 +1115,9 @@ class PlayerViewModel(
         controller.moveQueueItem(from, to)
     fun removeQueueItem(index: Int): Boolean =
         controller.removeQueueItem(index)
+    /** Later Up Next duplicates removed; true count (v4.35). */
+    fun pruneUpcomingDuplicates(): Int =
+        controller.pruneUpcomingDuplicates()
     fun clearUpcoming(): Boolean = controller.clearUpcoming()
     fun jumpToQueueIndex(index: Int): Boolean =
         controller.jumpToQueueIndex(index)

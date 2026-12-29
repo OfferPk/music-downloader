@@ -231,6 +231,68 @@ object QueueSyncPolicy {
 }
 
 /**
+ * Pure Up Next duplicate planner (v4.35). Only rows AFTER
+ * the playing track count: the current song and the played
+ * history are never badge-counted and never pruned, so an
+ * intentional repeat there stays exactly as queued. The
+ * first upcoming copy of each song is kept; later upcoming
+ * copies are the prune set, returned in descending index
+ * order so removing them one by one through the guarded
+ * removeQueueItem path never shifts an index still to be
+ * removed. Saved playlists and files are never touched —
+ * this only ever names live-queue positions.
+ */
+object QueueDuplicatePlanner {
+
+    /** Upcoming copy count per song id (duplicates kept). */
+    fun upcomingCounts(
+        queueIds: List<Long>,
+        currentIndex: Int,
+    ): Map<Long, Int> {
+        val counts = linkedMapOf<Long, Int>()
+        for (index in queueIds.indices) {
+            if (index <= currentIndex) continue
+            val id = queueIds[index]
+            counts[id] = (counts[id] ?: 0) + 1
+        }
+        return counts
+    }
+
+    /** Upcoming ids appearing more than once, with counts. */
+    fun duplicateCounts(
+        queueIds: List<Long>,
+        currentIndex: Int,
+    ): Map<Long, Int> = upcomingCounts(queueIds, currentIndex)
+        .filterValues { it > 1 }
+
+    /**
+     * Whole-queue indices to remove, descending: every
+     * upcoming copy after the first upcoming copy of the
+     * same song. Current/history indices never appear.
+     */
+    fun removalIndices(
+        queueIds: List<Long>,
+        currentIndex: Int,
+    ): List<Int> {
+        val seenUpcoming = mutableSetOf<Long>()
+        val removals = mutableListOf<Int>()
+        for (index in queueIds.indices) {
+            if (index <= currentIndex) continue
+            if (!seenUpcoming.add(queueIds[index])) {
+                removals += index
+            }
+        }
+        return removals.sortedDescending()
+    }
+
+    /** How many upcoming rows a prune would remove. */
+    fun pruneCount(
+        queueIds: List<Long>,
+        currentIndex: Int,
+    ): Int = removalIndices(queueIds, currentIndex).size
+}
+
+/**
  * One ICY now-playing title (v4.34), bound to the radio
  * mediaId it arrived on so a late title can never label a
  * different station. Display only: it never becomes a
@@ -1229,6 +1291,30 @@ class PlayerController(
         _currentSong.value =
             _queue.value.getOrNull(_currentIndex.value)
         return true
+    }
+
+    /**
+     * Remove later duplicate copies from Up Next only
+     * (v4.35), one guarded [removeQueueItem] at a time in
+     * descending index order, so the stale-identity guard
+     * and the Auto-DJ/Arc exit run for every removal and
+     * the playing track, the history and the first upcoming
+     * copy of each song always stay. Stops at the first
+     * refused removal and returns how many really left;
+     * a partial prune is reported as its true count, never
+     * as the planned count.
+     */
+    fun pruneUpcomingDuplicates(): Int {
+        val removals = QueueDuplicatePlanner.removalIndices(
+            _queue.value.map { it.id },
+            _currentIndex.value,
+        )
+        var removed = 0
+        for (index in removals) {
+            if (!removeQueueItem(index)) break
+            removed++
+        }
+        return removed
     }
 
     /**

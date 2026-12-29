@@ -2611,6 +2611,9 @@ object AiDailySongsManager {
                     app.downloadEngine.download(
                         "https://www.youtube.com/watch?v=${entry.videoId}",
                         category = entry.category,
+                        // Automatic AI work: no manual
+                        // low-storage toast (v4.35).
+                        manual = false,
                     )
                 } else {
                     null
@@ -2980,6 +2983,7 @@ object AiDailySongsManager {
                     val outcome = app.downloadEngine.download(
                         result.watchUrl,
                         category = category,
+                        manual = false,
                     )
                     val truth = AiSongsPolicy.queueTruth(outcome)
                     when (truth) {

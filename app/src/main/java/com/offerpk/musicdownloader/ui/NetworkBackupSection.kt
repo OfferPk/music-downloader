@@ -69,6 +69,10 @@ import com.offerpk.musicdownloader.data.EncryptedBackupError
 import com.offerpk.musicdownloader.data.EncryptedBackupException
 import com.offerpk.musicdownloader.data.EncryptedBackupFormat
 import com.offerpk.musicdownloader.ai.AiGeminiIdeasPolicy
+import com.offerpk.musicdownloader.ai.AiRemovedVideoPolicy
+import com.offerpk.musicdownloader.ai.AiSongEntry
+import com.offerpk.musicdownloader.ai.AiSongStatus
+import com.offerpk.musicdownloader.ai.AiSongsStore
 import com.offerpk.musicdownloader.ai.AiGeminiIdeasStore
 import com.offerpk.musicdownloader.data.BackupMissingDownloadOutcomes
 import com.offerpk.musicdownloader.data.BackupMissingDownloadPlan
@@ -462,22 +466,75 @@ fun NetworkBackupSection(
         ) {
             scope.launch {
                 val plan = withContext(Dispatchers.IO) {
-                    val tombstones = runCatching {
+                    val ideas = runCatching {
                         AiGeminiIdeasStore(
                             context.applicationContext,
-                        ).load().tombstones
-                    }.getOrDefault(emptyList())
-                    BackupMissingDownloadPlanner.plan(
-                        missing,
-                    ) { song, category ->
-                        AiGeminiIdeasPolicy.isTombstoned(
-                            song.title,
-                            song.uploader,
-                            song.durationSec,
-                            tombstones,
-                            category,
-                        )
-                    }
+                        ).load()
+                    }.getOrNull()
+                    val tombstones =
+                        ideas?.tombstones ?: emptyList()
+                    // v4.35: a blank-title backup row can
+                    // never match a tombstone (no videoId
+                    // on a tombstone), so the videoId
+                    // records decide too — user-REMOVED
+                    // AI entries in the same section
+                    // (cleanup-removed never counts) and
+                    // dismissed Review rows. A removed
+                    // song is never offered back in bulk.
+                    val removedUserKeys = runCatching {
+                        AiSongsStore(
+                            context.applicationContext,
+                        ).load().entries
+                            .filter {
+                                it.status ==
+                                    AiSongStatus.REMOVED &&
+                                    it.removedReason ==
+                                    AiSongEntry.REASON_USER
+                            }
+                            .map {
+                                it.videoId.trim() to
+                                    it.category
+                            }.toSet()
+                    }.getOrDefault(emptySet())
+                    val dismissed =
+                        ideas?.dismissedReviewIds
+                            ?: emptyList()
+                    val planned =
+                        BackupMissingDownloadPlanner.plan(
+                            missing,
+                        ) { song, category ->
+                            AiGeminiIdeasPolicy
+                                .isTombstoned(
+                                    song.title,
+                                    song.uploader,
+                                    song.durationSec,
+                                    tombstones,
+                                    category,
+                                ) ||
+                                AiRemovedVideoPolicy
+                                    .isUserRemoved(
+                                        song.videoId,
+                                        category,
+                                        removedUserKeys,
+                                        dismissed,
+                                    )
+                        }
+                    // Label fallback (v4.35): a blank
+                    // backup title labels by uploader,
+                    // else videoId — never blank, never
+                    // an invented name.
+                    planned.copy(
+                        items = planned.items.map { item ->
+                            item.copy(
+                                title = AiRemovedVideoPolicy
+                                    .label(
+                                        item.title,
+                                        item.uploader,
+                                        item.videoId,
+                                    ),
+                            )
+                        },
+                    )
                 }
                 if (summary == summaryText) {
                     summaryMissingPlan = summaryText to plan

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -33,8 +35,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.offerpk.musicdownloader.R
@@ -56,6 +60,41 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackLyrics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * Pure decisions behind the lyrics TalkBack
+ * announcements (v4.35): opt-in, default off. When on,
+ * each synced line is announced politely as it becomes
+ * active — a live region only, never a focus move or
+ * trap, so TalkBack focus stays wherever the user put
+ * it and every control keeps working as before.
+ *
+ * Only a playing track announces (a paused seek is
+ * silent until play), the same line never announces
+ * twice in a row, and a blank/instrumental line says
+ * nothing. [lastAnnouncedIndex] -2 means nothing has
+ * announced yet for this song, so the line already
+ * active when the sheet opens is announced once.
+ */
+internal object LyricsTalkBackPolicy {
+
+    /** Sentinel: nothing announced yet for this song. */
+    const val NOTHING_ANNOUNCED: Int = -2
+
+    fun announcement(
+        enabled: Boolean,
+        isPlaying: Boolean,
+        activeIndex: Int,
+        lastAnnouncedIndex: Int,
+        lineText: String?,
+    ): String? {
+        if (!enabled || !isPlaying) return null
+        if (activeIndex < 0) return null
+        if (activeIndex == lastAnnouncedIndex) return null
+        val text = lineText?.trim().orEmpty()
+        return text.takeIf { it.isNotBlank() }
+    }
+}
 
 /**
  * Synced/plain lyrics sheet. Cached in Room, so after one fetch it
@@ -131,6 +170,11 @@ fun LyricsSheet(
         mutableStateOf<LyricsAlternateRejection?>(null)
     }
     var staleAlternateRemoved by remember(song.id) { mutableStateOf(false) }
+    // TalkBack line announcements (v4.35): opt-in,
+    // default off, remembered across songs.
+    var talkBackAnnounce by rememberSaveable {
+        mutableStateOf(settings.lyricsTalkBackAnnounce)
+    }
 
     // The player reports position twice a second; between reports the
     // highlight is projected at the current speed so a speed change
@@ -225,6 +269,31 @@ fun LyricsSheet(
                     pasteText = lyrics?.plainLyrics ?: lyrics?.syncedLrc ?: ""
                     showPaste = true
                 }) { Text(stringResource(R.string.lyrics_paste_edit)) }
+                // TalkBack announcements opt-in (v4.35),
+                // default off.
+                FilterChip(
+                    selected = talkBackAnnounce,
+                    onClick = {
+                        talkBackAnnounce = !talkBackAnnounce
+                        settings.lyricsTalkBackAnnounce =
+                            talkBackAnnounce
+                    },
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string.lyrics_talkback_label,
+                            ),
+                        )
+                    },
+                )
+            }
+            if (talkBackAnnounce) {
+                Text(
+                    stringResource(R.string.lyrics_talkback_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
             }
 
             if (lyrics?.isCustom == true) {
@@ -372,6 +441,75 @@ fun LyricsSheet(
                                 autoScrolling = false
                             }
                         }
+                    }
+                    // TalkBack announcements (v4.35): a
+                    // polite live region speaks each line
+                    // as it becomes active. Focus is never
+                    // moved or trapped — this node is not
+                    // focusable, it only announces. Tap-
+                    // to-sync suppresses it (the user is
+                    // listening for the line themselves).
+                    var lastAnnouncedIndex by remember(song.id) {
+                        mutableStateOf(
+                            LyricsTalkBackPolicy.NOTHING_ANNOUNCED,
+                        )
+                    }
+                    var announcedLine by remember(song.id) {
+                        mutableStateOf("")
+                    }
+                    LaunchedEffect(
+                        active,
+                        talkBackAnnounce,
+                        isPlaying,
+                        syncMode,
+                    ) {
+                        if (!talkBackAnnounce) {
+                            lastAnnouncedIndex =
+                                LyricsTalkBackPolicy
+                                    .NOTHING_ANNOUNCED
+                            announcedLine = ""
+                            return@LaunchedEffect
+                        }
+                        val toAnnounce =
+                            LyricsTalkBackPolicy.announcement(
+                                enabled = !syncMode,
+                                isPlaying = isPlaying,
+                                activeIndex = active,
+                                lastAnnouncedIndex =
+                                    lastAnnouncedIndex,
+                                lineText =
+                                    lines.getOrNull(active)?.text,
+                            )
+                        if (toAnnounce != null) {
+                            // A repeated chorus line has the
+                            // same words as the last one; an
+                            // invisible marker on alternate
+                            // lines makes the live region
+                            // change so TalkBack speaks it
+                            // again. It is never pronounced.
+                            announcedLine = if (active % 2 == 0) {
+                                toAnnounce
+                            } else {
+                                toAnnounce + "\u200B"
+                            }
+                            lastAnnouncedIndex = active
+                        }
+                    }
+                    if (talkBackAnnounce &&
+                        announcedLine.isNotBlank()
+                    ) {
+                        Text(
+                            text = announcedLine,
+                            modifier = Modifier
+                                .size(1.dp)
+                                .alpha(0f)
+                                .semantics {
+                                    liveRegion =
+                                        LiveRegionMode.Polite
+                                    contentDescription =
+                                        announcedLine
+                                },
+                        )
                     }
                     if (followPaused) {
                         FilterChip(

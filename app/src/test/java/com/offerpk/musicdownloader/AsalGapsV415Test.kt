@@ -361,8 +361,10 @@ class AsalGapsV415Test {
             components.split("role = Role.Button").size >= 5,
         )
         val library = File(ui, "LibraryScreen.kt").readText()
+        // v4.35: Smart/Libraries search added a fourth
+        // live empty-state announcement.
         assertEquals(
-            3,
+            4,
             library.split("live = true").size - 1,
         )
         for (name in listOf(

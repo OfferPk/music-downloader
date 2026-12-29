@@ -1754,6 +1754,89 @@ fun AiDownloadsSection(
                 text = tombstoneStatusRes
                     ?.let { stringResource(it) }.orEmpty(),
             )
+            // Orphan deleted keys (v4.35): removed songs
+            // blocked only in the AI list, with no
+            // tombstone, so AI could pick them again.
+            // The keys are never purged (that would open
+            // both doors); one tap backfills the missing
+            // tombstones, after which each song shows in
+            // the list below and can be allowed back one
+            // by one. Shown even when no tombstone blocks
+            // this section yet.
+            val orphanBackfillCount = remember(
+                indexDeleted, ideasState.tombstones, section,
+            ) {
+                AiIndexPolicy.backfillTombstones(
+                    indexDeleted,
+                    ideasState.tombstones,
+                    section,
+                ).size
+            }
+            if (orphanBackfillCount > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.ai_orphan_deleted_count,
+                        orphanBackfillCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (tombstoneBusy) {
+                            return@OutlinedButton
+                        }
+                        tombstoneBusy = true
+                        tombstoneErrorRes = null
+                        tombstoneStatusRes = null
+                        scope.launch {
+                            val (added, result) =
+                                withContext(Dispatchers.IO) {
+                                    AiIndexStore(context)
+                                        .backfillOrphanTombstones(
+                                            section,
+                                        )
+                                }
+                            tombstoneBusy = false
+                            if (result.ok && added > 0) {
+                                tombstoneStatusRes = R.string
+                                    .ai_orphan_backfill_done
+                                refresh++
+                            } else if (!result.ok) {
+                                tombstoneErrorRes = R.string
+                                    .ai_orphan_backfill_failed
+                            }
+                        }
+                    },
+                    enabled = !tombstoneBusy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.ai_orphan_backfill,
+                        ),
+                    )
+                }
+            }
+            tombstoneErrorRes?.let { errorRes ->
+                if (!tombstoneClearConfirm &&
+                    tombstoneUnblockItem == null
+                ) {
+                    Text(
+                        text = stringResource(errorRes),
+                        style = MaterialTheme
+                            .typography.bodySmall,
+                        color = MaterialTheme
+                            .colorScheme.error,
+                        modifier = Modifier.semantics {
+                            liveRegion =
+                                LiveRegionMode.Polite
+                        },
+                    )
+                }
+            }
             if (tombstoneCounts.blocking > 0) {
                 Text(
                     text = localizedCategoryLabel(section) + ": " +
