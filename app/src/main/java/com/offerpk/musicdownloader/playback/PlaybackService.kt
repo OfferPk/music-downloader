@@ -20,9 +20,11 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Metadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.extractor.metadata.icy.IcyInfo
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
@@ -229,6 +231,17 @@ class PlaybackService : MediaLibraryService() {
      * and restores the listening volume exactly.
      */
     private var sleepTimerArmed = false
+
+    /**
+     * ICY now-playing title for the live radio station
+     * (v4.34), bound to its mediaId. Parsed
+     * only from IcyInfo.title in onMetadata and published
+     * in the merged session extras for the radio card.
+     * Display only: the media item is never replaced for
+     * it (notification keeps the station name), and it
+     * never reaches history, taste, library, or category.
+     */
+    private var radioNowPlaying: RadioNowPlaying? = null
     private var crossfadeMonitorJob: Job? = null
     private var crossfadeJob: Job? = null
     private var crossfadePlayer: ExoPlayer? = null
@@ -2105,7 +2118,14 @@ class PlaybackService : MediaLibraryService() {
             null
         }
 
-    private fun repeatStateBundle(): Bundle {
+    /**
+     * The one merged session-extras bundle (v4.34): repeat
+     * counter state plus the radio ICY title. Every publish
+     * and every command result carries both, so a repeat
+     * update can never erase the title and a title update
+     * can never erase the repeat state.
+     */
+    private fun sessionExtrasBundle(): Bundle {
         val state = repeatCounter.snapshot()
         return Bundle().apply {
             putInt(EXTRA_REPEAT_TARGET, state.target)
@@ -2113,12 +2133,38 @@ class PlaybackService : MediaLibraryService() {
             putLong(EXTRA_REPEAT_TRACK_ID, state.trackId ?: -1L)
             putBoolean(EXTRA_REPEAT_FINISHED, state.finished)
             putString(EXTRA_REPEAT_BADGE, state.badge)
+            radioNowPlaying?.let { nowPlaying ->
+                putString(
+                    EXTRA_RADIO_NOW_PLAYING_MEDIA_ID,
+                    nowPlaying.mediaId,
+                )
+                putString(
+                    EXTRA_RADIO_NOW_PLAYING_TITLE,
+                    nowPlaying.title,
+                )
+            }
         }
+    }
+
+    /** Push the merged extras to every controller. */
+    private fun publishSessionExtras() {
+        mediaLibrarySession?.setSessionExtras(sessionExtrasBundle())
     }
 
     /** Push the counter state to every controller (UI badge). */
     private fun publishRepeatState() {
-        mediaLibrarySession?.setSessionExtras(repeatStateBundle())
+        publishSessionExtras()
+    }
+
+    /**
+     * Drop the ICY title (station change, stop, error) and
+     * tell controllers through the merged bundle. A title
+     * that is already gone publishes nothing.
+     */
+    private fun clearRadioNowPlaying() {
+        if (radioNowPlaying == null) return
+        radioNowPlaying = null
+        publishSessionExtras()
     }
 
     private fun applyRepeatAction(action: RepeatModeAction) {
@@ -2881,6 +2927,40 @@ class PlaybackService : MediaLibraryService() {
             publishWidgetState()
         }
 
+        override fun onMetadata(metadata: Metadata) {
+            // Radio ICY now-playing (v4.34): parse only
+            // IcyInfo.title, only for the live radio item.
+            // The media item itself is never replaced, so
+            // the notification keeps the station name; the
+            // title travels in merged session extras for
+            // the radio card alone and is stored nowhere.
+            val item = player.currentMediaItem ?: return
+            if (!StreamRecoveryPolicy.isRadioMediaId(item.mediaId)) {
+                return
+            }
+            var rawTitle: String? = null
+            for (i in 0 until metadata.length()) {
+                val entry = metadata.get(i)
+                if (entry is IcyInfo) {
+                    rawTitle = entry.title
+                    break
+                }
+            }
+            if (rawTitle == null) return
+            val next = RadioNowPlayingPolicy.onTitle(
+                current = radioNowPlaying,
+                mediaId = item.mediaId,
+                rawTitle = rawTitle,
+                stationName = item.mediaMetadata.title?.toString(),
+            )
+            // Dedupe: an unchanged title (same instance
+            // back from the policy) publishes nothing; an
+            // unusable title clears any stale one.
+            if (next === radioNowPlaying) return
+            radioNowPlaying = next
+            publishSessionExtras()
+        }
+
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
             // Title/artist/artwork landed after the transition:
             // refresh the widget face (dedupe drops no-ops).
@@ -3005,6 +3085,17 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // ICY title belongs to its station only (v4.34):
+            // a different station, a song, or an emptied
+            // playlist clears it before anything else runs.
+            if (RadioNowPlayingPolicy.shouldClear(
+                    radioNowPlaying,
+                    mediaItem?.mediaId,
+                    hasError = false,
+                )
+            ) {
+                clearRadioNowPlaying()
+            }
             // Track change cancels a connectivity hold
             // (v4.32); the same media re-preparing keeps it.
             if (!connectivityHold.alreadyAttempted(
@@ -3216,6 +3307,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            // A failed station keeps no ICY title (v4.34),
+            // even when a recovery below resumes the stream;
+            // the resumed stream earns a fresh title.
+            clearRadioNowPlaying()
             cancelCrossfade()
             // Exact podcast position before anything moves the
             // player (v3.78): an error must not lose the second
@@ -3904,7 +3999,7 @@ class PlaybackService : MediaLibraryService() {
                 )
                 return Futures.immediateFuture(
                     SessionResult(
-                        SessionResult.RESULT_SUCCESS, repeatStateBundle(),
+                        SessionResult.RESULT_SUCCESS, sessionExtrasBundle(),
                     ),
                 )
             }
@@ -3919,7 +4014,7 @@ class PlaybackService : MediaLibraryService() {
                 )
                 return Futures.immediateFuture(
                     SessionResult(
-                        SessionResult.RESULT_SUCCESS, repeatStateBundle(),
+                        SessionResult.RESULT_SUCCESS, sessionExtrasBundle(),
                     ),
                 )
             }
@@ -3930,7 +4025,7 @@ class PlaybackService : MediaLibraryService() {
                 applyRepeatAction(repeatCounter.cancel())
                 return Futures.immediateFuture(
                     SessionResult(
-                        SessionResult.RESULT_SUCCESS, repeatStateBundle(),
+                        SessionResult.RESULT_SUCCESS, sessionExtrasBundle(),
                     ),
                 )
             }
@@ -4329,6 +4424,12 @@ class PlaybackService : MediaLibraryService() {
         const val EXTRA_REPEAT_TRACK_ID = "repeat_track_id"
         const val EXTRA_REPEAT_FINISHED = "repeat_finished"
         const val EXTRA_REPEAT_BADGE = "repeat_badge"
+
+        /** Session-extras keys for the radio ICY title (v4.34). */
+        const val EXTRA_RADIO_NOW_PLAYING_MEDIA_ID =
+            "radio_now_playing_media_id"
+        const val EXTRA_RADIO_NOW_PLAYING_TITLE =
+            "radio_now_playing_title"
 
         /** Media id prefix for podcast items (see MediaItemMapper). */
         private const val PODCAST_PREFIX = "podcast:"

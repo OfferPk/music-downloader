@@ -1271,6 +1271,64 @@ object AiGeminiIdeasPolicy {
     ): List<AiTombstone> =
         tombstones.filter { it.category != category }
 
+    /** Rows shown for single unblock in one section. */
+    const val TOMBSTONE_LIST_LIMIT = 50
+
+    /**
+     * Single-unblock list (v4.34): this category's scoped
+     * tombstones plus legacy unscoped ones (they block
+     * this section too, so hiding them would leave no
+     * honest way to allow one back). Other categories'
+     * scoped rows never appear here. Newest first by
+     * [AiTombstone.atMs], capped so a huge store cannot
+     * flood the section; the counts above the list still
+     * tell the whole truth.
+     */
+    fun visibleTombstones(
+        tombstones: List<AiTombstone>,
+        category: ContentCategory,
+        limit: Int = TOMBSTONE_LIST_LIMIT,
+    ): List<AiTombstone> = tombstones
+        .filter { it.category == category || it.category == null }
+        .sortedByDescending { it.atMs }
+        .take(limit.coerceAtLeast(0))
+
+    /**
+     * Remove exactly the row(s) with this identity
+     * (v4.34 single unblock). Identity includes title,
+     * artist, category scope and duration, so a same-title
+     * row at another duration or in another section stays
+     * blocked. Duplicate rows sharing the identity all go:
+     * leaving one behind would keep blocking while the UI
+     * claimed the song was allowed again.
+     */
+    fun withoutTombstoneIdentity(
+        tombstones: List<AiTombstone>,
+        identity: String,
+    ): List<AiTombstone> = tombstones.filterNot {
+        tombstoneIdentity(it) == identity
+    }
+
+    /** How a tombstone row's title may be shown (v4.34). */
+    enum class TombstoneLabelKind {
+        /** Stored title key, shown exactly as stored. */
+        KEY,
+
+        /** "__noise__" bucket: label it, never show raw. */
+        NOISE_ONLY,
+
+        /** "__symbol__" bucket: label it, never show raw. */
+        SYMBOL_ONLY,
+    }
+
+    fun tombstoneLabelKind(
+        stone: AiTombstone,
+    ): TombstoneLabelKind = when (stone.titleKey) {
+        "__noise__" -> TombstoneLabelKind.NOISE_ONLY
+        "__symbol__" -> TombstoneLabelKind.SYMBOL_ONLY
+        else -> TombstoneLabelKind.KEY
+    }
+
     /**
      * Sources that crossed the mute line (3 deletes past
      * their unmute baseline) and are not actively muted yet.

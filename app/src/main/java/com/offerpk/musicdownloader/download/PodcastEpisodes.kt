@@ -150,7 +150,13 @@ object PodcastEpisodePlanner {
                     autoWifiOnly = episode.autoWifiOnly || forceWifiOnly,
                     scheduleOverride = episode.scheduleOverride ||
                         scheduleOverride,
-                    autoQueued = episode.autoQueued || autoQueued,
+                    // v4.34: a manual tap (autoQueued =
+                    // false) on an auto-queued episode
+                    // makes it the user's own job — the
+                    // storage halt and auto cap no longer
+                    // hold it. An auto re-queue keeps it.
+                    autoQueued = autoQueued &&
+                        episode.autoQueued,
                 )
                 else -> episode.copy(
                     status = when {
@@ -195,6 +201,7 @@ object PodcastEpisodePlanner {
         budgetPaused: Boolean = false,
         scheduleBlocked: Boolean = false,
         onlyId: String? = null,
+        storageHaltAuto: Boolean = false,
     ): PodcastEpisode? {
         if (episodes.any {
                 it.status == PodcastDownloadStatus.DOWNLOADING
@@ -216,6 +223,10 @@ object PodcastEpisodePlanner {
                 // A subscription Wi-Fi-only episode never starts
                 // on metered data; later episodes still may.
                 !(it.autoWifiOnly && metered) &&
+                // v4.34 storage halt: only auto-queued
+                // episodes stop; a manual episode behind
+                // them still starts.
+                !(storageHaltAuto && it.autoQueued) &&
                 (it.status == PodcastDownloadStatus.QUEUED ||
                 it.status == PodcastDownloadStatus.WAITING_WIFI ||
                 it.status == PodcastDownloadStatus.WAITING_BUDGET ||
@@ -722,6 +733,7 @@ object PodcastForegroundPolicy {
         budgetPaused: Boolean = false,
         scheduleBlocked: Boolean = false,
         metered: Boolean = false,
+        storageHaltAuto: Boolean = false,
     ): PodcastForegroundStatus? {
         val active = episodes.firstOrNull {
             it.status == PodcastDownloadStatus.DOWNLOADING
@@ -750,7 +762,15 @@ object PodcastForegroundPolicy {
         ) {
             emptyList()
         } else {
-            candidates.filter { !(it.autoWifiOnly && metered) }
+            candidates.filter {
+                !(it.autoWifiOnly && metered) &&
+                    // v4.34: storage-held auto work must
+                    // not keep the foreground service
+                    // alive; manual work still does. A
+                    // running episode always keeps it
+                    // (active check below).
+                    !(storageHaltAuto && it.autoQueued)
+            }
         }
         if (active == null && startableCandidates.isEmpty()) {
             return null
@@ -782,6 +802,52 @@ object PodcastForegroundPolicy {
                 "${status.progressPercent}|${status.queuedCount}|" +
                 status.waitingWifiCount
         }
+}
+
+/**
+ * Podcast auto-download storage banner (v4.34): shown
+ * only when auto work is ACTUALLY halted by low
+ * storage — free space below
+ * [LowStoragePolicy.AUTO_HALT_BYTES] AND at least one
+ * auto episode is waiting behind the halt (queued /
+ * gate-waiting auto work, or cap-held auto work whose
+ * promotion the halt stopped). Low storage alone, an
+ * unknown measurement, a running episode, or manual
+ * work never raises it. [freeMb] is the measured free
+ * space for the banner text.
+ */
+data class PodcastStorageBanner(
+    val freeMb: Long,
+    val haltedAutoCount: Int,
+)
+
+object PodcastStorageBannerPolicy {
+
+    fun banner(
+        episodes: List<PodcastEpisode>,
+        freeBytes: Long,
+    ): PodcastStorageBanner? {
+        if (!LowStoragePolicy.haltAuto(freeBytes)) {
+            return null
+        }
+        val halted = episodes.count { episode ->
+            (episode.autoQueued &&
+                episode.status in setOf(
+                    PodcastDownloadStatus.QUEUED,
+                    PodcastDownloadStatus.WAITING_WIFI,
+                    PodcastDownloadStatus.WAITING_BUDGET,
+                    PodcastDownloadStatus.WAITING_SCHEDULE,
+                )) ||
+                (episode.capHeld &&
+                    episode.status ==
+                    PodcastDownloadStatus.NOT_DOWNLOADED)
+        }
+        if (halted == 0) return null
+        return PodcastStorageBanner(
+            freeMb = LowStoragePolicy.freeMb(freeBytes),
+            haltedAutoCount = halted,
+        )
+    }
 }
 
 /**

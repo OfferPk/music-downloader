@@ -272,10 +272,43 @@ internal object LibraryBrowseLogic {
     fun filterGroups(
         groups: List<LibraryBrowseGroup>,
         query: String,
+    ): List<LibraryBrowseGroup> = filterGroups(
+        groups, query, emptyList(),
+        LibraryBrowseDimension.ARTIST,
+    )
+
+    /**
+     * As above, plus (v4.34) a group also stays when a song
+     * inside it matches the search box — typing a song's
+     * name in Browse finds the artist / album / genre /
+     * year group that holds it, instead of an empty list
+     * because no group label carries the song's name.
+     *
+     * [base] is the same section-scoped list the groups
+     * were built from, so a match can never pull in a
+     * group through another section's song. Groups return
+     * unchanged: [LibraryBrowseGroup.songCount] stays the
+     * group's real count, never the number of matching
+     * songs, so the card never lies about its size.
+     */
+    fun filterGroups(
+        groups: List<LibraryBrowseGroup>,
+        query: String,
+        base: List<Song>,
+        dimension: LibraryBrowseDimension,
     ): List<LibraryBrowseGroup> {
         val tokens = LibrarySearchText.tokens(query)
         if (tokens.isEmpty()) return groups
+        // One pass over the section: keys of groups holding
+        // at least one matching song.
+        val songMatchKeys = HashSet<String>()
+        for (song in base) {
+            if (LibrarySearchText.matches(song, tokens)) {
+                songMatchKeys += keyOf(song, dimension)
+            }
+        }
         return groups.filter { group ->
+            if (group.key in songMatchKeys) return@filter true
             // v4.28: unknown group searchable EN/UR.
             val label = if (group.isUnknown) {
                 "unknown نامعلوم"

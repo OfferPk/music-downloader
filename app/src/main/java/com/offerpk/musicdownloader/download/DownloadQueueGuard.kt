@@ -50,6 +50,18 @@ object DownloadQueueGuard {
             state is DownloadState.Idle
 
     /**
+     * Gate-held states (v4.34): an engine that parks
+     * its just-started job back to held (playlist
+     * pre-fetch gate recheck) ends the queue task as
+     * an eject — no history row, no .part sweep, the
+     * job waits in the waiting slot / held store.
+     */
+    fun isGateHeld(state: DownloadState): Boolean =
+        state is DownloadState.QueuedForWifi ||
+            state is DownloadState.QueuedForBudget ||
+            state is DownloadState.QueuedForSchedule
+
+    /**
      * Watches one task's engine state from just before it
      * starts. A terminal state is accepted only after the task
      * has shown a non-terminal state of its own (arming), or
@@ -64,6 +76,12 @@ object DownloadQueueGuard {
         private var armed: Boolean = !isTerminal(beforeStart)
 
         fun accept(state: DownloadState, force: Boolean = false): Boolean {
+            if (isGateHeld(state)) {
+                // Only a NEW held state parks this task;
+                // the held state that was already showing
+                // before start belongs to another job.
+                return state !== beforeStart
+            }
             if (!isTerminal(state)) {
                 armed = true
                 return false

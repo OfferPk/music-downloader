@@ -1393,6 +1393,52 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit()
             .putString(KEY_RADIO_CACHE, value).apply()
 
+    /**
+     * Recently played radio stations (v4.34), newest first,
+     * encoded with the same RadioBrowser station codec as
+     * favourites and trimmed to its recent cap before encode.
+     * A listening convenience on this phone only: deliberately
+     * NOT part of backup/restore, so a restored phone starts
+     * with no recent list instead of inheriting one.
+     */
+    var radioRecentRaw: String
+        get() = prefs.getString(KEY_RADIO_RECENT, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_RADIO_RECENT, value).apply()
+
+    /**
+     * Armed duration sleep timer (v4.34): wall-clock deadline
+     * plus the total it was armed/extended with, so a process
+     * restart can re-arm only while the deadline is still in
+     * the future and a clock jump can never stretch the
+     * remainder past the total. Device-local only: never in
+     * backup/restore (a restored timer must never pause
+     * playback on another phone), and end-of-track sleep is
+     * never written here at all.
+     */
+    val sleepTimerDeadlineMs: Long
+        get() = prefs.getLong(KEY_SLEEP_TIMER_DEADLINE_MS, 0L)
+
+    /** Total the armed sleep timer was set/extended with. */
+    val sleepTimerTotalMs: Long
+        get() = prefs.getLong(KEY_SLEEP_TIMER_TOTAL_MS, 0L)
+
+    /** Save deadline + total in one edit, never half a timer. */
+    fun saveSleepTimer(deadlineMs: Long, totalMs: Long) {
+        prefs.edit()
+            .putLong(KEY_SLEEP_TIMER_DEADLINE_MS, deadlineMs)
+            .putLong(KEY_SLEEP_TIMER_TOTAL_MS, totalMs)
+            .apply()
+    }
+
+    /** Forget any armed duration sleep timer (both keys). */
+    fun clearSleepTimer() {
+        prefs.edit()
+            .remove(KEY_SLEEP_TIMER_DEADLINE_MS)
+            .remove(KEY_SLEEP_TIMER_TOTAL_MS)
+            .apply()
+    }
+
     /** Ambient mixer volumes, encoded "RAIN=50,WIND=20" (v3.58). */
     var ambientVolumesRaw: String
         get() = prefs.getString(KEY_AMBIENT_VOLUMES, "") ?: ""
@@ -1657,6 +1703,11 @@ class SettingsStore(context: Context) {
         const val KEY_THEME_STUDIO = "theme_studio_v1"
         const val KEY_RADIO_FAVOURITES = "radio_favourites_v1"
         const val KEY_RADIO_CACHE = "radio_cache_v1"
+        const val KEY_RADIO_RECENT = "radio_recent_v1"
+        const val KEY_SLEEP_TIMER_DEADLINE_MS =
+            "sleep_timer_deadline_ms_v1"
+        const val KEY_SLEEP_TIMER_TOTAL_MS =
+            "sleep_timer_total_ms_v1"
         const val KEY_PODCAST_LANGUAGE = "podcast_language_v1"
         const val KEY_PODCAST_URDU_VOLUME = "podcast_urdu_volume_v1"
         const val KEY_AMBIENT_VOLUMES = "ambient_volumes_v1"

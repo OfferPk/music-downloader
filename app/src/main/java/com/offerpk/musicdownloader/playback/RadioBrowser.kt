@@ -199,6 +199,9 @@ object RadioBrowser {
     /** Saved favourites cap (v3.80 sanitize). */
     const val MAX_FAVOURITES = 200
 
+    /** Recently played stations kept (v4.34), newest first. */
+    const val MAX_RECENT_STATIONS = 12
+
     /** v3.97 decode scan bound for hand-edited blobs. */
     const val MAX_DECODE_SCAN = 2_000
 
@@ -724,6 +727,83 @@ object RadioBrowser {
         return mergeStations(emptyList(), stations)
             .take(MAX_FAVOURITES)
     }
+
+    // ---- Recently played stations (v4.34) ----
+
+    /**
+     * Same station? Identity match or same stream URL — the
+     * same truth the radio list UI dedupes by, kept here so
+     * playback-layer callers never import the UI layer.
+     */
+    fun isSameStation(a: RadioStation, b: RadioStation): Boolean =
+        identity(a) == identity(b) ||
+            (a.streamUrl.isNotBlank() && a.streamUrl == b.streamUrl)
+
+    /**
+     * [stations] deduped (first copy wins) and trimmed to
+     * the recent cap. Applied before every encode, so the
+     * stored recent list can never grow past the cap even
+     * from a hand-edited or older longer blob.
+     */
+    fun trimRecent(
+        stations: List<RadioStation>,
+        cap: Int = MAX_RECENT_STATIONS,
+    ): List<RadioStation> {
+        val limit = cap.coerceAtLeast(0)
+        if (limit == 0) return emptyList()
+        val kept = ArrayList<RadioStation>(minOf(stations.size, limit))
+        for (station in stations) {
+            if (kept.size >= limit) break
+            if (kept.none { isSameStation(it, station) }) {
+                kept += station
+            }
+        }
+        return kept
+    }
+
+    /**
+     * Record [station] as most-recent: it moves to the front,
+     * any older copy of the same station (same identity or
+     * same stream URL) drops out, and the list is trimmed to
+     * the cap. Pure — the caller persists the result.
+     */
+    fun recordRecent(
+        existing: List<RadioStation>,
+        station: RadioStation,
+        cap: Int = MAX_RECENT_STATIONS,
+    ): List<RadioStation> = trimRecent(
+        listOf(station) +
+            existing.filterNot { isSameStation(it, station) },
+        cap,
+    )
+
+    /**
+     * Recent stations to show first on the radio screen:
+     * deduped and capped, newest first. The sections below
+     * it (favourites, browse results) drop any station
+     * already shown here via [excludingStations], so one
+     * station never appears twice on the screen while the
+     * recent order stays truthful.
+     */
+    fun visibleRecent(
+        recent: List<RadioStation>,
+    ): List<RadioStation> = trimRecent(recent)
+
+    /** [stations] without any station already in [shown]. */
+    fun excludingStations(
+        stations: List<RadioStation>,
+        shown: List<RadioStation>,
+    ): List<RadioStation> = stations.filter { station ->
+        shown.none { isSameStation(it, station) }
+    }
+
+    /** Encode recent stations, trimmed before encode. */
+    fun encodeRecent(stations: List<RadioStation>): String =
+        encodeStations(trimRecent(stations))
+
+    /** Decode recent stations; malformed input reads empty. */
+    fun decodeRecent(raw: String): List<RadioStation> =
+        trimRecent(decodeStations(raw))
 
     private fun stationJson(st: RadioStation): JSONObject =
         JSONObject()

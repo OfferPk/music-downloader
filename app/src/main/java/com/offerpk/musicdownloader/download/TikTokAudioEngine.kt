@@ -727,7 +727,26 @@ context.getString(R.string.err_not_tiktok_link),
                 label = "TikTok download",
                 state = _state,
                 cleanupDirs = songDirs(),
-                start = { beginDownload(url, category) },
+                start = { task ->
+                    // v4.34 start-time gate recheck,
+                    // grant read live from the task.
+                    downloadEngine.gateGuardOrThrow(task)
+                    beginDownload(url, category)
+                },
+                gateCheck = { downloadEngine.gateBlockNow() },
+                onGateBlocked = { task, block ->
+                    downloadEngine.parkGateBlocked(
+                        task, block, OWNER,
+                        holdsOther = {
+                            holdsOtherLink(
+                                task.url, task.category,
+                                task.options,
+                            )
+                        },
+                        setWaiting = { _state.value = it },
+                        watch = { watchForBudgetRelease() },
+                    )
+                },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = {
                     // Queued-cancel isolation (v2.96): only

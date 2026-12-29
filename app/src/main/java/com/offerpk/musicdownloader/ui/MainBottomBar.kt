@@ -75,6 +75,10 @@ fun MainBottomBar(
     onMiniPlayerTap: () -> Unit,
     onNext: (() -> Unit)? = null,
     onPrevious: (() -> Unit)? = null,
+    // Sleep countdown for the mini-player pill (v4.34),
+    // display-only; defaults keep older call sites working.
+    sleepRemainingMs: Long? = null,
+    sleepEndOfTrack: Boolean = false,
 ) {
     Column {
         if (currentSong != null) {
@@ -87,6 +91,8 @@ fun MainBottomBar(
                 onTap = onMiniPlayerTap,
                 onNext = onNext,
                 onPrevious = onPrevious,
+                sleepRemainingMs = sleepRemainingMs,
+                sleepEndOfTrack = sleepEndOfTrack,
             )
         }
         // v2.66: label size follows the window (8sp on a 360dp

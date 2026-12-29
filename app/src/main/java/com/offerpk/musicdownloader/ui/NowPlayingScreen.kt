@@ -238,6 +238,8 @@ fun NowPlayingScreen(
     sleepRemainingMs: Long? = null,
     sleepEndOfTrack: Boolean = false,
     onSleepEndOfTrack: () -> Unit = {},
+    // Extend an armed duration timer by 10 minutes (v4.34).
+    onExtendSleepTimer: () -> Unit = {},
     // Bookmarks/chapters/notes + A-B loop (v2.79); defaults keep
     // older call sites working with an empty, inert panel.
     bookmarks: List<TrackBookmark> = emptyList(),
@@ -1096,6 +1098,25 @@ fun NowPlayingScreen(
                         selected = sleepTimerMinutes == minutes,
                         onClick = { onSetSleepTimer(minutes) },
                         label = { Text(stringResource(R.string.sleep_minutes, minutes)) },
+                    )
+                }
+                // +10 min (v4.34): only while a duration
+                // timer is armed — remaining + 10, capped;
+                // end-of-track mode has no fixed remainder.
+                if (sleepTimerMinutes != null && !sleepEndOfTrack &&
+                    (sleepRemainingMs == null ||
+                        sleepRemainingMs < 1440L * 60_000L)
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onExtendSleepTimer,
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.sleep_extend_10,
+                                ),
+                            )
+                        },
                     )
                 }
                 FilterChip(

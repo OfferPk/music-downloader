@@ -40,6 +40,8 @@ class AsalGapsV433Test {
         val formatOnly = setOf(
             // "%1$s: %2$d" — category name + count only.
             "import_preview_category",
+            // "%1$s: %2$d" — section name + count only.
+            "backup_missing_download_category",
         )
         val romanOnly = entries.filter { (key, value) ->
             prefixes.any { key.startsWith(it) } &&

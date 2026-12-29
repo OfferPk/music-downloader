@@ -18,6 +18,9 @@ import com.offerpk.musicdownloader.playback.QueueHistoryEntry
 import com.offerpk.musicdownloader.playback.QueueHistoryPolicy
 import com.offerpk.musicdownloader.playback.QueueHistorySummary
 import com.offerpk.musicdownloader.playback.PreviewTrack
+import com.offerpk.musicdownloader.playback.RadioBrowser
+import com.offerpk.musicdownloader.playback.RadioNowPlaying
+import com.offerpk.musicdownloader.playback.RadioStation
 import com.offerpk.musicdownloader.playback.SleepEndOfTrackPolicy
 import com.offerpk.musicdownloader.playback.SleepFade
 import com.offerpk.musicdownloader.playback.buildDefaultSectionQueue
@@ -39,6 +42,102 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** What a persisted sleep timer means on restart (v4.34). */
+internal sealed interface SleepTimerRestoreDecision {
+    /** Deadline still ahead: re-arm for [remainingMs]. */
+    data class Rearm(
+        val remainingMs: Long,
+        val totalMs: Long,
+    ) : SleepTimerRestoreDecision
+
+    /** Expired or corrupt: clear silently, never pause. */
+    data object Clear : SleepTimerRestoreDecision
+
+    /** Nothing was persisted. */
+    data object None : SleepTimerRestoreDecision
+}
+
+/**
+ * Pure sleep-timer extend/persistence decisions (v4.34),
+ * extending [SleepTimerPolicy] from the playback layer:
+ * extend is remaining + minutes capped at 1440 minutes,
+ * persistence is a wall-clock deadline plus its total, a
+ * restart re-arms only while the deadline is still ahead,
+ * an expired timer clears silently and never pauses new
+ * playback, and a clock jump can never stretch the
+ * remainder past the total it was armed with.
+ */
+internal fun SleepTimerPolicy.totalMsForMinutes(
+    minutes: Int,
+): Long? = minutes.takeIf { it in 1..1440 }?.times(60_000L)
+
+/** Remaining after extending, or null when not extendable. */
+internal fun SleepTimerPolicy.extendedRemainingMs(
+    remainingMs: Long,
+    addMinutes: Int,
+): Long? {
+    if (remainingMs <= 0L || addMinutes <= 0) return null
+    val capMs = 1440L * 60_000L
+    if (remainingMs >= capMs) return null
+    return (remainingMs + addMinutes * 60_000L)
+        .coerceAtMost(capMs)
+}
+
+/** Wall-clock deadline for a timer of [totalMs] from [nowMs]. */
+internal fun SleepTimerPolicy.deadlineMs(
+    nowMs: Long,
+    totalMs: Long,
+): Long = nowMs + totalMs.coerceIn(0L, 1440L * 60_000L)
+
+/** Whole minutes to show for [remainingMs] (ceil, capped). */
+internal fun SleepTimerPolicy.minutesForRemaining(
+    remainingMs: Long,
+): Int = ((remainingMs.coerceAtLeast(0L) + 59_999L) / 60_000L)
+    .toInt().coerceIn(1, 1440)
+
+/** Restart decision for a persisted deadline + total. */
+internal fun SleepTimerPolicy.restoreDecision(
+    deadlineMs: Long,
+    totalMs: Long,
+    nowMs: Long,
+): SleepTimerRestoreDecision {
+    if (deadlineMs <= 0L && totalMs <= 0L) {
+        return SleepTimerRestoreDecision.None
+    }
+    val capMs = 1440L * 60_000L
+    if (deadlineMs <= 0L || totalMs <= 0L || totalMs > capMs) {
+        return SleepTimerRestoreDecision.Clear
+    }
+    val remainingMs = deadlineMs - nowMs
+    if (remainingMs <= 0L) {
+        // Expired while the process was gone: clear
+        // silently. Playback started since must never be
+        // paused by a timer whose moment already passed.
+        return SleepTimerRestoreDecision.Clear
+    }
+    // Clock-jump guard: the remainder never exceeds the
+    // total the timer was armed/extended with.
+    return SleepTimerRestoreDecision.Rearm(
+        remainingMs = remainingMs.coerceAtMost(totalMs),
+        totalMs = totalMs,
+    )
+}
+
+/**
+ * Countdown as mm:ss for the mini-player pill / radio card
+ * (ceil seconds, so 59.5s left still reads 01:00; minutes
+ * may exceed 59 for a long timer).
+ */
+internal fun SleepTimerPolicy.formatMmSs(
+    remainingMs: Long,
+): String {
+    val totalSeconds =
+        (remainingMs.coerceAtLeast(0L) + 999L) / 1000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "%02d:%02d".format(minutes, seconds)
+}
 
 /**
  * Playback actions for the UI. The queue is the lazy queue: favourites
@@ -95,12 +194,39 @@ class PlayerViewModel(
     val podcast: StateFlow<PreviewTrack?> = controller.podcast
 
     /** Live radio station playing right now (v3.58), or null. */
-    val radio: StateFlow<com.offerpk.musicdownloader.playback.RadioStation?> =
-        controller.radio
+    val radio: StateFlow<RadioStation?> = controller.radio
 
-    fun playRadio(
-        station: com.offerpk.musicdownloader.playback.RadioStation,
-    ) = controller.playRadio(station)
+    /**
+     * ICY now-playing title for the live station (v4.34),
+     * mediaId-bound and display-only, or null.
+     */
+    val radioNowPlaying: StateFlow<RadioNowPlaying?> =
+        controller.radioNowPlaying
+
+    /**
+     * Recently played radio stations (v4.34), newest first,
+     * capped and deduped by [RadioBrowser.recordRecent].
+     * Phone-only convenience: never in backup/restore, and
+     * the section is plainly "Recent" — a station here is
+     * never labelled Naat/Qawwali or any library category.
+     */
+    private val _radioRecent = MutableStateFlow(
+        RadioBrowser.decodeRecent(settings.radioRecentRaw),
+    )
+    val radioRecent: StateFlow<List<RadioStation>> =
+        _radioRecent.asStateFlow()
+
+    fun playRadio(station: RadioStation) {
+        // Record first (move-to-front, cap trimmed before
+        // encode), then play: the Recent section is truthful
+        // even if this station turns out to be off.
+        val next = RadioBrowser.recordRecent(
+            _radioRecent.value, station,
+        )
+        _radioRecent.value = next
+        settings.radioRecentRaw = RadioBrowser.encodeRecent(next)
+        controller.playRadio(station)
+    }
 
     fun stopRadio() = controller.stopRadio()
 
@@ -296,6 +422,12 @@ class PlayerViewModel(
 
     init {
         controller.connect()
+        // Re-arm a persisted duration sleep timer only while
+        // its wall-clock deadline is still ahead (v4.34);
+        // an expired one clears silently and never pauses
+        // playback started since. End-of-track sleep is
+        // never persisted, so it never re-arms here.
+        restorePersistedSleepTimer()
         viewModelScope.launch {
             controller.repeatState.collect { _repeatBadge.value = it.badge }
         }
@@ -363,6 +495,9 @@ class PlayerViewModel(
 
     override fun onCleared() {
         sleepTimerJob?.cancel()
+        // Persisted deadline deliberately kept (v4.34): the
+        // next ViewModel/process re-arms it if still ahead,
+        // or clears it silently if it expired meanwhile.
         // Never leave the service faded if this screen goes away
         // mid-fade: put the listening volume back first.
         resetSleepFade()
@@ -1309,36 +1444,131 @@ class PlayerViewModel(
      * smoothly to silence, then playback pauses and the listening
      * volume is restored so the next play is normal. Cancelling or
      * choosing a new length mid-fade restores the volume at once.
-     * The timer lives in this ViewModel, so it ends if the app
-     * process is killed. It only pauses and scales volume: the
-     * queue, category isolation, and the service-side repeat
-     * counter are untouched.
+     * A duration timer persists its wall-clock deadline + total
+     * (v4.34, never in backup), so a process restart re-arms it
+     * only while the deadline is still ahead; an expired timer
+     * clears silently and never pauses new playback. It only
+     * pauses and scales volume: the queue, category isolation,
+     * and the service-side repeat counter are untouched.
      */
     fun setSleepTimer(minutes: Int?) {
+        val totalMs = minutes
+            ?.coerceAtMost(1440)
+            ?.let { SleepTimerPolicy.totalMsForMinutes(it) }
+        if (totalMs == null) {
+            notifySleepArmed(false)
+            sleepTimerJob?.cancel()
+            sleepTimerJob = null
+            _sleepEndOfTrack.value = false
+            resetSleepFade()
+            _sleepTimerMinutes.value = null
+            _sleepRemainingMs.value = null
+            settings.clearSleepTimer()
+            return
+        }
+        startSleepTimer(totalMs, persistTotalMs = totalMs)
+    }
+
+    /**
+     * Extend an armed duration timer by [addMinutes]
+     * (v4.34): remaining + minutes, capped at 1440 minutes
+     * total remaining. Extending mid-fade puts the listening
+     * volume back through [resetSleepFade] first, so the
+     * fade restarts from the real base at the new end.
+     * End-of-track sleep is not extended (it has no fixed
+     * remainder to add to) and is never persisted. Returns
+     * false when nothing was extended.
+     */
+    fun extendSleepTimer(addMinutes: Int = 10): Boolean {
+        if (_sleepEndOfTrack.value ||
+            _sleepTimerMinutes.value == null
+        ) {
+            return false
+        }
+        val remainingMs = _sleepRemainingMs.value ?: return false
+        val extendedMs = SleepTimerPolicy.extendedRemainingMs(
+            remainingMs, addMinutes,
+        ) ?: return false
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        // Volume base wapas, resetSleepFade raastay se:
+        // exactly the captured listening level, once.
+        resetSleepFade()
+        startSleepTimer(
+            extendedMs,
+            persistTotalMs = extendedMs,
+            resetFade = false,
+        )
+        return true
+    }
+
+    /**
+     * Re-arm a persisted duration timer on start (v4.34).
+     * Only a still-future deadline re-arms; expired/corrupt
+     * state clears silently with no pause, ever.
+     */
+    private fun restorePersistedSleepTimer() {
+        when (
+            val decision = SleepTimerPolicy.restoreDecision(
+                deadlineMs = settings.sleepTimerDeadlineMs,
+                totalMs = settings.sleepTimerTotalMs,
+                nowMs = System.currentTimeMillis(),
+            )
+        ) {
+            is SleepTimerRestoreDecision.Rearm -> startSleepTimer(
+                decision.remainingMs,
+                persistTotalMs = decision.totalMs,
+            )
+            SleepTimerRestoreDecision.Clear ->
+                settings.clearSleepTimer()
+            SleepTimerRestoreDecision.None -> Unit
+        }
+    }
+
+    /**
+     * Arm a duration timer for [remainingMs] from now and
+     * persist deadline + [persistTotalMs]. Shared by set,
+     * extend, and restart re-arm so fade, countdown, and
+     * persistence can never drift apart.
+     */
+    private fun startSleepTimer(
+        remainingMs: Long,
+        persistTotalMs: Long,
+        resetFade: Boolean = true,
+    ) {
         // Tell the service first: arming cancels any crossfade
         // and restores the listening volume before the sleep
         // fade captures its base, so the two never fight.
-        notifySleepArmed(minutes?.takeIf { it > 0 } != null)
+        notifySleepArmed(true)
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         _sleepEndOfTrack.value = false
-        resetSleepFade()
-        _sleepTimerMinutes.value = minutes?.takeIf { it > 0 }
-        _sleepRemainingMs.value = _sleepTimerMinutes.value?.let { it * 60_000L }
-        val length = _sleepTimerMinutes.value ?: return
-        val totalMs = length * 60_000L
-        val fadeWindowMs = SleepFade.fadeWindowMs(totalMs)
+        if (resetFade) resetSleepFade()
+        _sleepTimerMinutes.value =
+            SleepTimerPolicy.minutesForRemaining(remainingMs)
+        _sleepRemainingMs.value = remainingMs
+        settings.saveSleepTimer(
+            deadlineMs = SleepTimerPolicy.deadlineMs(
+                System.currentTimeMillis(), remainingMs,
+            ),
+            totalMs = persistTotalMs,
+        )
+        val fadeWindowMs = SleepFade.fadeWindowMs(remainingMs)
         sleepTimerJob = viewModelScope.launch {
             // Monotonic deadline, so the fade tracks real time even
             // if a tick is delayed; 250 ms steps keep it smooth.
-            val deadlineMs = System.nanoTime() / 1_000_000L + totalMs
-            var remaining = totalMs
+            val deadlineMs =
+                System.nanoTime() / 1_000_000L + remainingMs
+            var remaining = remainingMs
             while (remaining > 0) {
                 delay(remaining.coerceAtMost(250L))
                 remaining = deadlineMs - System.nanoTime() / 1_000_000L
                 _sleepRemainingMs.value = remaining.coerceAtLeast(0L)
                 applySleepFade(remaining, fadeWindowMs)
             }
+            // Clear persistence before pausing: a process
+            // death right here must not re-arm a spent timer.
+            settings.clearSleepTimer()
             controller.setVolume(0f)
             controller.pause()
             resetSleepFade()
@@ -1357,6 +1587,10 @@ class PlayerViewModel(
      * with nothing playing adopts the first track instead of
      * pausing it at once, and a preview/podcast the user starts
      * meanwhile is never paused by the timer.
+     *
+     * End-of-track sleep is never persisted (v4.34): arming
+     * it clears any persisted duration timer, and a restart
+     * never re-arms it.
      */
     fun setSleepEndOfTrack() {
         notifySleepArmed(true)
@@ -1365,6 +1599,7 @@ class PlayerViewModel(
         _sleepTimerMinutes.value = null
         _sleepEndOfTrack.value = true
         _sleepRemainingMs.value = null
+        settings.clearSleepTimer()
         resetSleepFade()
         val policy = SleepEndOfTrackPolicy(
             startSongId = controller.currentSong.value?.id,

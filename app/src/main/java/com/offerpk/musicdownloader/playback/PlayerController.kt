@@ -231,6 +231,112 @@ object QueueSyncPolicy {
 }
 
 /**
+ * One ICY now-playing title (v4.34), bound to the radio
+ * mediaId it arrived on so a late title can never label a
+ * different station. Display only: it never becomes a
+ * library row, a history/taste signal, or a category — the
+ * station name stays the notification title.
+ */
+data class RadioNowPlaying(
+    val mediaId: String,
+    val title: String,
+)
+
+/**
+ * Pure ICY title decisions (v4.34). The service parses only
+ * IcyInfo.title and publishes it in session extras; this
+ * policy decides what may be shown: control/bidi-spoofing
+ * characters stripped, whitespace collapsed, length capped
+ * grapheme-safely, blank or station-name repeats dropped,
+ * and an unchanged title deduped so the UI never churns.
+ */
+object RadioNowPlayingPolicy {
+
+    /** Longest ICY title ever shown. */
+    const val MAX_TITLE_CHARS = 120
+
+    /**
+     * Display-safe title, or null when nothing honest can be
+     * shown (blank, unreadable, or just the station name
+     * again). Bidi isolates are added by the UI display path
+     * (BidiTitle), never trusted from the stream itself.
+     */
+    fun cleanTitle(raw: String?, stationName: String?): String? {
+        val cleaned = raw.orEmpty()
+            .filter { ch ->
+                !ch.isISOControl() && ch != '\uFFFD' &&
+                    ch.code !in 0x202A..0x202E &&
+                    ch.code !in 0x2066..0x2069 &&
+                    ch != '\u200E' && ch != '\u200F' &&
+                    ch != '\uFEFF'
+            }
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('-', '–', '—', '|', '·', ' ')
+        if (cleaned.isBlank()) return null
+        // Station name may arrive bidi-wrapped from the
+        // media metadata; compare unwrapped.
+        val station = stationName.orEmpty()
+            .filter { ch ->
+                ch.code !in 0x202A..0x202E &&
+                    ch.code !in 0x2066..0x2069 &&
+                    ch != '\u200E' && ch != '\u200F' &&
+                    ch != '\uFEFF'
+            }
+            .trim()
+        if (station.isNotBlank() &&
+            cleaned.equals(station, ignoreCase = true)
+        ) {
+            return null
+        }
+        return BidiTitle.cap(cleaned, MAX_TITLE_CHARS)
+            .takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * The now-playing state after a title arrives for
+     * [mediaId]: the new title, [current] itself when the
+     * same title repeats for the same station (dedupe), or
+     * null when the title is unusable or belongs to no
+     * radio item. A title for a different mediaId replaces
+     * the old one only when it is itself usable.
+     */
+    fun onTitle(
+        current: RadioNowPlaying?,
+        mediaId: String?,
+        rawTitle: String?,
+        stationName: String?,
+    ): RadioNowPlaying? {
+        if (mediaId.isNullOrBlank() ||
+            !StreamRecoveryPolicy.isRadioMediaId(mediaId)
+        ) {
+            return null
+        }
+        val title = cleanTitle(rawTitle, stationName) ?: return null
+        if (current != null &&
+            current.mediaId == mediaId &&
+            current.title == title
+        ) {
+            return current
+        }
+        return RadioNowPlaying(mediaId, title)
+    }
+
+    /**
+     * True when [current] must clear: the live item is no
+     * longer the station the title belongs to (station
+     * change, stop, a song/preview/podcast took over), or
+     * playback errored. Pausing the same station keeps it.
+     */
+    fun shouldClear(
+        current: RadioNowPlaying?,
+        liveMediaId: String?,
+        hasError: Boolean,
+    ): Boolean = current != null &&
+        (hasError || liveMediaId != current.mediaId)
+}
+
+/**
  * The UI side of playback: connects to [PlaybackService]'s MediaSession
  * with a MediaController and exposes plain StateFlows for Compose.
  * Transport (play/pause/next/previous/seek) and the queue are set through
@@ -395,6 +501,24 @@ class PlayerController(
     val radio: StateFlow<RadioStation?> = _radio.asStateFlow()
 
     /**
+     * ICY now-playing title for the live station (v4.34),
+     * bound to its mediaId, or null. Published by the
+     * service in merged session extras; cleared on station
+     * change, stop, error, or anything else taking over.
+     * Display only — never history, taste, library, or a
+     * category signal, and the media item is never replaced
+     * for it (notification keeps the station name).
+     */
+    private val _radioNowPlaying =
+        MutableStateFlow<RadioNowPlaying?>(null)
+    val radioNowPlaying: StateFlow<RadioNowPlaying?> =
+        _radioNowPlaying.asStateFlow()
+
+    private fun clearRadioNowPlaying() {
+        _radioNowPlaying.value = null
+    }
+
+    /**
      * The last player error, or null. Set when the player reports an
      * error (e.g. a stream URL that expired mid-play); cleared when
      * playback becomes ready or a new item is set. The Podcast tab
@@ -544,6 +668,9 @@ class PlayerController(
         queueSyncDebounceJob = null
         queueRefreshGeneration++
         _queueUpdating.value = false
+        // Reconnect re-reads the merged session extras; a
+        // title from the old connection never lingers.
+        clearRadioNowPlaying()
         controller?.release()
         controller = null
         _isConnected.value = false
@@ -664,6 +791,7 @@ class PlayerController(
         _preview.value = null
         _podcast.value = null
         _radio.value = null
+        clearRadioNowPlaying()
         _playerError.value = null
         // Only a strict Auto-DJ/Arc tag is a live queue tag;
         // any other source (a library node, a forged value)
@@ -709,6 +837,7 @@ class PlayerController(
         _preview.value = track
         _podcast.value = null
         _radio.value = null
+        clearRadioNowPlaying()
         _playerError.value = null
         _currentSong.value = null
         _queueTag.value = null
@@ -755,6 +884,7 @@ class PlayerController(
         _podcast.value = track
         _preview.value = null
         _radio.value = null
+        clearRadioNowPlaying()
         _playerError.value = null
         _currentSong.value = null
         _queueTag.value = null
@@ -799,6 +929,7 @@ class PlayerController(
     fun playRadio(station: RadioStation) {
         val c = controller ?: return
         _radio.value = station
+        clearRadioNowPlaying()
         _preview.value = null
         _podcast.value = null
         _playerError.value = null
@@ -824,6 +955,7 @@ class PlayerController(
 
     fun stopRadio() {
         _radio.value = null
+        clearRadioNowPlaying()
         _playerError.value = null
         _positionMs.value = 0L
         _durationMs.value = 0L
@@ -1382,7 +1514,7 @@ class PlayerController(
                     if (result.resultCode ==
                         androidx.media3.session.SessionResult.RESULT_SUCCESS
                     ) {
-                        applyRepeatExtras(result.extras)
+                        applySessionExtras(result.extras)
                     }
                 }
             },
@@ -1410,6 +1542,53 @@ class PlayerController(
         if (fallback != null && _repeatState.value.isActive) {
             setRepeatFallback(fallback)
         }
+    }
+
+    /**
+     * Apply one merged session-extras bundle (v4.34): the
+     * repeat counter and the radio ICY title travel in the
+     * same bundle, so neither publish can erase the other.
+     * A bundle without the repeat key is not a session
+     * bundle at all (an empty command result) and changes
+     * nothing; a real session bundle without radio keys
+     * means the service cleared the title.
+     */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+    private fun applySessionExtras(extras: Bundle) {
+        if (!extras.containsKey(
+                PlaybackService.EXTRA_REPEAT_TARGET,
+            )
+        ) {
+            return
+        }
+        applyRepeatExtras(extras)
+        val mediaId = extras.getString(
+            PlaybackService.EXTRA_RADIO_NOW_PLAYING_MEDIA_ID,
+        )
+        val title = extras.getString(
+            PlaybackService.EXTRA_RADIO_NOW_PLAYING_TITLE,
+        )
+        if (mediaId.isNullOrBlank() || title.isNullOrBlank()) {
+            clearRadioNowPlaying()
+            return
+        }
+        // MediaId-bound: a title for anything but the live
+        // item (or the station the UI just started, whose
+        // transition may not have landed yet) never shows.
+        val liveMediaId = controller?.currentMediaItem?.mediaId
+        val station = _radio.value
+        val stationMediaId = station?.radioMediaId()
+        if (mediaId != liveMediaId && mediaId != stationMediaId) {
+            clearRadioNowPlaying()
+            return
+        }
+        _radioNowPlaying.value = RadioNowPlayingPolicy.onTitle(
+            current = _radioNowPlaying.value,
+            mediaId = mediaId,
+            rawTitle = title,
+            stationName = station
+                ?.takeIf { stationMediaId == mediaId }?.name,
+        )
     }
 
     /** Parse the service's counter state from session extras. */
@@ -1551,6 +1730,7 @@ class PlayerController(
         // Radio too (v3.79): an external stop must not
         // leave a stale station face in the UI.
         _radio.value = null
+        clearRadioNowPlaying()
         _queue.value = emptyList()
         _queueTag.value = null
         _currentSong.value = null
@@ -1609,7 +1789,7 @@ class PlayerController(
             c.playbackState == Player.STATE_ENDED
         // The service may have kept counting while the UI was gone:
         // adopt its counter state as-is.
-        applyRepeatExtras(c.sessionExtras)
+        applySessionExtras(c.sessionExtras)
         val desired = desiredSpeed
         if (desired != null && desiredSpeedPending) {
             desiredSpeedPending = false
@@ -1793,7 +1973,7 @@ class PlayerController(
             controller: MediaController,
             extras: Bundle,
         ) {
-            applyRepeatExtras(extras)
+            applySessionExtras(extras)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1864,6 +2044,17 @@ class PlayerController(
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
                 _repeatWrapCount.value += 1
             }
+            // ICY title belongs to its station only (v4.34):
+            // any other item taking over clears it at once,
+            // before the service's extras update arrives.
+            if (RadioNowPlayingPolicy.shouldClear(
+                    _radioNowPlaying.value,
+                    mediaItem?.mediaId,
+                    hasError = false,
+                )
+            ) {
+                clearRadioNowPlaying()
+            }
             val c = controller ?: return
             _currentIndex.value = c.currentMediaItemIndex.coerceAtLeast(0)
             _positionMs.value = 0L
@@ -1885,6 +2076,7 @@ class PlayerController(
                     _podcast.value = null
                     _preview.value = null
                     _radio.value = null
+                    clearRadioNowPlaying()
                     clearQueueState()
                 }
                 return
@@ -1928,6 +2120,16 @@ class PlayerController(
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            // A failed station keeps no now-playing title
+            // (v4.34); a recovered stream earns a fresh one.
+            if (RadioNowPlayingPolicy.shouldClear(
+                    _radioNowPlaying.value,
+                    controller?.currentMediaItem?.mediaId,
+                    hasError = true,
+                )
+            ) {
+                clearRadioNowPlaying()
+            }
             val song = _currentSong.value
             if (song != null && !repository.audioFileExists(song)) {
                 // The file was deleted outside the app while this

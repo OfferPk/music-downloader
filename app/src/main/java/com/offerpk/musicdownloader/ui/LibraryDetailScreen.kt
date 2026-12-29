@@ -103,6 +103,13 @@ fun LibraryDetailScreen(
     onBack: () -> Unit,
     /** Last add outcome (added / duplicate skipped), when any. */
     playlistMessage: String? = null,
+    /**
+     * Go-To-Artist from the Song Info sheet (v4.34):
+     * same optional shape SongRow takes; null hides that
+     * button, so the existing caller is untouched until
+     * it passes its artist landing.
+     */
+    onGoToArtist: ((Song) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var showAddPicker by rememberSaveable { mutableStateOf(false) }
@@ -614,6 +621,7 @@ fun LibraryDetailScreen(
                             onCustomArtwork = { songForArtwork = it },
                             isAiDownload = AiTagPolicy
                                 .isAiDownload(song, aiTaggedKeys),
+                            onGoToArtist = onGoToArtist,
                         )
                     }
                 }

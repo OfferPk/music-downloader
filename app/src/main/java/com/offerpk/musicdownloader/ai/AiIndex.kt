@@ -379,6 +379,107 @@ object AiIndexPolicy {
             ) &&
             !statedCategoryConfirmed(it)
     }
+
+    /** One parsed deleted key: category|title|artist. */
+    data class ParsedDeletedKey(
+        val category: ContentCategory,
+        val titleKey: String,
+        val artistKey: String,
+    )
+
+    /**
+     * Parse a stored deleted key (v4.34). The artist part
+     * may itself contain '|', so only the first two
+     * separators split. An unknown category parses as
+     * null — never as Songs — and such a key is left
+     * untouched by unblock matching.
+     */
+    fun parseDeletedKey(key: String): ParsedDeletedKey? {
+        val first = key.indexOf('|')
+        if (first <= 0) return null
+        val second = key.indexOf('|', first + 1)
+        if (second < 0) return null
+        val category = ContentCategory.parseStrict(
+            key.substring(0, first),
+        ) ?: return null
+        return ParsedDeletedKey(
+            category = category,
+            titleKey = key.substring(first + 1, second),
+            artistKey = key.substring(second + 1),
+        )
+    }
+
+    /**
+     * Does this deleted key belong to [stone] (v4.34)?
+     * The key's stored title/artist go through the same
+     * [AiGeminiIdeasPolicy.tombstoneMatches] rule that
+     * blocks candidates, so every key form delete() wrote
+     * (current, v4.15, previous, legacy) is recognised.
+     * Deleted keys carry no duration, so duration never
+     * vetoes here: the key blocks its index row at any
+     * duration, and leaving it would keep the row hidden
+     * after a claimed unblock. A scoped stone only claims
+     * its own category's keys; a legacy stone claims
+     * matching keys in every category, which is exactly
+     * what its confirm wording promises.
+     */
+    fun deletedKeyMatchesTombstone(
+        key: String,
+        stone: AiTombstone,
+    ): Boolean {
+        val parsed = parseDeletedKey(key) ?: return false
+        // Cheap scope gate before the full match: a scoped
+        // stone can never claim another section's key.
+        if (stone.category != null &&
+            stone.category != parsed.category
+        ) {
+            return false
+        }
+        // Blank-title key form of a symbol-only delete:
+        // keyOf stores "" where the tombstone stores the
+        // "__symbol__" bucket, so tombstoneMatches (which
+        // needs a title) cannot see it. Artist + scope
+        // still have to agree.
+        if (parsed.titleKey.isBlank() &&
+            stone.titleKey == "__symbol__"
+        ) {
+            return AiGeminiIdeasPolicy.artistKeysMatch(
+                stone.artistKey, parsed.artistKey,
+            ) || AiGeminiIdeasPolicy.artistKeysMatch(
+                AiGeminiIdeasPolicy
+                    .canonicalSourceKey(stone.artistKey),
+                AiGeminiIdeasPolicy
+                    .canonicalSourceKey(parsed.artistKey),
+            )
+        }
+        return AiGeminiIdeasPolicy.tombstoneMatches(
+            stone,
+            parsed.titleKey,
+            parsed.artistKey,
+            durationSec = 0L,
+            category = parsed.category,
+        )
+    }
+
+    /**
+     * Deleted keys left after allowing [stones] back
+     * (v4.34): every key matching any of the stones goes,
+     * everything else — other songs, other sections,
+     * unparseable keys — stays exactly as stored.
+     */
+    fun withoutDeletedKeysFor(
+        deletedKeys: Set<String>,
+        stones: List<AiTombstone>,
+    ): Set<String> {
+        if (stones.isEmpty() || deletedKeys.isEmpty()) {
+            return deletedKeys
+        }
+        return deletedKeys.filterNot { key ->
+            stones.any { stone ->
+                deletedKeyMatchesTombstone(key, stone)
+            }
+        }.toSet()
+    }
 }
 
 /**
@@ -643,6 +744,149 @@ class AiIndexStore(private val context: Context) {
                 AiIndexPolicy::isValidDeletedSchema,
             )
         }
+
+    /**
+     * Allow ONE tombstoned song back (v4.34), across every
+     * store that blocks it: the AI Index deleted keys
+     * matching this stone go first, then the exact
+     * tombstone row (by identity) is removed from a fresh
+     * load under the shared lock. Order matters: if the
+     * deleted-key write fails, nothing has changed; if
+     * the tombstone write then fails, the tombstone still
+     * blocks everywhere (index rows check tombstones too)
+     * and the same row can be retried — a half-unblock is
+     * never reported as done. A legacy stone also clears
+     * its matching deleted keys in every category, as its
+     * confirm wording says. What this cannot do: a
+     * tombstone carries no videoId, so a REMOVED AI-record
+     * row for the exact same video cannot be derived or
+     * cleared here, and a muted source still blocks on
+     * its own — the UI wording promises only that AI may
+     * choose the song again. Everything stays in
+     * noBackupFilesDir; tombstones never enter backup.
+     */
+    fun unblockTombstone(
+        stone: AiTombstone,
+    ): AiVault.WriteResult = AiVault.locked {
+        val keys = removeDeletedKeysFor(listOf(stone))
+        if (!keys.ok) return@locked keys
+        val ideas = AiGeminiIdeasStore(context)
+        val state = ideas.load()
+        val remaining = AiGeminiIdeasPolicy
+            .withoutTombstoneIdentity(
+                state.tombstones,
+                AiGeminiIdeasPolicy.tombstoneIdentity(stone),
+            )
+        if (remaining.size == state.tombstones.size) {
+            // Already gone (stale row): its deleted keys
+            // were still cleaned above, so this is done,
+            // not a failure.
+            return@locked AiVault.WriteResult.Ok
+        }
+        ideas.save(state.copy(tombstones = remaining))
+    }
+
+    /**
+     * Allow this category's scoped tombstones back
+     * (v4.34): same multi-store order as
+     * [unblockTombstone] — matching Index deleted keys
+     * first, then the scoped rows — so clear-all cannot
+     * claim success while deleted keys keep index rows
+     * hidden. Legacy tombstones and their keys are never
+     * cleared from one section; they are allowed back one
+     * by one, with wording that says all categories.
+     */
+    fun clearScopedTombstones(
+        category: ContentCategory,
+    ): AiVault.WriteResult = AiVault.locked {
+        val ideas = AiGeminiIdeasStore(context)
+        val state = ideas.load()
+        val scoped = state.tombstones.filter {
+            it.category == category
+        }
+        if (scoped.isEmpty()) {
+            return@locked AiVault.WriteResult.Ok
+        }
+        val keys = removeDeletedKeysFor(scoped)
+        if (!keys.ok) return@locked keys
+        ideas.save(
+            state.copy(
+                tombstones = AiGeminiIdeasPolicy
+                    .clearScopedTombstones(
+                        state.tombstones, category,
+                    ),
+            ),
+        )
+    }
+
+    /**
+     * Remove deleted keys matching [stones] from the
+     * phone-only deleted-keys file, and from the legacy
+     * file too when migration never verified and
+     * [deletedKeys] still merges it — otherwise the
+     * merged read would resurrect the removed keys.
+     * A corrupt legacy file is left exactly as found:
+     * its keys are not honoured by the merged read, and
+     * overwriting it would destroy preserved bytes.
+     * Caller must hold the vault lock (reentrant).
+     */
+    private fun removeDeletedKeysFor(
+        stones: List<AiTombstone>,
+    ): AiVault.WriteResult {
+        // Runs the copy-verify migration first when a
+        // legacy copy still exists.
+        deletedKeys()
+        val targetKeys = readDeletedKeysFile(deletedFile)
+            ?: emptySet()
+        val targetRemaining = AiIndexPolicy
+            .withoutDeletedKeysFor(targetKeys, stones)
+        if (targetRemaining != targetKeys) {
+            val written = AiVault.writeResult(
+                deletedFile,
+                AiIndexPolicy.deletedKeysJson(targetRemaining),
+                AiIndexPolicy::isValidDeletedSchema,
+            )
+            if (!written.ok) return written
+        }
+        if (legacyDeletedFile.isFile) {
+            // Bounded plain read, not the vault read: a
+            // corrupt legacy file must stay exactly where
+            // migration left it, never quarantined aside
+            // by an unblock tap.
+            val legacyText = runCatching {
+                AiVault.readBoundedText(
+                    legacyDeletedFile, AiVault.MAX_STORE_BYTES,
+                )
+            }.getOrNull()
+            val legacyKeys = legacyText
+                ?.takeIf {
+                    AiIndexPolicy.isValidDeletedSchema(it)
+                }
+                ?.let { AiIndexPolicy.parseDeletedKeys(it) }
+            if (legacyKeys != null) {
+                val legacyRemaining = AiIndexPolicy
+                    .withoutDeletedKeysFor(legacyKeys, stones)
+                if (legacyRemaining != legacyKeys) {
+                    val written = AiVault.writeResult(
+                        legacyDeletedFile,
+                        AiIndexPolicy
+                            .deletedKeysJson(legacyRemaining),
+                        AiIndexPolicy::isValidDeletedSchema,
+                    )
+                    if (!written.ok) return written
+                }
+            }
+        }
+        return AiVault.WriteResult.Ok
+    }
+
+    /** Keys in one deleted-keys file; null if absent/bad. */
+    private fun readDeletedKeysFile(file: File): Set<String>? {
+        val text = AiVault.read(
+            file, AiIndexPolicy::isValidDeletedSchema,
+        ) ?: return null
+        return AiIndexPolicy.parseDeletedKeys(text)
+    }
 
     /**
      * Category move (v3.71): if this song's index row was

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -321,6 +322,11 @@ fun SongRow(
                         text = "▶",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        // v4.34: decoration only — TalkBack
+                        // must not read the glyph aloud; the
+                        // current-song state is spoken by the
+                        // row's own state description.
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
                 if (isAiDownload) {
@@ -1228,6 +1234,11 @@ fun MiniPlayer(
     onTap: () -> Unit,
     onNext: (() -> Unit)? = null,
     onPrevious: (() -> Unit)? = null,
+    // Sleep countdown pill (v4.34), display-only: it lives
+    // inside the title column, so the 48dp controls never
+    // shrink at 360dp; the title/uploader ellipsize instead.
+    sleepRemainingMs: Long? = null,
+    sleepEndOfTrack: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1298,6 +1309,66 @@ fun MiniPlayer(
                         ),
                     )
                     CategoryPill(song.category)
+                }
+                // Sleep pill (v4.34): Bedtime + mm:ss while a
+                // timer is armed, end-of-track wording while
+                // that mode waits for the track length.
+                // Display-only — no click of its own; TalkBack
+                // reuses the sleep_in wording.
+                if (sleepRemainingMs != null || sleepEndOfTrack) {
+                    val pillLabel = if (sleepRemainingMs != null) {
+                        stringResource(
+                            R.string.sleep_in,
+                            formatDurationMillis(sleepRemainingMs),
+                        )
+                    } else {
+                        stringResource(R.string.sleep_end_of_track)
+                    }
+                    Row(
+                        verticalAlignment =
+                            Alignment.CenterVertically,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .background(
+                                MaterialTheme.colorScheme
+                                    .secondaryContainer,
+                                RoundedCornerShape(50),
+                            )
+                            .padding(
+                                horizontal = 8.dp, vertical = 2.dp,
+                            )
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = pillLabel
+                            },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bedtime,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme
+                                .onSecondaryContainer,
+                        )
+                        Text(
+                            text = if (sleepRemainingMs != null) {
+                                SleepTimerPolicy.formatMmSs(
+                                    sleepRemainingMs,
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.sleep_end_of_track,
+                                )
+                            },
+                            style = MaterialTheme.typography
+                                .labelSmall,
+                            color = MaterialTheme.colorScheme
+                                .onSecondaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             // v4.32 Previous beside Next; title
