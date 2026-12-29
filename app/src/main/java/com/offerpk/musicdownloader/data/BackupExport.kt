@@ -1578,6 +1578,13 @@ object BackupPrivacyMerge {
     private val ENABLED_FIELDS = setOf(
         "aiDailySongsEnabled", "aiPodcastAutoNetworkEnabled",
         "aiIndexAutoNetworkEnabled",
+        // v4.45 (Core 6): the backlog-prefetch opt-in
+        // is restrictive AND-merge like the AI
+        // switches — a backup can turn it OFF, never
+        // ON. It is opt-in (default off), so its
+        // missing-value default below is false, not
+        // the AI switches' true.
+        "podcastBacklogPrefetchEnabled",
     )
     private val WIFI_ONLY_FIELDS = setOf(
         "aiDailyWifiOnly", "aiAutoNetworkWifiOnly",
@@ -1602,9 +1609,17 @@ object BackupPrivacyMerge {
     fun effective(name: String, current: Any?, backup: Any?): Any? {
         if (backup == null) return null
         return when {
-            name in ENABLED_FIELDS ->
-                (current as? Boolean ?: true) &&
-                    (backup as? Boolean ?: true)
+            name in ENABLED_FIELDS -> {
+                // Opt-in fields default OFF when the
+                // phone carries no value: backup true
+                // + current missing/false stays false,
+                // so restore can never switch the
+                // prefetch opt-in on by itself.
+                val missingDefault =
+                    name != "podcastBacklogPrefetchEnabled"
+                (current as? Boolean ?: missingDefault) &&
+                    (backup as? Boolean ?: missingDefault)
+            }
             name in WIFI_ONLY_FIELDS ->
                 (current as? Boolean ?: false) ||
                     (backup as? Boolean ?: false)

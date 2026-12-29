@@ -146,7 +146,12 @@ class AsalGapsV442SliceCTest {
 
     @Test fun unknownCategoryUiPathsStrict() {
         val car = source("ui/CarModeScreen.kt")
-        assertTrue(car.contains("ContentCategory.isInSection("))
+        // v4.45: pool policy lives in CarMode.kt.
+        assertTrue(car.contains("CarAutoDjPolicy"))
+        assertTrue(
+            source("playback/CarMode.kt")
+                .contains("ContentCategory.isInSection("),
+        )
         assertFalse(
             car.contains(".ContentCategory.fromName(it.category)"),
         )

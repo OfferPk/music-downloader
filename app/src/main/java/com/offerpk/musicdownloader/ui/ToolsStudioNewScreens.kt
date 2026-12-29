@@ -606,7 +606,9 @@ private fun LiveRadioSection(
     // toggle/browse save on this screen writes storage
     // and state together, so adopting storage only ever
     // picks up the service's heal.
-    LaunchedEffect(playbackState, playerError) {
+    LaunchedEffect(
+        playbackState, playerError, radio?.streamUrl,
+    ) {
         val stored = RadioListLogic.dedupe(
             RadioBrowser.decodeStations(
                 settings.radioFavouritesRaw,
@@ -614,6 +616,24 @@ private fun LiveRadioSection(
         )
         if (stored != favourites) {
             favourites = stored
+        }
+        // Browse list heal adoption (v4.45): the
+        // shown stations take the healed URL from
+        // the stored favourites / refreshed browse
+        // cache in place — order/count unchanged —
+        // so this screen never shows, plays or
+        // re-saves the dead URL after a heal.
+        if (stations.isNotEmpty()) {
+            val cacheStations = RadioBrowser
+                .decodeCache(settings.radioCacheRaw)
+                .flatMap { it.stations }
+            val adopted = RadioBrowser
+                .adoptHealedStations(
+                    stations, stored + cacheStations,
+                )
+            if (adopted != stations) {
+                stations = adopted
+            }
         }
     }
 

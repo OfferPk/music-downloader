@@ -80,6 +80,8 @@ sealed interface DownloadState {
         /** v4.43: AI origin + manual ask of this job. */
         val aiOrigin: AiJobOrigin? = null,
         val manualAsk: Boolean = false,
+        /** v4.45: auto retries spent; cap stays 3. */
+        val retryCount: Int = 0,
     ) : DownloadState
 
     /**
@@ -99,6 +101,8 @@ sealed interface DownloadState {
         /** v4.43: AI origin + manual ask of this job. */
         val aiOrigin: AiJobOrigin? = null,
         val manualAsk: Boolean = false,
+        /** v4.45: auto retries spent; cap stays 3. */
+        val retryCount: Int = 0,
     ) : DownloadState
 
     /**
@@ -121,6 +125,8 @@ sealed interface DownloadState {
         /** v4.43: AI origin + manual ask of this job. */
         val aiOrigin: AiJobOrigin? = null,
         val manualAsk: Boolean = false,
+        /** v4.45: auto retries spent; cap stays 3. */
+        val retryCount: Int = 0,
     ) : DownloadState
 
     data class Duplicate(
@@ -425,23 +431,24 @@ class DownloadEngine(
         wifiOnly: Boolean = false,
         aiOrigin: AiJobOrigin? = null,
         manualAsk: Boolean = false,
+        retryCount: Int = 0,
     ): DownloadState = when (block) {
         DownloadGatePolicy.Block.SCHEDULE ->
             DownloadState.QueuedForSchedule(
                 url, category,
                 scheduleStatus(ScheduleKind.SONG).reason
                     ?: ScheduleWaitReason.OUTSIDE_WINDOW,
-                options, wifiOnly, aiOrigin, manualAsk,
+                options, wifiOnly, aiOrigin, manualAsk, retryCount,
             )
         DownloadGatePolicy.Block.WIFI ->
             DownloadState.QueuedForWifi(
                 url, category, options, wifiOnly,
-                aiOrigin, manualAsk,
+                aiOrigin, manualAsk, retryCount,
             )
         DownloadGatePolicy.Block.BUDGET ->
             DownloadState.QueuedForBudget(
                 url, category, options, wifiOnly,
-                aiOrigin, manualAsk,
+                aiOrigin, manualAsk, retryCount,
             )
     }
 
@@ -574,7 +581,7 @@ class DownloadEngine(
             val parked = DownloadState.QueuedForWifi(
                 task.url, task.category, task.options,
                 task.wifiOnly, task.aiOrigin,
-                task.manualAsk,
+                task.manualAsk, task.retryCount,
             )
             if (!_state.compareAndSet(state, parked)) {
                 saveHeldLink(
@@ -584,6 +591,7 @@ class DownloadEngine(
                     wifiOnly = task.wifiOnly,
                     aiOrigin = task.aiOrigin,
                     manualAsk = task.manualAsk,
+                            retryCount = task.retryCount,
                 )
             }
         }
@@ -1498,6 +1506,8 @@ class DownloadEngine(
         // v4.43: AI origin + manual ask ride held too.
         aiOrigin: AiJobOrigin? = null,
         manualAsk: Boolean = false,
+        // v4.45: spent auto retries ride held too.
+        retryCount: Int = 0,
     ): DownloadQueueUx.HeldSaveResult = saveHeldLinks(
         listOf(
             DownloadQueueUx.PendingJob(
@@ -1507,6 +1517,7 @@ class DownloadEngine(
                 wifiOnly = wifiOnly,
                 aiOrigin = aiOrigin,
                 manualAsk = manualAsk,
+                retryCount = retryCount,
             ),
         ),
     )
@@ -1524,19 +1535,26 @@ class DownloadEngine(
      */
     internal fun saveHeldLinks(
         jobs: List<DownloadQueueUx.PendingJob>,
-    ): DownloadQueueUx.HeldSaveResult = synchronized(this) {
-        val before = settings.heldDownloads
-        HeldStoreNotices.recordCorruptLines(
-            DownloadQueueUx.decodePendingWithReport(before)
-                .corruptLines,
-        )
-        val result = DownloadQueueUx.addHeldBatch(before, jobs)
-        if (result.text != before) {
-            settings.heldDownloads = result.text
+    ): DownloadQueueUx.HeldSaveResult {
+        val result = synchronized(this) {
+            val before = settings.heldDownloads
+            HeldStoreNotices.recordCorruptLines(
+                DownloadQueueUx.decodePendingWithReport(before)
+                    .corruptLines,
+            )
+            val result = DownloadQueueUx.addHeldBatch(before, jobs)
+            if (result.text != before) {
+                settings.heldDownloads = result.text
+            }
+            HeldStoreNotices.recordHeldRefused(result.refused)
+            refreshHeldJobs()
+            result
         }
-        HeldStoreNotices.recordHeldRefused(result.refused)
-        refreshHeldJobs()
-        result
+        // v4.45: a newly held link arms its gate wake
+        // (Wi-Fi / budget boundary / scheduler) at
+        // once, so process death cannot strand it.
+        runCatching { DownloadScheduleWork.sync(context) }
+        return result
     }
 
     /**
@@ -1560,6 +1578,10 @@ class DownloadEngine(
         // Bulk cancel is terminal for every held pair:
         // spend their AI-tag marks (v4.43).
         spendHeldMarks(jobs)
+        // v4.45 (Core 7): user-cancelled held AI
+        // jobs fail their entries terminally.
+        markHeldUserCancelled(jobs)
+        runCatching { DownloadScheduleWork.sync(context) }
         return jobs.size
     }
 
@@ -1578,6 +1600,26 @@ class DownloadEngine(
                         null
                     }
                 }.toSet(),
+        )
+    }
+
+    /**
+     * User terminal cancel of held/waiting AI jobs
+     * (v4.45, Core 7): fail exactly the eligible
+     * AI entries (origin present, no manual ask).
+     * AI-off / AI Remove never route here.
+     */
+    private fun markHeldUserCancelled(
+        jobs: List<DownloadQueueUx.PendingJob>,
+    ) {
+        DownloadQueue.markAiUserCancelled(
+            jobs.mapNotNull { job ->
+                com.offerpk.musicdownloader.ai
+                    .AiSongsPolicy.userCancelOrigin(
+                        job.aiOrigin, job.manualAsk,
+                    )
+            },
+            context = context,
         )
     }
 
@@ -1634,7 +1676,7 @@ class DownloadEngine(
             waitingStateFor(
                 block, task.url, task.category,
                 task.options, task.wifiOnly,
-                task.aiOrigin, task.manualAsk,
+                task.aiOrigin, task.manualAsk, task.retryCount,
             ),
             busy = { DownloadQueue.isBusy(owner) },
             url = task.url,
@@ -1649,6 +1691,7 @@ class DownloadEngine(
                 wifiOnly = task.wifiOnly,
                 aiOrigin = task.aiOrigin,
                 manualAsk = task.manualAsk,
+                        retryCount = task.retryCount,
             )
             if (result.refused > 0) {
                 // Held store full (v4.37): this job has
@@ -1699,6 +1742,11 @@ class DownloadEngine(
         // (v4.43); a start/drain removal must not —
         // the job is alive, only its saved line goes.
         spendMark: Boolean = true,
+        // v4.45 (Core 7): only the user's own held
+        // Cancel tap fails the AI entry. Drain,
+        // start, AI-off and AI Remove removals keep
+        // the default and never fail it here.
+        userCancel: Boolean = false,
     ): Boolean {
         val removed = synchronized(this) {
             val before = settings.heldDownloads
@@ -1710,6 +1758,12 @@ class DownloadEngine(
             after != before
         }
         if (removed && spendMark) spendHeldMarks(listOf(job))
+        if (removed && userCancel) {
+            markHeldUserCancelled(listOf(job))
+        }
+        if (removed) {
+            runCatching { DownloadScheduleWork.sync(context) }
+        }
         return removed
     }
 
@@ -1719,6 +1773,7 @@ class DownloadEngine(
             settings.heldDownloads = ""
             refreshHeldJobs()
         }
+        runCatching { DownloadScheduleWork.sync(context) }
     }
 
     /**
@@ -1793,6 +1848,20 @@ class DownloadEngine(
         if (cancelled) {
             // Terminal cancel spends the pair's mark.
             spendWaitingMark(waiting)
+            // v4.45 (Core 7): a user-cancelled
+            // waiting AI job fails its entry; a
+            // manual copy is untouched. (AI-off /
+            // Remove cancel the slot directly and
+            // never reach this path.)
+            DownloadQueue.markAiUserCancelled(
+                listOfNotNull(
+                    com.offerpk.musicdownloader.ai
+                        .AiSongsPolicy.userCancelOrigin(
+                            job.aiOrigin, job.manualAsk,
+                        ),
+                ),
+                context = context,
+            )
             drainHeldLinks()
         }
     }
@@ -1974,6 +2043,12 @@ class DownloadEngine(
         // ride queue/waiting/held/mirror exactly.
         aiOrigin: AiJobOrigin? = null,
         manualAsk: Boolean = false,
+        // v4.45: spent auto retries carried on restore /
+        // drain / waiting release; fresh taps pass 0.
+        retryCount: Int = 0,
+        // v4.45: restored backoff fire time; future =
+        // queue retry-waiting, gates re-check at start.
+        retryAtMs: Long = 0L,
     ): ShareDownloadOutcome {
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
@@ -1981,6 +2056,13 @@ class DownloadEngine(
         } else {
             0L
         }
+        // v4.45: a backoff still running skips the
+        // submit-time gate holds and duplicate check;
+        // the queue holds it retry-waiting and every
+        // gate re-checks at start time. Never a bypass:
+        // nothing starts before the timer + gates pass.
+        val backoffRestore =
+            retryAtMs > System.currentTimeMillis()
         // Quality snapshot (v3.40): taken now, at submit time,
         // or restored from the job's own saved snapshot — a
         // later global quality change never rewrites this job.
@@ -2062,13 +2144,20 @@ class DownloadEngine(
                     OWNER, url, category, encodedOptions,
                 )
             }
+            if (retryCount > 0) {
+                DownloadQueue.markRetryCount(
+                    OWNER, url, category, encodedOptions,
+                    retryCount,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): outside the window / in
         // quiet hours / waiting for Wi-Fi or charging, hold the
         // job (category rides along) instead of starting it.
         // Download Now Anyway is the manual override.
-        if (!ignoreScheduleGate && !explicitGateOverride) {
+        if (!backoffRestore && !ignoreScheduleGate &&
+            !explicitGateOverride) {
             val schedule = scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
                 // v4.42 atomic waiting-slot claim: check +
@@ -2081,7 +2170,7 @@ class DownloadEngine(
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                         encodedOptions, wifiOnly,
-                        aiOrigin, manualAsk,
+                        aiOrigin, manualAsk, retryCount,
                     ),
                     busy = { DownloadQueue.isBusy(OWNER) },
                     url = url,
@@ -2093,7 +2182,7 @@ class DownloadEngine(
                 if (!held) {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
+                    heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
                 }
                 watchForUnmeteredNetwork()
                 runCatching {
@@ -2114,7 +2203,7 @@ class DownloadEngine(
                     wifiOnly,
                 metered = isMeteredConnection(),
                 ignoreGate = ignoreWifiGate ||
-                    explicitGateOverride,
+                    explicitGateOverride || backoffRestore,
             )
         ) {
             // v4.42 atomic waiting-slot claim: check +
@@ -2124,7 +2213,7 @@ class DownloadEngine(
                 _state,
                 DownloadState.QueuedForWifi(
                     url, category, encodedOptions, wifiOnly,
-                    aiOrigin, manualAsk,
+                    aiOrigin, manualAsk, retryCount,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -2134,7 +2223,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -2147,7 +2236,8 @@ class DownloadEngine(
         // action is pause — hold the job like the Wi-Fi gate does,
         // spending nothing, instead of silently using more data.
         // WARN still starts, with a warning toast.
-        if (!ignoreBudgetGate && !explicitGateOverride &&
+        if (!backoffRestore && !ignoreBudgetGate &&
+            !explicitGateOverride &&
             budgetDecisionOrWarn() == BudgetDecision.PAUSE
         ) {
             // v4.42 atomic waiting-slot claim: check +
@@ -2157,7 +2247,7 @@ class DownloadEngine(
                 _state,
                 DownloadState.QueuedForBudget(
                     url, category, encodedOptions, wifiOnly,
-                    aiOrigin, manualAsk,
+                    aiOrigin, manualAsk, retryCount,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -2167,7 +2257,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -2180,7 +2270,8 @@ class DownloadEngine(
         // skip owned songs). A stale row whose file was deleted
         // outside the app is cleaned so re-download just works.
         val videoId = extractYouTubeVideoId(url)
-        if (videoId != null && extractYouTubePlaylistId(url) == null) {
+        if (!backoffRestore && videoId != null &&
+            extractYouTubePlaylistId(url) == null) {
             val epochAtStart = duplicateCheckEpoch
             scope.launch {
                 // v4.13: explicit Naat/Qawwali copy is not
@@ -2200,7 +2291,8 @@ class DownloadEngine(
                             url, category, snapshot,
                             explicitGateOverride, grantAtMs,
                             manual, wifiOnly,
-                            aiOrigin, manualAsk,
+                            aiOrigin, manualAsk, retryCount,
+                            retryAtMs,
                         )
                     repository.audioFileExists(existing) -> {
                         // v4.44: check + publish under the
@@ -2245,6 +2337,7 @@ class DownloadEngine(
                                 wifiOnly = wifiOnly,
                                 aiOrigin = aiOrigin,
                                 manualAsk = manualAsk,
+                                retryCount = retryCount,
                             )
                         }
                     }
@@ -2260,7 +2353,8 @@ class DownloadEngine(
                             url, category, snapshot,
                             explicitGateOverride, grantAtMs,
                             manual, wifiOnly,
-                            aiOrigin, manualAsk,
+                            aiOrigin, manualAsk, retryCount,
+                            retryAtMs,
                         )
                     }
                 }
@@ -2270,7 +2364,7 @@ class DownloadEngine(
         return enqueueDownload(
             url, category, snapshot, explicitGateOverride,
             grantAtMs, manual, wifiOnly,
-            aiOrigin, manualAsk,
+            aiOrigin, manualAsk, retryCount, retryAtMs,
         )
     }
 
@@ -2447,6 +2541,7 @@ class DownloadEngine(
         val waitingWifiOnly: Boolean
         val waitingOrigin: AiJobOrigin?
         val waitingManualAsk: Boolean
+        val waitingRetryCount: Int
         when (val s = captured) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
@@ -2455,6 +2550,7 @@ class DownloadEngine(
                 waitingWifiOnly = s.wifiOnly
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
+                waitingRetryCount = s.retryCount
             }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
@@ -2463,6 +2559,7 @@ class DownloadEngine(
                 waitingWifiOnly = s.wifiOnly
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
+                waitingRetryCount = s.retryCount
             }
             is DownloadState.QueuedForSchedule -> {
                 waitingUrl = s.url
@@ -2471,6 +2568,7 @@ class DownloadEngine(
                 waitingWifiOnly = s.wifiOnly
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
+                waitingRetryCount = s.retryCount
             }
             else -> {
                 // No job in the waiting slot, but overflow links
@@ -2494,7 +2592,7 @@ class DownloadEngine(
                     schedule.reason
                         ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                     waitingOptions, waitingWifiOnly,
-                    waitingOrigin, waitingManualAsk,
+                    waitingOrigin, waitingManualAsk, waitingRetryCount,
                 ),
             )
             runCatching { DownloadScheduleWork.sync(context) }
@@ -2516,7 +2614,7 @@ class DownloadEngine(
                     DownloadState.QueuedForBudget(
                         waitingUrl, waitingCategory,
                         waitingOptions, waitingWifiOnly,
-                        waitingOrigin, waitingManualAsk,
+                        waitingOrigin, waitingManualAsk, waitingRetryCount,
                     ),
                 )
             }
@@ -2544,6 +2642,7 @@ class DownloadEngine(
                     wifiOnly = waitingWifiOnly,
                     aiOrigin = waitingOrigin,
                     manualAsk = waitingManualAsk,
+                    retryCount = waitingRetryCount,
                 )
             } else download(
                 waitingUrl,
@@ -2553,6 +2652,7 @@ class DownloadEngine(
                 wifiOnly = waitingWifiOnly,
                 aiOrigin = waitingOrigin,
                 manualAsk = waitingManualAsk,
+                retryCount = waitingRetryCount,
                 // Already checked above: not PAUSE. Skipping the
                 // gate here also avoids a warning toast for a
                 // download the user did not just tap.
@@ -2569,25 +2669,32 @@ class DownloadEngine(
     }
 
     /**
-     * Submit saved overflow links (v2.95) once every gate —
-     * scheduler, Wi-Fi-only, data-saver budget — allows it.
-     * While any gate still waits, the links stay saved; the
-     * network watcher / scheduler wake calls back here.
+     * Submit saved overflow links (v2.95), per job
+     * (v4.45): gates open submits all; a closed gate
+     * keeps every link saved except a live explicit
+     * grant, which submits with its grant carried.
+     * The network watcher / gate wakes call back here.
      */
     private fun drainHeldLinks() {
         // Engine not ready (v3.44): links stay saved. Taking
         // them out and submitting into a dead engine used to
         // lose every overflow link on that wake.
         if (!_engineReady.value) return
-        if (scheduleStatus(ScheduleKind.SONG).decision ==
-            ScheduleDecision.WAIT
-        ) {
-            return
-        }
-        if (settings.wifiOnlyDownloads && isMeteredConnection()) {
-            return
-        }
-        if (budgetStatus().decision == BudgetDecision.PAUSE) return
+        // v4.45 Core 4: no blanket early-return. Gate
+        // truth is read once, then EACH held link
+        // decides alone (GateWakePolicy): a live
+        // explicit grant submits with its grant even
+        // while a gate is closed; a link without one
+        // (expired grant included) keeps its saved
+        // line, and links behind it still drain.
+        val gatesOpen =
+            scheduleStatus(ScheduleKind.SONG).decision !=
+                ScheduleDecision.WAIT &&
+                !(settings.wifiOnlyDownloads &&
+                    isMeteredConnection()) &&
+                budgetStatus().decision !=
+                    BudgetDecision.PAUSE
+        val metered = isMeteredConnection()
         // v4.33 one-by-one, never clear-then-submit: the
         // old take-all cleared every saved line up front,
         // so an exception mid-drain lost the links not
@@ -2611,44 +2718,56 @@ class DownloadEngine(
                 .effectiveGateOverride(
                     held, System.currentTimeMillis(),
                 )
-            // v4.40: a per-job Wi-Fi-only held link
-            // stays saved on metered data (its line
-            // kept) unless a live grant exempts it;
-            // links behind it still drain.
-            if (held.wifiOnly && !carryGrant &&
-                isMeteredConnection()
+            if (GateWakePolicy.heldDrainDecision(
+                    gatesOpen = gatesOpen,
+                    carryGrant = carryGrant,
+                    wifiOnly = held.wifiOnly,
+                    metered = metered,
+                    retryAtMs = held.retryAtMs,
+                    nowMs = System.currentTimeMillis(),
+                ) == GateWakePolicy.HeldDrainDecision
+                    .SKIP_KEEP
             ) {
                 continue
             }
+            // Gates already checked open above: ignore
+            // flags avoid a warning toast for a job the
+            // user did not just tap. Behind a closed
+            // gate only the live grant submits, and it
+            // re-checks through download() itself —
+            // the grant, not this drain, is the bypass.
+            val ignoreGates = gatesOpen
             val outcome = try {
                 if (WifiOnlyGate.isSharedAudioUrl(held.url)) {
                     downloadSharedAudio(
                         held.url,
                         WifiOnlyGate.sharedSourceLabel(held.url),
                         held.category,
-                        ignoreWifiGate = true,
+                        ignoreWifiGate = ignoreGates,
                         options = held.options,
-                        ignoreBudgetGate = true,
-                        ignoreScheduleGate = true,
+                        ignoreBudgetGate = ignoreGates,
+                        ignoreScheduleGate = ignoreGates,
                         explicitGateOverride = carryGrant,
                         gateOverrideAtMs = held.gateOverrideAtMs,
                         wifiOnly = held.wifiOnly,
                         aiOrigin = held.aiOrigin,
                         manualAsk = held.manualAsk,
+                        retryCount = held.retryCount,
                     )
                 } else {
                     download(
                         held.url,
-                        ignoreWifiGate = true,
+                        ignoreWifiGate = ignoreGates,
                         category = held.category,
                         options = held.options,
-                        ignoreBudgetGate = true,
-                        ignoreScheduleGate = true,
+                        ignoreBudgetGate = ignoreGates,
+                        ignoreScheduleGate = ignoreGates,
                         explicitGateOverride = carryGrant,
                         gateOverrideAtMs = held.gateOverrideAtMs,
                         wifiOnly = held.wifiOnly,
                         aiOrigin = held.aiOrigin,
                         manualAsk = held.manualAsk,
+                        retryCount = held.retryCount,
                     )
                 }
             } catch (e: Exception) {
@@ -2752,6 +2871,10 @@ class DownloadEngine(
         wifiOnly: Boolean = false,
         aiOrigin: AiJobOrigin? = null,
         manualAsk: Boolean = false,
+        retryCount: Int = 0,
+        // v4.45: restored backoff fire time; future =
+        // queue retry-waiting, gates re-check at start.
+        retryAtMs: Long = 0L,
     ): ShareDownloadOutcome {
         // v4.44: the whole submit runs under the slot
         // lock. A different gate-waiting job spills to
@@ -2887,6 +3010,11 @@ class DownloadEngine(
                     wifiOnly = effWifiOnly,
                     aiOrigin = effAiOrigin,
                     manualAsk = effManualAsk,
+                    retryCount = maxOf(
+                        retryCount,
+                        samePair?.retryCount ?: 0,
+                    ),
+                    retryAtMs = retryAtMs,
                 ),
             )
         } ?: return ShareDownloadOutcome.HELD_REFUSED_FULL
@@ -3148,6 +3276,10 @@ class DownloadEngine(
         // exactly like YouTube jobs (waiting/held/queue).
         aiOrigin: AiJobOrigin? = null,
         manualAsk: Boolean = false,
+        retryCount: Int = 0,
+        // v4.45: restored backoff fire time; future =
+        // queue retry-waiting, gates re-check at start.
+        retryAtMs: Long = 0L,
     ): ShareDownloadOutcome {
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
@@ -3155,6 +3287,13 @@ class DownloadEngine(
         } else {
             0L
         }
+        // v4.45: a backoff still running skips the
+        // submit-time gate holds and duplicate check;
+        // the queue holds it retry-waiting and every
+        // gate re-checks at start time. Never a bypass:
+        // nothing starts before the timer + gates pass.
+        val backoffRestore =
+            retryAtMs > System.currentTimeMillis()
         // v3.99 belt-and-braces: a private/local link never
         // reaches yt-dlp, whichever path handed it here.
         if (PrivateHostGuard.isPrivateOrLocalUrl(url)) {
@@ -3219,13 +3358,20 @@ class DownloadEngine(
                     OWNER, url, category, encodedOptions,
                 )
             }
+            if (retryCount > 0) {
+                DownloadQueue.markRetryCount(
+                    OWNER, url, category, encodedOptions,
+                    retryCount,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Schedule gate (v3.94): shared links obey the same
         // window/quiet rules as YouTube links; held, never
         // dropped, release routes back here by URL.
         val schedule = scheduleStatus(ScheduleKind.SONG)
-        if (!ignoreScheduleGate && !explicitGateOverride &&
+        if (!backoffRestore && !ignoreScheduleGate &&
+            !explicitGateOverride &&
             schedule.decision == ScheduleDecision.WAIT) {
             val held = WaitingSlot.claim(
                 _state,
@@ -3234,7 +3380,7 @@ class DownloadEngine(
                     schedule.reason
                         ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                     encodedOptions, wifiOnly,
-                    aiOrigin, manualAsk,
+                    aiOrigin, manualAsk, retryCount,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -3244,7 +3390,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
             }
             watchForUnmeteredNetwork()
             runCatching { DownloadScheduleWork.sync(context) }
@@ -3262,14 +3408,14 @@ class DownloadEngine(
                     wifiOnly,
                 metered = isMeteredConnection(),
                 ignoreGate = ignoreWifiGate ||
-                    explicitGateOverride,
+                    explicitGateOverride || backoffRestore,
             )
         ) {
             val held = WaitingSlot.claim(
                 _state,
                 DownloadState.QueuedForWifi(
                     url, category, encodedOptions, wifiOnly,
-                    aiOrigin, manualAsk,
+                    aiOrigin, manualAsk, retryCount,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -3279,7 +3425,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -3290,13 +3436,14 @@ class DownloadEngine(
         }
         // Data saver budget pause (v3.94): held like
         // every other gate.
-        if (!ignoreBudgetGate && !explicitGateOverride &&
+        if (!backoffRestore && !ignoreBudgetGate &&
+            !explicitGateOverride &&
             budgetDecisionOrWarn() == BudgetDecision.PAUSE) {
             val held = WaitingSlot.claim(
                 _state,
                 DownloadState.QueuedForBudget(
                     url, category, encodedOptions, wifiOnly,
-                    aiOrigin, manualAsk,
+                    aiOrigin, manualAsk, retryCount,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -3306,7 +3453,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -3417,6 +3564,11 @@ class DownloadEngine(
                     wifiOnly = effWifiOnly,
                     aiOrigin = effAiOrigin,
                     manualAsk = effManualAsk,
+                    retryCount = maxOf(
+                        retryCount,
+                        samePair?.retryCount ?: 0,
+                    ),
+                    retryAtMs = retryAtMs,
                 ),
             )
             added to placeholderPublished
@@ -3579,6 +3731,7 @@ context.getString(R.string.err_link_unreadable),
                         },
                         wifiOnly = task.wifiOnly,
                         manualAsk = task.manualAsk,
+                        retryCount = task.retryCount,
                     )
                 } else {
                     downloadSingle(url, gen, category, snapshot)
@@ -3668,6 +3821,9 @@ context.getString(R.string.err_link_unreadable),
         // held entries; entries get no AI origin
         // (each entry is a different song).
         manualAsk: Boolean = false,
+        // v4.45: auto-retry count carries into held
+        // playlist entries so the cap stays total.
+        retryCount: Int = 0,
     ) {
         val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
         // v4.34: the FIRST playlist fetch happens only
@@ -3821,6 +3977,7 @@ context.getString(R.string.err_link_unreadable),
                                     .HeldGate.fromBlock(block),
                                 wifiOnly = wifiOnly,
                                 manualAsk = manualAsk,
+                                retryCount = retryCount,
                             )
                         },
                     ).refused

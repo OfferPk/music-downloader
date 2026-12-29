@@ -452,6 +452,17 @@ object DownloadQueueUx {
          * Wi-Fi tightening — the manual copy is theirs.
          */
         val manualAsk: Boolean = false,
+        /**
+         * v4.45: auto-retry backoff truth. [retryAtMs]
+         * is when the backoff timer fires (0 = not in
+         * backoff); [retryCount] is how many auto
+         * retries this failure run has already spent,
+         * so the cap stays 3 in total across process
+         * death instead of resetting per launch. Both
+         * optional: every older line decodes them as 0.
+         */
+        val retryAtMs: Long = 0L,
+        val retryCount: Int = 0,
     )
 
     /** Explicit grants live 48 hours, then gates apply. */
@@ -551,6 +562,18 @@ object DownloadQueueUx {
             // copy protects the merged job forever.
             aiOrigin = a.aiOrigin ?: b.aiOrigin,
             manualAsk = a.manualAsk || b.manualAsk,
+            // v4.45: the further-along failure run
+            // wins — a plain mirror copy must never
+            // reset the spent-retry count (cap is 3
+            // in total), and its timer rides with it.
+            // Equal counts keep the later timer, so a
+            // backoff is never shortened by a merge.
+            retryCount = maxOf(a.retryCount, b.retryCount),
+            retryAtMs = when {
+                a.retryCount > b.retryCount -> a.retryAtMs
+                b.retryCount > a.retryCount -> b.retryAtMs
+                else -> maxOf(a.retryAtMs, b.retryAtMs)
+            },
         )
     }
 
@@ -680,6 +703,26 @@ object DownloadQueueUx {
                     '\n' !in it && '\r' !in it
             }
         return when {
+            job.retryAtMs > 0L || job.retryCount > 0 ->
+                // v4.45 v7 pending line: v6 fields plus
+                // auto-retry backoff (fire time + spent
+                // count); url last. A job with no retry
+                // truth keeps its exact older line
+                // below, byte-identical.
+                "v7|${job.owner}|" +
+                    "${job.category?.name.orEmpty()}|" +
+                    "${options.orEmpty()}|" +
+                    "${if (job.gateOverride) 1 else 0}|" +
+                    "${job.gateOverrideAtMs}|" +
+                    "${job.heldGate?.name.orEmpty()}|" +
+                    "${job.heldAtMs.coerceAtLeast(0L)}|" +
+                    "${if (job.wifiOnly) 1 else 0}|" +
+                    "${job.aiOrigin?.videoId.orEmpty()}|" +
+                    "${job.aiOrigin?.category?.name.orEmpty()}|" +
+                    "${if (job.manualAsk) 1 else 0}|" +
+                    "${job.retryAtMs.coerceAtLeast(0L)}|" +
+                    "${job.retryCount.coerceAtLeast(0)}|" +
+                    job.url
             job.aiOrigin != null || job.manualAsk ->
                 // v4.43 v6 pending line: v5 fields plus
                 // AI origin (videoId+category) and the
@@ -946,6 +989,53 @@ object DownloadQueueUx {
         line: String,
     ): PendingJob? {
 
+        if (line.startsWith("v7|")) {
+            // v4.45 pending v7: v6 fields plus retry
+            // fire time + spent count; url last. Same
+            // fail-closed category rule as v6; a bad
+            // retry field only loses the backoff truth
+            // (0), never the job itself.
+            val p = line.split("|", limit = 15)
+            if (p.size < 15 || p[1].isBlank() ||
+                p[14].isBlank() ||
+                (p[2].isNotBlank() &&
+                    ContentCategory.entries.none {
+                        it.name == p[2]
+                    })
+            ) {
+                return null
+            }
+            val grant = p[4] == "1"
+            return PendingJob(
+                owner = p[1],
+                url = p[14],
+                category = ContentCategory.entries
+                    .firstOrNull { it.name == p[2] },
+                options = p[3].takeIf { it.isNotBlank() },
+                gateOverride = grant,
+                gateOverrideAtMs = if (grant) {
+                    p[5].toLongOrNull()
+                        ?.takeIf { it > 0L } ?: 0L
+                } else {
+                    0L
+                },
+                heldGate = HeldGate.parse(p[6]),
+                heldAtMs = p[7].toLongOrNull()
+                    ?.takeIf { it > 0L } ?: 0L,
+                wifiOnly = p[8] == "1",
+                aiOrigin = AiJobOrigin.of(
+                    p[9],
+                    ContentCategory.entries
+                        .firstOrNull { it.name == p[10] },
+                ),
+                manualAsk = p[11] == "1",
+                retryAtMs = p[12].toLongOrNull()
+                    ?.takeIf { it > 0L } ?: 0L,
+                retryCount = p[13].toIntOrNull()
+                    ?.coerceIn(0, MAX_RETRY_COUNT_SANITY)
+                    ?: 0,
+            )
+        }
         if (line.startsWith("v6|")) {
             // v4.43 pending v6: v5 fields plus AI
             // origin + manual ask; url last. Category
@@ -1447,6 +1537,65 @@ object DownloadQueueUx {
                 seconds = seconds % 60L,
             )
         }
+    }
+
+    /** Auto-retry cap: 3 retries per failure run, total. */
+    const val MAX_AUTO_RETRIES = 3
+
+    /** Sanity bound for a persisted retry count. */
+    const val MAX_RETRY_COUNT_SANITY = 999
+
+    /** A backoff further out than this is corrupt time. */
+    const val MAX_RETRY_WAIT_MS: Long =
+        48L * 60L * 60L * 1000L
+
+    /** What restore does with a saved backoff job. */
+    enum class RetryRestoreAction {
+        /** No live backoff: submit through the gates. */
+        SUBMIT_NOW,
+
+        /** Backoff still running: re-arm its timer. */
+        TIMER,
+
+        /**
+         * Keep only as failed history, never start:
+         * auto-retry is off now, the spent count is
+         * past the cap, or the saved fire time is
+         * corrupt. The link stays manually retryable.
+         */
+        FAILED_HISTORY,
+    }
+
+    /**
+     * Auto-retry restore truth (v4.45 Core 3). A saved
+     * job whose backoff already elapsed submits now
+     * (gates re-check as always) with its spent count
+     * carried, so the next failure continues the same
+     * run toward the cap of 3. A future fire time with
+     * auto-retry still on re-arms the timer for the
+     * remaining wait — process death never shortens a
+     * backoff (a Retry-After promise included). With
+     * auto-retry turned off meanwhile, the job must not
+     * start by itself: failed history only.
+     */
+    fun retryRestoreAction(
+        job: PendingJob,
+        nowMs: Long,
+        autoRetryOn: Boolean,
+        hasLiveGrant: Boolean = false,
+    ): RetryRestoreAction = when {
+        // An explicit Download Now Anyway tap is the
+        // user's own override of the backoff too.
+        hasLiveGrant -> RetryRestoreAction.SUBMIT_NOW
+        job.retryAtMs <= 0L -> RetryRestoreAction.SUBMIT_NOW
+        job.retryAtMs <= nowMs ->
+            RetryRestoreAction.SUBMIT_NOW
+        !autoRetryOn -> RetryRestoreAction.FAILED_HISTORY
+        job.retryCount > MAX_AUTO_RETRIES ->
+            RetryRestoreAction.FAILED_HISTORY
+        job.retryAtMs - nowMs > MAX_RETRY_WAIT_MS ->
+            RetryRestoreAction.FAILED_HISTORY
+        else -> RetryRestoreAction.TIMER
     }
 
     // ---- Failed-jobs persistence (v2.95) ----

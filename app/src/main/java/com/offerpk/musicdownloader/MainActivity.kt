@@ -68,6 +68,9 @@ import com.offerpk.musicdownloader.podcast.PodcastUrduController
 import com.offerpk.musicdownloader.playback.CarConnectSettings
 import com.offerpk.musicdownloader.playback.EXTRA_OPEN_CAR_MODE
 import com.offerpk.musicdownloader.playback.EXTRA_OPEN_NOW_PLAYING
+import com.offerpk.musicdownloader.data.EXTRA_OPEN_DESTINATION
+import com.offerpk.musicdownloader.data.NotificationDestination
+import com.offerpk.musicdownloader.data.NotificationDestinationPolicy
 import com.offerpk.musicdownloader.playback.carOpenOnLaunch
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchResultsPolicy
@@ -162,6 +165,15 @@ class MainActivity : ComponentActivity() {
     // never started, stopped or switched by this.
     private var openNowPlayingRequest by mutableStateOf(false)
 
+    // Notification destination (v4.45): the screen the
+    // tapped notification is about, with a nonce so the
+    // same destination tapped twice lands twice. Unknown
+    // values never reach here (generic open). Navigation
+    // only — never starts playback or a download.
+    private var openDestinationRequest by
+        mutableStateOf<Pair<NotificationDestination, Int>?>(null)
+    private var openDestinationNonce = 0
+
     private val bluetoothPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
             // Asked once, whatever the answer: a denial must not turn
@@ -195,6 +207,7 @@ class MainActivity : ComponentActivity() {
         handleShortcutIntent(intent)
         handleCarModeIntent(intent)
         handleNowPlayingIntent(intent)
+        handleDestinationIntent(intent)
         requestNotificationPermissionOnce()
         setContent {
             // Theme Studio (v2.81): read once from settings, then
@@ -231,6 +244,11 @@ class MainActivity : ComponentActivity() {
                     onNowPlayingRequestConsumed = {
                         openNowPlayingRequest = false
                     },
+                    openDestinationRequest =
+                        openDestinationRequest,
+                    onDestinationRequestConsumed = {
+                        openDestinationRequest = null
+                    },
                 )
             }
         }
@@ -245,6 +263,21 @@ class MainActivity : ComponentActivity() {
         handleShortcutIntent(intent)
         handleCarModeIntent(intent)
         handleNowPlayingIntent(intent)
+        handleDestinationIntent(intent)
+    }
+
+    /**
+     * A notification destination (v4.45), cold start and
+     * onNewIntent alike: parse exact, unknown = generic
+     * open (no request), known = land once and consume.
+     */
+    private fun handleDestinationIntent(intent: Intent?) {
+        val destination = NotificationDestinationPolicy.parse(
+            intent?.getStringExtra(EXTRA_OPEN_DESTINATION),
+        ) ?: return
+        openDestinationNonce++
+        openDestinationRequest =
+            destination to openDestinationNonce
     }
 
     /** A car-connect open request: show the dashboard, play nothing. */
@@ -405,6 +438,9 @@ private fun MainScreen(
     onCarModeRequestConsumed: () -> Unit,
     openNowPlayingRequest: Boolean = false,
     onNowPlayingRequestConsumed: () -> Unit = {},
+    openDestinationRequest:
+        Pair<NotificationDestination, Int>? = null,
+    onDestinationRequestConsumed: () -> Unit = {},
 ) {
     val libraryViewModel: LibraryViewModel = viewModel(factory = factory)
     val downloadViewModel: DownloadViewModel = viewModel(factory = factory)
@@ -673,38 +709,29 @@ private fun MainScreen(
     // category with no gate override — Wi-Fi, budget and
     // schedule hold exactly as for a manual link, and the
     // outcomes are counted as the engine answered.
-    // Accepted AI items leave a pending tag mark; the
-    // landing effect below applies it to the exact pair.
+    // AI items leave a pending tag mark BEFORE
+    // submit (v4.45): one timestamp for every mark,
+    // so a fast failure's terminal spend can never
+    // miss it and leave a stale mark for a later
+    // manual download to inherit. Non-accepted
+    // outcomes' marks are spent synchronously in
+    // this same call; an accepted mark waits and
+    // the landing effect below applies it to the
+    // exact pair.
     val backupMissingDownloadHandler = remember(app) {
         { plan: com.offerpk.musicdownloader.data
             .BackupMissingDownloadPlan ->
-            val outcomes = plan.items.map { item ->
-                item to app.downloadEngine.download(
-                    item.watchUrl,
-                    category = item.category,
-                    // User-confirmed bulk offer: manual
-                    // ask, no AI origin (v4.43).
-                    manualAsk = true,
-                )
-            }
             val nowMs = System.currentTimeMillis()
-            val markResult = com.offerpk.musicdownloader
+            val aiPairs = plan.items
+                .filter { it.isAiDownload }
+                .map { it.videoId to it.category.name }
+            val marksStore = com.offerpk.musicdownloader
                 .data.PendingAiTagMarksStore(app)
-                .add(
-                    outcomes.filter { (item, outcome) ->
-                        item.isAiDownload &&
-                            com.offerpk.musicdownloader.data
-                                .BackupMissingDownloadOutcomes
-                                .accepted(outcome)
-                    }.map { (item, _) ->
-                        com.offerpk.musicdownloader.data
-                            .PendingAiTagMark(
-                                videoId = item.videoId,
-                                category = item.category.name,
-                                markedAtMs = nowMs,
-                            )
-                    },
-                )
+            val markResult = marksStore.add(
+                com.offerpk.musicdownloader.data
+                    .PendingAiTagMarksPolicy
+                    .preSubmitMarks(aiPairs, nowMs),
+            )
             // v4.37 backup truth: a failed mark write
             // is recorded (counts only), never claimed
             // as saved.
@@ -716,6 +743,43 @@ private fun MainScreen(
                         "AI tag marks could not be saved",
                         markResult.summaryLine,
                     )
+            }
+            val outcomes = plan.items.map { item ->
+                item to app.downloadEngine.download(
+                    item.watchUrl,
+                    category = item.category,
+                    // User-confirmed bulk offer: manual
+                    // ask, no AI origin (v4.43).
+                    manualAsk = true,
+                )
+            }
+            // Synchronous spend (v4.45): marks for
+            // outcomes the engine did not accept end
+            // right here, at/after their one
+            // pre-submit timestamp; accepted marks
+            // and the other category stay untouched.
+            val acceptedPairs = outcomes
+                .filter { (item, outcome) ->
+                    item.isAiDownload &&
+                        com.offerpk.musicdownloader.data
+                            .BackupMissingDownloadOutcomes
+                            .accepted(outcome)
+                }
+                .map { (item, _) ->
+                    item.videoId to item.category.name
+                }
+            val spendPairs = com.offerpk.musicdownloader
+                .data.PendingAiTagMarksPolicy
+                .pairsToSpendAfterSubmit(
+                    aiPairs, acceptedPairs,
+                )
+            if (spendPairs.isNotEmpty()) {
+                marksStore.spend(
+                    spendPairs,
+                    terminalAtMs = maxOf(
+                        nowMs, System.currentTimeMillis(),
+                    ),
+                )
             }
             com.offerpk.musicdownloader.data
                 .BackupMissingDownloadOutcomes
@@ -1158,6 +1222,57 @@ private fun MainScreen(
         onNowPlayingRequestConsumed()
     }
 
+    // Notification destination landing (v4.45): each lane
+    // opens its own screen — downloads queue, Podcast tab,
+    // update settings card, library goals card, auto-backup
+    // settings card. Overlays close so the landing is what
+    // shows; playback and downloads are never started.
+    LaunchedEffect(openDestinationRequest) {
+        val request = openDestinationRequest
+            ?: return@LaunchedEffect
+        showCarMode = false
+        showNowPlaying = false
+        showDownloads = false
+        showDiagnostics = false
+        showLibraryHealth = false
+        showStorageAnalyzer = false
+        showEqualizer = false
+        showToolsHub = false
+        showAiHome = false
+        toolsNewTab = null
+        overlayReturnToHub = false
+        tabReturnToHub = false
+        openLibraryId = null
+        when (request.first) {
+            NotificationDestination.DOWNLOADS_QUEUE ->
+                showDownloads = true
+            NotificationDestination.PODCAST_TAB ->
+                tab = Tab.PODCAST
+            NotificationDestination.UPDATE_SETTINGS -> {
+                tab = Tab.DOWNLOAD
+                downloadAnchorNonce++
+                downloadAnchorRequest =
+                    DownloadAnchor.UPDATE to downloadAnchorNonce
+            }
+            NotificationDestination.BACKUP_SETTINGS -> {
+                tab = Tab.DOWNLOAD
+                downloadAnchorNonce++
+                downloadAnchorRequest =
+                    DownloadAnchor.AUTO_BACKUP to
+                        downloadAnchorNonce
+            }
+            NotificationDestination.LIBRARY_GOALS -> {
+                libraryLandingNonce++
+                libraryLandingRequest = LibraryLandingRequest(
+                    AiNavRouting.listeningGoalsLanding(),
+                    libraryLandingNonce,
+                )
+                tab = Tab.LIBRARY
+            }
+        }
+        onDestinationRequestConsumed()
+    }
+
     // Opened while already connected to the car (or the
     // background activity start was refused): with the explicit
     // "open Car Mode on connect" setting on, the dashboard opens
@@ -1459,6 +1574,39 @@ private fun MainScreen(
                     R.string.voice_done_section_favourites,
                     argumentRes = command.category.labelRes,
                 )
+            }
+            is VoiceCommand.StartAutoDj -> {
+                // Voice Auto-DJ outside Car Mode (v4.45):
+                // the named section, else the playing
+                // track's own strict section. Pool is that
+                // section only (unknown never pooled); an
+                // empty / unnamed section answers with the
+                // reason instead of starting nothing quietly.
+                val target = command.category
+                    ?: com.offerpk.musicdownloader.data
+                        .ContentCategory.parseStrict(
+                            currentSong?.category,
+                        )
+                val pool = target?.let { section ->
+                    com.offerpk.musicdownloader.playback
+                        .CarAutoDjPolicy.pool(songs, section)
+                }.orEmpty()
+                if (target == null) {
+                    VoiceFeedback(
+                        R.string.v445c_voice_autodj_no_section,
+                    )
+                } else if (pool.isEmpty()) {
+                    VoiceFeedback(
+                        R.string.v445c_car_autodj_empty_reason,
+                        argumentRes = target.labelRes,
+                    )
+                } else {
+                    playerViewModel.startAutoDjFromPool(pool)
+                    VoiceFeedback(
+                        R.string.v445c_voice_autodj_started,
+                        argumentRes = target.labelRes,
+                    )
+                }
             }
             VoiceCommand.FavouriteCurrent -> {
                 val playing = currentSong

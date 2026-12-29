@@ -542,13 +542,22 @@ fun LibraryDetailScreen(
                             start = 16.dp, top = 12.dp, end = 16.dp,
                         ),
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                // Selected sort chip visible (v4.45): shared
+                // row; selection/first appearance only.
+                SelectedChipScrollRow(
+                    selectedIndex = listOf(
+                        PlaylistSort.CUSTOM, PlaylistSort.TITLE,
+                        PlaylistSort.ARTIST, PlaylistSort.NEWEST,
+                        PlaylistSort.DURATION,
+                        PlaylistSort.MOST_PLAYED,
+                        PlaylistSort.RECENTLY_PLAYED,
+                        PlaylistSort.OLDEST, PlaylistSort.LONGEST,
+                        PlaylistSort.ALBUM, PlaylistSort.YEAR,
+                        PlaylistSort.FAVOURITES_FIRST,
+                    ).indexOf(playlistSort).coerceAtLeast(0),
+                    topPadding = 8.dp,
+                    bottomPadding = 8.dp,
+                ) { chipModifier ->
                     // v4.35: Library sort parity, existing
                     // labels reused; CUSTOM stays first
                     // and remains the default.
@@ -573,11 +582,13 @@ fun LibraryDetailScreen(
                         PlaylistSort.FAVOURITES_FIRST to
                             R.string.library_sort_favourites_first,
                     )
-                    sortOptions.forEach { (option, labelRes) ->
+                    sortOptions.forEachIndexed {
+                            index, (option, labelRes) ->
                         FilterChip(
                             selected = playlistSort == option,
                             onClick = { playlistSort = option },
                             label = { Text(stringResource(labelRes)) },
+                            modifier = chipModifier(index),
                         )
                     }
                 }

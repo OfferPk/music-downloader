@@ -505,3 +505,39 @@ object CarTabLayoutPolicy {
         }
     }
 }
+
+/**
+ * Car one-tap Auto-DJ truth (v4.45): while the playable
+ * file check is still running, or the shown section has
+ * no playable track, Auto-DJ is disabled WITH its reason
+ * — a live-looking button that silently does nothing is
+ * the worst answer while driving. The pool is the shown
+ * section only; an unknown stored section is never pooled
+ * into Songs (or anywhere).
+ */
+object CarAutoDjPolicy {
+
+    enum class DisabledReason { CHECKING, EMPTY_SECTION }
+
+    /** Strict section pool: unknown stored values stay out. */
+    fun pool(
+        songs: List<Song>,
+        section: ContentCategory,
+    ): List<Song> = songs.filter {
+        ContentCategory.isInSection(it.category, section)
+    }
+
+    /**
+     * Why Auto-DJ cannot start right now, or null when it
+     * can. Checking wins over empty: before the first file
+     * check lands the section is not known empty yet.
+     */
+    fun disabledReason(
+        checkingTracks: Boolean,
+        poolSize: Int,
+    ): DisabledReason? = when {
+        checkingTracks -> DisabledReason.CHECKING
+        poolSize <= 0 -> DisabledReason.EMPTY_SECTION
+        else -> null
+    }
+}

@@ -281,11 +281,18 @@ class AutoBackupWorker(
             }
             val openApp = PendingIntent.getActivity(
                 context,
-                0,
+                NotificationDestination.BACKUP_SETTINGS
+                    .requestCode,
                 Intent(context, MainActivity::class.java)
                     .apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                             Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        // Land on backup settings (v4.45).
+                        putExtra(
+                            EXTRA_OPEN_DESTINATION,
+                            NotificationDestination
+                                .BACKUP_SETTINGS.name,
+                        )
                     },
                 PendingIntent.FLAG_UPDATE_CURRENT or
                     PendingIntent.FLAG_IMMUTABLE,

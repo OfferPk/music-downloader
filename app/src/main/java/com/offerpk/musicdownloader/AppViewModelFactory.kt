@@ -54,7 +54,9 @@ class AppViewModelFactory(private val app: MusicApp) : ViewModelProvider.Factory
                     ),
                 ) as T
             modelClass.isAssignableFrom(UpdateViewModel::class.java) ->
-                UpdateViewModel(app, app.settings) as T
+                // v4.45: adopt the gate-wake instance if
+                // the wake created it first (one updater).
+                UpdateViewModel.shared(app, app.settings) as T
             else -> throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")
         }
     }

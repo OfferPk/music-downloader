@@ -52,6 +52,18 @@ object AiNavRouting {
         filterName = "ALL",
     )
 
+    /**
+     * Listening goals landing (v4.45, goal reminder
+     * notification): Smart segment of the section already
+     * open (null section keeps it — goals are per section
+     * and never mixed), goals card scrolled into view.
+     */
+    fun listeningGoalsLanding(): LibraryLanding = LibraryLanding(
+        kind = LibraryLandingKind.LISTENING_GOALS,
+        section = null,
+        filterName = "SMART",
+    )
+
     /** Default 100 landing: Songs section, Default 100 segment. */
     fun default100Landing(): LibraryLanding = LibraryLanding(
         kind = LibraryLandingKind.DEFAULT100,
@@ -140,6 +152,8 @@ enum class LibraryLandingKind {
     FILTER_ONLY,
     // Browse segment with one group open (v4.33 artist).
     BROWSE_GROUP,
+    // Smart segment, goals card into view (v4.45).
+    LISTENING_GOALS,
 }
 
 /**

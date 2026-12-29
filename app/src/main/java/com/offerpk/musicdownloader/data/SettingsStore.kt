@@ -1193,9 +1193,28 @@ class SettingsStore(context: Context) {
         .putLong(KEY_UPDATE_DOWNLOAD_SIZE, sizeBytes)
         .commit()
 
-    fun clearUpdateDownload(): Boolean = saveUpdateDownload(
-        -1L, -1L, "", "", "", -1L,
-    )
+    fun clearUpdateDownload(): Boolean {
+        // v4.45: no pending record, no gate park —
+        // the Wi-Fi wake must never arm for a
+        // transfer that no longer exists.
+        updateGateParked = false
+        return saveUpdateDownload(
+            -1L, -1L, "", "", "", -1L,
+        )
+    }
+
+    /**
+     * v4.45: the updater transfer is parked at the
+     * Wi-Fi/budget gate (not Later-dismissed), so an
+     * UNMETERED WorkManager wake may resume it after
+     * process death. Set only by the gate park,
+     * cleared by Later, cancel and download start.
+     * Device-local only, never in backup export.
+     */
+    var updateGateParked: Boolean
+        get() = prefs.getBoolean(KEY_UPDATE_GATE_PARKED, false)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_UPDATE_GATE_PARKED, value).apply()
 
     /**
      * In-flight install attempt (v3.49): which verified APK was
@@ -1755,6 +1774,7 @@ class SettingsStore(context: Context) {
         const val KEY_UPDATE_DOWNLOAD_URL = "update_download_url"
         const val KEY_UPDATE_DOWNLOAD_SHA256 = "update_download_sha256"
         const val KEY_UPDATE_DOWNLOAD_SIZE = "update_download_size_bytes"
+        const val KEY_UPDATE_GATE_PARKED = "update_gate_parked"
         const val KEY_INSTALL_ATTEMPT_CODE = "install_attempt_version_code"
         const val KEY_INSTALL_ATTEMPT_NAME = "install_attempt_version_name"
         const val KEY_INSTALL_ATTEMPT_URL = "install_attempt_url"

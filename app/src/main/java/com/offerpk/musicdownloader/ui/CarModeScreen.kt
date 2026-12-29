@@ -384,36 +384,72 @@ fun CarModeScreen(
         item {
             // One-tap Auto-DJ for this section: big target, no
             // typing, the mix stays inside the section.
+            // Truth (v4.45): while the playable check runs
+            // or this section is empty the button is
+            // disabled and says why, on screen and to
+            // TalkBack — never a live-looking dead tap.
+            val autoDjPool = com.offerpk.musicdownloader
+                .playback.CarAutoDjPolicy
+                .pool(songs, state.section)
+            val autoDjReason = com.offerpk.musicdownloader
+                .playback.CarAutoDjPolicy.disabledReason(
+                    checkingTracks = checkingTracks,
+                    poolSize = autoDjPool.size,
+                )
+            val autoDjReasonText = autoDjReason?.let { reason ->
+                stringResource(
+                    when (reason) {
+                        com.offerpk.musicdownloader.playback
+                            .CarAutoDjPolicy
+                            .DisabledReason.CHECKING ->
+                            R.string
+                                .v445c_car_autodj_checking_reason
+                        com.offerpk.musicdownloader.playback
+                            .CarAutoDjPolicy
+                            .DisabledReason.EMPTY_SECTION ->
+                            R.string
+                                .v445c_car_autodj_empty_reason
+                    },
+                    stringResource(
+                        sectionStringRes(state.section),
+                    ),
+                )
+            }
             val autoDjLabel = stringResource(
                 R.string.autodj_one_tap,
             ) + " — " + stringResource(
                 sectionStringRes(state.section),
-            )
-            Button(
-                onClick = {
-                    onAutoDj(
-                        // Strict pool (v4.42): an unknown
-                        // stored section is never pooled
-                        // into Songs (or any section).
-                        songs.filter {
-                            ContentCategory.isInSection(
-                                it.category, state.section,
-                            )
+            ) + (autoDjReasonText?.let { ". $it" } ?: "")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onAutoDj(autoDjPool) },
+                    enabled = autoDjReason == null,
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(
+                            min = CarControlSizes.MIN_TOUCH_DP.dp,
+                        )
+                        .semantics {
+                            contentDescription = autoDjLabel
+                        },
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.autodj_one_tap,
+                        ),
+                        fontSize = 20.sp,
+                    )
+                }
+                if (autoDjReasonText != null) {
+                    Text(
+                        text = autoDjReasonText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        modifier = Modifier.semantics {
+                            liveRegion = LiveRegionMode.Polite
                         },
                     )
-                },
-                modifier = Modifier.fillMaxWidth()
-                    .heightIn(
-                        min = CarControlSizes.MIN_TOUCH_DP.dp,
-                    )
-                    .semantics {
-                        contentDescription = autoDjLabel
-                    },
-            ) {
-                Text(
-                    text = stringResource(R.string.autodj_one_tap),
-                    fontSize = 20.sp,
-                )
+                }
             }
         }
 
@@ -453,6 +489,59 @@ fun CarModeScreen(
                                     .voice_done_section_favourites,
                                 categoryLabels.getValue(command.category),
                             )
+                        }
+                        is com.offerpk.musicdownloader.playback
+                            .VoiceCommand.StartAutoDj -> {
+                            // Voice Auto-DJ (v4.45): the named
+                            // section, else the shown one;
+                            // pool strict, unknown out. When
+                            // it cannot start the driver hears
+                            // the same reason the button shows.
+                            val target = command.category
+                                ?: state.section
+                            if (command.category != null) {
+                                sectionName = target.name
+                            }
+                            val pool = com.offerpk
+                                .musicdownloader.playback
+                                .CarAutoDjPolicy
+                                .pool(songs, target)
+                            val reason = com.offerpk
+                                .musicdownloader.playback
+                                .CarAutoDjPolicy.disabledReason(
+                                    checkingTracks =
+                                        checkingTracks,
+                                    poolSize = pool.size,
+                                )
+                            when (reason) {
+                                null -> {
+                                    onAutoDj(pool)
+                                    VoiceFeedback(
+                                        R.string
+                                            .v445c_voice_autodj_started,
+                                        categoryLabels
+                                            .getValue(target),
+                                    )
+                                }
+                                com.offerpk.musicdownloader
+                                    .playback.CarAutoDjPolicy
+                                    .DisabledReason.CHECKING ->
+                                    VoiceFeedback(
+                                        R.string
+                                            .v445c_car_autodj_checking_reason,
+                                        categoryLabels
+                                            .getValue(target),
+                                    )
+                                com.offerpk.musicdownloader
+                                    .playback.CarAutoDjPolicy
+                                    .DisabledReason.EMPTY_SECTION ->
+                                    VoiceFeedback(
+                                        R.string
+                                            .v445c_car_autodj_empty_reason,
+                                        categoryLabels
+                                            .getValue(target),
+                                    )
+                            }
                         }
                         else -> onVoiceResult(result)
                     }

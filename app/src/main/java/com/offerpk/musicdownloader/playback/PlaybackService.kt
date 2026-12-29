@@ -2660,6 +2660,23 @@ class PlaybackService : MediaLibraryService() {
                 app.settings.radioRecentRaw =
                     RadioBrowser.encodeRecent(mergedRecent)
             }
+            // Browse-cache refresh (v4.45): the same
+            // heal reaches every cached browse list
+            // too — uuid or exact dead-URL match,
+            // order/count/savedAt unchanged, written
+            // only when a row really changed. The
+            // offline list must not replay the corpse
+            // after the one heal was spent.
+            val freshCache = RadioBrowser.decodeCache(
+                app.settings.radioCacheRaw,
+            )
+            val mergedCache = RadioBrowser.refreshCache(
+                freshCache, healed, favourite.streamUrl,
+            )
+            if (mergedCache != freshCache) {
+                app.settings.radioCacheRaw =
+                    RadioBrowser.encodeCache(mergedCache)
+            }
             val healedStation = RadioHealPolicy
                 .healedStation(favourite, healed)
             // Revalidate before touching the player:
@@ -2924,7 +2941,14 @@ class PlaybackService : MediaLibraryService() {
                 categoryExtra = metadata?.extras
                     ?.getString(EXTRA_CATEGORY)
                     ?: currentCategory?.name,
-                isPlaying = player.isPlaying,
+                // Play intent, not sounding state (v4.45):
+                // buffering shows Pause and taps to pause.
+                isPlaying = PlayIntentPolicy.showsPause(
+                    player.playWhenReady, player.playbackState,
+                ),
+                isBuffering = PlayIntentPolicy.isBuffering(
+                    player.playbackState,
+                ),
                 hasNext = player.hasNextMediaItem(),
                 hasPrevious = player.hasPreviousMediaItem(),
                 artworkUri = if (currentSongId() != null &&
@@ -2959,7 +2983,14 @@ class PlaybackService : MediaLibraryService() {
             artist = item?.mediaMetadata?.artist?.toString(),
             categoryExtra = item?.mediaMetadata?.extras
                 ?.getString(EXTRA_CATEGORY),
-            isPlaying = player.isPlaying,
+            // Same intent truth for the tap (v4.45): a
+            // buffering track pauses, it does not "play".
+            isPlaying = PlayIntentPolicy.showsPause(
+                player.playWhenReady, player.playbackState,
+            ),
+            isBuffering = PlayIntentPolicy.isBuffering(
+                player.playbackState,
+            ),
             hasNext = player.hasNextMediaItem(),
             hasPrevious = player.hasPreviousMediaItem(),
             artworkUri = item?.mediaMetadata?.artworkUri?.toString(),

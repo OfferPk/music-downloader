@@ -33,6 +33,8 @@ object WaitingJobs {
         /** v4.43: AI origin + manual ask of this job. */
         val aiOrigin: AiJobOrigin? = null,
         val manualAsk: Boolean = false,
+        /** v4.45: auto retries spent; cap stays 3. */
+        val retryCount: Int = 0,
     ) {
         /** Held-store gate stamp for this exact job. */
         val heldGate: DownloadQueueUx.HeldGate
@@ -57,6 +59,7 @@ object WaitingJobs {
                 wifiOnly = wifiOnly,
                 aiOrigin = aiOrigin,
                 manualAsk = manualAsk,
+                retryCount = retryCount,
             )
     }
 
@@ -88,6 +91,7 @@ object WaitingJobs {
                 wifiOnly = state.wifiOnly,
                 aiOrigin = state.aiOrigin,
                 manualAsk = state.manualAsk,
+                retryCount = state.retryCount,
             )
             is DownloadState.QueuedForBudget -> Job(
                 owner, Gate.BUDGET, state.url,
@@ -95,6 +99,7 @@ object WaitingJobs {
                 wifiOnly = state.wifiOnly,
                 aiOrigin = state.aiOrigin,
                 manualAsk = state.manualAsk,
+                retryCount = state.retryCount,
             )
             is DownloadState.QueuedForSchedule -> Job(
                 owner, Gate.SCHEDULE, state.url,
@@ -103,6 +108,7 @@ object WaitingJobs {
                 wifiOnly = state.wifiOnly,
                 aiOrigin = state.aiOrigin,
                 manualAsk = state.manualAsk,
+                retryCount = state.retryCount,
             )
             else -> null
         }?.takeIf { it.url.isNotBlank() }
@@ -185,22 +191,27 @@ object WaitingSlot {
         val wifiOnly = cur.wifiOnly || next.wifiOnly
         val aiOrigin = cur.aiOrigin ?: next.aiOrigin
         val manualAsk = cur.manualAsk || next.manualAsk
+        // v4.45: spent retries never reset by a merge.
+        val retryCount = maxOf(cur.retryCount, next.retryCount)
         return when (waiting) {
             is DownloadState.QueuedForWifi -> waiting.copy(
                 wifiOnly = wifiOnly,
                 aiOrigin = aiOrigin,
                 manualAsk = manualAsk,
+                retryCount = retryCount,
             )
             is DownloadState.QueuedForBudget -> waiting.copy(
                 wifiOnly = wifiOnly,
                 aiOrigin = aiOrigin,
                 manualAsk = manualAsk,
+                retryCount = retryCount,
             )
             is DownloadState.QueuedForSchedule ->
                 waiting.copy(
                     wifiOnly = wifiOnly,
                     aiOrigin = aiOrigin,
                     manualAsk = manualAsk,
+                retryCount = retryCount,
                 )
             else -> null
         }

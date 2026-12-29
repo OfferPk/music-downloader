@@ -846,6 +846,68 @@ object RadioBrowser {
         }
     }
 
+    /**
+     * Refresh the browse-cache row(s) a heal just
+     * revived (v4.45, Enhancement 1): every cached
+     * browse list takes the healed stream facts on
+     * the row with the same uuid, or the row still
+     * carrying the exact dead stream URL — the
+     * same match as [refreshRecent]. Entry order,
+     * station order and count, savedAt and every
+     * pagination fact stay exactly as they were;
+     * an entry with no matching row is returned
+     * untouched, so the caller writes only when a
+     * row really changed. Without this the offline
+     * browse list kept replaying the dead URL
+     * after its one heal was spent.
+     */
+    fun refreshCache(
+        entries: List<RadioCacheEntry>,
+        healed: RadioStation,
+        deadStreamUrl: String? = null,
+    ): List<RadioCacheEntry> {
+        if (healed.streamUrl.isBlank()) return entries
+        return entries.map { entry ->
+            val stations = refreshRecent(
+                entry.stations, healed, deadStreamUrl,
+            )
+            if (stations == entry.stations) {
+                entry
+            } else {
+                entry.copy(stations = stations)
+            }
+        }
+    }
+
+    /**
+     * Adopt healed stream facts into a shown
+     * station list (v4.45, Enhancement 1): a row
+     * whose uuid a healed source carries takes
+     * that source's stream URL/facts in place —
+     * order and count unchanged, unmatched rows
+     * byte-identical. Sources are the stored
+     * favourites and the refreshed browse cache,
+     * so a row saved under another uuid for the
+     * dead stream still adopts through its cache
+     * row. The screen list must never keep (or
+     * re-save) the dead URL after a heal.
+     */
+    fun adoptHealedStations(
+        stations: List<RadioStation>,
+        healedSources: List<RadioStation>,
+    ): List<RadioStation> {
+        var next = stations
+        for (source in healedSources) {
+            if (source.uuid.isBlank() ||
+                source.streamUrl.isBlank()
+            ) {
+                continue
+            }
+            next = refreshRecent(next, source)
+        }
+        return next
+    }
+
     /** Encode recent stations, trimmed before encode. */
     fun encodeRecent(stations: List<RadioStation>): String =
         encodeStations(trimRecent(stations))
