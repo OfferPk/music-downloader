@@ -2502,10 +2502,13 @@ fun NowPlayingScreen(
                                         queue.size,
                                     ),
                             )
-                            Row(
+                            // 360dp (v4.37): queue actions wrap
+                            // to a second line instead of
+                            // squeezing off the edge.
+                            FlowRow(
                                 modifier = Modifier.padding(start = 84.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 IconButton(
                                     onClick = {

@@ -300,6 +300,52 @@ object PodcastUrduPolicy {
         consecutiveErrors: Int,
     ): Boolean = consecutiveErrors >= 3
 
+    /** Caption-cache folders kept (v4.37 bounded LRU). */
+    const val CAPTION_CACHE_MAX_EPISODES = 50
+
+    /** One folder seen inside cacheDir/podcast-urdu. */
+    data class CaptionCacheFolder(
+        val name: String,
+        val lastUsedMs: Long,
+        /** Carries our marker / no-captions / .vtt file. */
+        val ownCache: Boolean,
+    )
+
+    /**
+     * Bounded LRU eviction (v4.37), pure: names of OUR
+     * caption-cache episode folders to evict so at most
+     * [maxEpisodes] remain, oldest-used first. The
+     * current episode is always kept, foreign folders
+     * (not our cache shape, attempt temp folders, any
+     * name that is not a plain video id) are never
+     * named, and nothing outside the podcast-urdu cache
+     * folder is ever considered.
+     */
+    fun captionCacheEvictions(
+        folders: List<CaptionCacheFolder>,
+        currentVideoId: String,
+        maxEpisodes: Int = CAPTION_CACHE_MAX_EPISODES,
+    ): List<String> {
+        val own = folders.filter { folder ->
+            folder.ownCache &&
+                folder.name.matches(VIDEO_ID_SHAPE) &&
+                "-attempt-" !in folder.name
+        }.distinctBy { it.name }
+        val excess = own.size - maxEpisodes.coerceAtLeast(1)
+        if (excess <= 0) return emptyList()
+        return own
+            .filter { it.name != currentVideoId }
+            .sortedWith(
+                compareBy<CaptionCacheFolder> { it.lastUsedMs }
+                    .thenBy { it.name },
+            )
+            .take(excess)
+            .map { it.name }
+    }
+
+    private val VIDEO_ID_SHAPE =
+        Regex("[A-Za-z0-9_-]{6,20}")
+
     /**
      * Should the Urdu voice start sentence [index] now?
      * Only while playing, only inside (or just before) its video

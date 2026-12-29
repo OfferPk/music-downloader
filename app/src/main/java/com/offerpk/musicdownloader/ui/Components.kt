@@ -78,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -1543,22 +1544,15 @@ fun MiniPlayer(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement =
-                    Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = song.uploader,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme
-                            .onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(
-                            1f, fill = false,
-                        ),
-                    )
+                // 360dp hardening (v4.37): below 400dp the
+                // category/AI pills get their own line under
+                // the title/uploader instead of squeezing
+                // the uploader to nothing. The pills stay
+                // visible either way; controls never shrink.
+                val narrowMini =
+                    LocalConfiguration.current.screenWidthDp < 400
+                @Composable
+                fun CategoryAiPills() {
                     CategoryPill(song.category)
                     if (isAiDownload) {
                         val aiLabel = stringResource(
@@ -1591,6 +1585,35 @@ fun MiniPlayer(
                                         aiLabel
                                 },
                         )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement =
+                    Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = song.uploader,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(
+                            1f, fill = false,
+                        ),
+                    )
+                    if (!narrowMini) CategoryAiPills()
+                }
+                if (narrowMini) {
+                    Row(
+                        verticalAlignment =
+                            Alignment.CenterVertically,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 2.dp),
+                    ) {
+                        CategoryAiPills()
                     }
                 }
                 // Sleep pill (v4.34): Bedtime + mm:ss while a

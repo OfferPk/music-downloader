@@ -68,6 +68,10 @@ class DownloadViewModel(
     fun removeHeldLink(job: DownloadQueueUx.PendingJob) =
         engine.removeHeldLink(job)
 
+    /** Bulk-cancel saved held links only (v4.37). */
+    fun cancelAllHeldLinks(): Int =
+        engine.cancelAllHeldLinks()
+
     fun cancelWaiting() = engine.cancelWaiting()
 
     fun cancelActiveOnly() = engine.cancelActiveOnly()

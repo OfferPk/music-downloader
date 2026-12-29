@@ -197,6 +197,13 @@ fun PodcastScreen(
                 ?: PodcastOriginalVolume.MUTED,
         )
     }
+    // Backlog prefetch opt-in (v4.37), default off.
+    var backlogPrefetch by remember {
+        mutableStateOf(
+            app?.settings?.podcastBacklogPrefetchEnabled
+                ?: false,
+        )
+    }
     val urduState by urduController.state.collectAsState()
     val urduLanguageAnchor = remember { BringIntoViewRequester() }
     LaunchedEffect(urduLandingRequest) {
@@ -926,6 +933,49 @@ fun PodcastScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // Backlog prefetch (v4.37): opt-in, default
+        // off; Wi-Fi-only always, existing gates hold.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {}
+                .toggleable(
+                    value = backlogPrefetch,
+                    role = Role.Switch,
+                    onValueChange = { enabled ->
+                        backlogPrefetch = enabled
+                        app?.settings
+                            ?.podcastBacklogPrefetchEnabled =
+                            enabled
+                        if (enabled) {
+                            viewModel.runBacklogPrefetch()
+                        }
+                    },
+                )
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(
+                        R.string.pc_backlog_prefetch_title,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.pc_backlog_prefetch_desc,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = backlogPrefetch,
+                onCheckedChange = null,
+            )
+        }
         if (subscriptions.isEmpty()) {
             Text(
                 text = stringResource(R.string.pc_subs_empty),

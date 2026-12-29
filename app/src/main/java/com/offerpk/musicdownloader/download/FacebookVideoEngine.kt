@@ -556,6 +556,8 @@ context.getString(R.string.err_not_facebook_link),
             if (schedule.decision == ScheduleDecision.WAIT) {
                 val held = !DownloadQueue.isBusy(OWNER) &&
                     !holdsOtherLink(url, category, encodedOptions)
+                var heldOutcome =
+                    ShareDownloadOutcome.HELD_SAVED
                 if (held) {
                     _state.value = DownloadState.QueuedForSchedule(
                         url, category,
@@ -566,7 +568,7 @@ context.getString(R.string.err_not_facebook_link),
                 } else {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE)
+                    heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE).outcome
                 }
                 watchForBudgetRelease()
                 runCatching {
@@ -575,7 +577,7 @@ context.getString(R.string.err_not_facebook_link),
                 return if (held) {
                     ShareDownloadOutcome.WAITING_SCHEDULE
                 } else {
-                    ShareDownloadOutcome.HELD_SAVED
+                    heldOutcome
                 }
             }
         }
@@ -593,18 +595,20 @@ context.getString(R.string.err_not_facebook_link),
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url, category, encodedOptions)
+            var heldOutcome =
+                ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForWifi(
                     url, category, encodedOptions,
                 )
             } else {
-                downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI)
+                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI).outcome
             }
             watchForBudgetRelease()
             return if (held) {
                 ShareDownloadOutcome.WAITING_WIFI
             } else {
-                ShareDownloadOutcome.HELD_SAVED
+                heldOutcome
             }
         }
         // Data saver (v2.67): budget used up + pause action holds
@@ -617,18 +621,20 @@ context.getString(R.string.err_not_facebook_link),
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url, category, encodedOptions)
+            var heldOutcome =
+                ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForBudget(
                     url, category, encodedOptions,
                 )
             } else {
-                downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET)
+                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET).outcome
             }
             watchForBudgetRelease()
             return if (held) {
                 ShareDownloadOutcome.WAITING_BUDGET
             } else {
-                ShareDownloadOutcome.HELD_SAVED
+                heldOutcome
             }
         }
         // v4.31: usage reset at job start, not submit.

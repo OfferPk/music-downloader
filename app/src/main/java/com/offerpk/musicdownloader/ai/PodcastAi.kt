@@ -10,6 +10,8 @@ import kotlin.math.abs
 import kotlin.math.ln
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1190,7 +1192,13 @@ object PodcastAiPolicy {
 }
 
 /** Result of checking a user-entered Gemini key. */
-enum class GeminiKeyStatus { OK, INVALID, RATE_LIMITED, NETWORK, UNKNOWN }
+enum class GeminiKeyStatus {
+    OK, INVALID, RATE_LIMITED, NETWORK, UNKNOWN,
+
+    /** Test pressed inside the 429 backoff (v4.37):
+     *  no network call was made at all. */
+    BACKOFF,
+}
 
 /**
  * What the last generate call actually did (v4.30).
@@ -1243,6 +1251,30 @@ object GeminiGeneratePolicy {
         } else {
             (untilMs - nowMs + 59_999L) / 60_000L
         }
+
+    /**
+     * Test-key gate (v4.37): inside the 429 backoff a
+     * Test tap makes NO network call — the saved key
+     * just proved the quota is exhausted, and hammering
+     * it again only extends the pain. Saving a fresh
+     * key clears the window first (clearRateLimit).
+     */
+    fun testKeyAllowed(untilMs: Long, nowMs: Long): Boolean =
+        !inBackoff(untilMs, nowMs)
+}
+
+/**
+ * Single-flight gate (v4.37): generate and Test share
+ * one mutex, so concurrent Gemini calls serialise —
+ * one network hit at a time, never a parallel burst
+ * against the user's own key quota. Pure coroutine
+ * plumbing, unit-tested for max concurrency = 1.
+ */
+class GeminiCallGate {
+    private val mutex = Mutex()
+
+    suspend fun <T> withLock(block: suspend () -> T): T =
+        mutex.withLock { block() }
 }
 
 object GeminiPodcastClient {
@@ -1260,6 +1292,9 @@ object GeminiPodcastClient {
 
     @Volatile
     private var rateLimitedUntilMs: Long = 0L
+
+    /** One Gemini network call at a time (v4.37). */
+    private val callGate = GeminiCallGate()
 
     /** Persist hook (v4.31): timestamp only, set by app. */
     @Volatile
@@ -1297,11 +1332,24 @@ object GeminiPodcastClient {
         else -> GeminiKeyStatus.UNKNOWN
     }
 
-    /** Validate a key without spending generation quota. */
-    suspend fun testKey(apiKey: String): GeminiKeyStatus =
-        withContext(Dispatchers.IO) {
-            val key = apiKey.trim()
-            if (key.isBlank()) return@withContext GeminiKeyStatus.INVALID
+    /**
+     * Validate a key without spending generation quota.
+     * Single-flight with generate (v4.37), and inside
+     * the 429 backoff it returns [GeminiKeyStatus.BACKOFF]
+     * without touching the network at all.
+     */
+    suspend fun testKey(apiKey: String): GeminiKeyStatus {
+        val key = apiKey.trim()
+        if (key.isBlank()) return GeminiKeyStatus.INVALID
+        return callGate.withLock {
+            if (!GeminiGeneratePolicy.testKeyAllowed(
+                    rateLimitedUntilMs,
+                    System.currentTimeMillis(),
+                )
+            ) {
+                return@withLock GeminiKeyStatus.BACKOFF
+            }
+            withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
             try {
                 connection = (URL("$BASE/$MODEL").openConnection()
@@ -1333,7 +1381,9 @@ object GeminiPodcastClient {
             } finally {
                 connection?.disconnect()
             }
+            }
         }
+    }
 
     /**
      * Ask Gemini for a search query + reason. Null on any
@@ -1377,7 +1427,8 @@ object GeminiPodcastClient {
     private suspend fun generateText(
         apiKey: String,
         prompt: String,
-    ): String? = withContext(Dispatchers.IO) {
+    ): String? = callGate.withLock {
+        withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isBlank()) {
             lastGenerateOutcome =
@@ -1493,6 +1544,7 @@ object GeminiPodcastClient {
             null
         } finally {
             connection?.disconnect()
+        }
         }
     }
 }

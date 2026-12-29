@@ -49,10 +49,65 @@ class PodcastCaptionFetcher(context: Context) {
         File(appContext.cacheDir, "podcast-urdu/$videoId")
             .apply { mkdirs() }
 
+    /**
+     * Bounded LRU prune (v4.37): keep at most
+     * [PodcastUrduPolicy.CAPTION_CACHE_MAX_EPISODES]
+     * episode folders in cacheDir/podcast-urdu, oldest
+     * evicted, current episode always kept. Only
+     * folders carrying our own marker / no-captions /
+     * .vtt file can be evicted; foreign files and
+     * folders are never touched, and nothing outside
+     * this cache folder is reachable. The current
+     * folder's mtime is touched so LRU means last
+     * listened, not last downloaded.
+     */
+    private suspend fun pruneCaptionCache(videoId: String) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val parent = File(
+                    appContext.cacheDir, "podcast-urdu",
+                )
+                val current = File(parent, videoId)
+                if (current.isDirectory) {
+                    current.setLastModified(
+                        System.currentTimeMillis(),
+                    )
+                }
+                val children = parent.listFiles()
+                    ?.filter { it.isDirectory }
+                    ?: return@runCatching
+                val folders = children.map { dir ->
+                    val names = dir.list()?.toList()
+                        .orEmpty()
+                    PodcastUrduPolicy.CaptionCacheFolder(
+                        name = dir.name,
+                        lastUsedMs = dir.lastModified(),
+                        ownCache = MARKER in names ||
+                            NO_CAPTIONS in names ||
+                            names.any { it.endsWith(".vtt") },
+                    )
+                }
+                val evict = PodcastUrduPolicy
+                    .captionCacheEvictions(folders, videoId)
+                for (name in evict) {
+                    val target = File(parent, name)
+                    // Belt and braces: direct child only.
+                    if (target.parentFile?.canonicalPath ==
+                        parent.canonicalPath &&
+                        name != videoId
+                    ) {
+                        target.deleteRecursively()
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun fetch(videoId: String): CaptionFetchResult {
         if (!videoId.matches(VIDEO_ID)) {
             return CaptionFetchResult.Failed("bad video id")
         }
+        pruneCaptionCache(videoId)
         // Cached track from an earlier listen of the same video.
         readCached(videoId)?.let { return it }
         val staleCache = readCached(videoId, allowStale = true)

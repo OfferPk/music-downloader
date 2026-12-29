@@ -79,8 +79,60 @@ object AutoBackupPlan {
             ?: AutoBackupFrequency.OFF
 
     fun parseStatus(raw: String?): AutoBackupStatus =
-        AutoBackupStatus.entries.firstOrNull { it.name == raw }
-            ?: AutoBackupStatus.NEVER
+        AutoBackupStatus.entries.firstOrNull {
+            it.name == raw?.trim()?.substringBefore(':')
+        } ?: AutoBackupStatus.NEVER
+
+    /**
+     * Retention-prune outcome (v4.37): how many own
+     * backups were actually pruned and how many prune
+     * deletions failed. Carried in the stored status
+     * string so a backup whose prune half-failed no
+     * longer reports a silent plain SUCCESS.
+     */
+    data class PruneOutcome(
+        val pruned: Int = 0,
+        val failures: Int = 0,
+    ) {
+        val attempted: Int get() = pruned + failures
+    }
+
+    /** `SUCCESS:pruned=2,prune_failed=1` (v4.37). */
+    fun successStatusWithPrune(outcome: PruneOutcome): String =
+        AutoBackupStatus.SUCCESS.name +
+            ":pruned=" + outcome.pruned.coerceAtLeast(0) +
+            ",prune_failed=" +
+            outcome.failures.coerceAtLeast(0)
+
+    /**
+     * Prune outcome encoded in a stored status, or
+     * null for a legacy plain status / junk. Counts
+     * only — no file name, URI or path ever rides here.
+     */
+    fun pruneOutcomeFromStatus(raw: String?): PruneOutcome? {
+        val text = raw?.trim().orEmpty()
+        if (!text.startsWith(
+                AutoBackupStatus.SUCCESS.name + ":",
+            )
+        ) {
+            return null
+        }
+        val fields = text.substringAfter(':')
+            .split(',')
+            .mapNotNull { part ->
+                val key = part.substringBefore('=').trim()
+                val value = part.substringAfter('=', "")
+                    .trim().toIntOrNull()
+                if (value == null || value < 0) {
+                    null
+                } else {
+                    key to value
+                }
+            }.toMap()
+        val pruned = fields["pruned"] ?: return null
+        val failures = fields["prune_failed"] ?: return null
+        return PruneOutcome(pruned, failures)
+    }
 
     /** 0 when off — no schedule at all. */
     fun intervalMs(frequency: AutoBackupFrequency): Long = when (frequency) {

@@ -555,22 +555,7 @@ object DownloadQueueUx {
         for (job in jobs) {
             if (!isPersistable(job)) continue
             val index = kept.indexOfFirst { other ->
-                other.owner == job.owner && other.url == job.url &&
-                    (other.category == null ||
-                        job.category == null ||
-                        other.category == job.category) &&
-                    (other.options == null ||
-                        job.options == null ||
-                        other.options == job.options) &&
-                    // v4.22: never cross-pair halves (same
-                    // guard as encodePending) — (Naat, no
-                    // options) + (no category, Video) are two
-                    // asks, not one invented (Naat, Video).
-                    !(other.category != null && other.options == null &&
-                        job.category == null && job.options != null) &&
-                    !(job.category != null && job.options == null &&
-                        other.category == null &&
-                        other.options != null)
+                compatibleCopies(other, job)
             }
             if (index < 0) {
                 kept.add(job)
@@ -598,154 +583,57 @@ object DownloadQueueUx {
     fun isKnownOwner(owner: String): Boolean =
         owner in KNOWN_OWNERS
 
-    fun decodePending(saved: String): List<PendingJob> {
-        val decoded = saved.lineSequence().mapNotNull { line ->
-            if (line.startsWith("v4|")) {
-                // v4.36 pending v4: owner|cat|options|
-                // grant|grantAtMs|heldGate|heldAtMs|url
-                // (url last). Category fails closed as
-                // in v3; an unknown held-gate token or
-                // a bad held-since only loses the
-                // display reason — the job itself is
-                // never dropped for display metadata.
-                val p = line.split("|", limit = 9)
-                if (p.size < 9 || p[1].isBlank() ||
-                    p[8].isBlank() ||
-                    (p[2].isNotBlank() &&
-                        ContentCategory.entries.none {
-                            it.name == p[2]
-                        })
-                ) {
-                    return@mapNotNull null
-                }
-                val grant = p[4] == "1"
-                return@mapNotNull PendingJob(
-                    owner = p[1],
-                    url = p[8],
-                    category = ContentCategory.entries
-                        .firstOrNull { it.name == p[2] },
-                    options = p[3].takeIf { it.isNotBlank() },
-                    gateOverride = grant,
-                    gateOverrideAtMs = if (grant) {
-                        p[5].toLongOrNull()
-                            ?.takeIf { it > 0L } ?: 0L
-                    } else {
-                        0L
-                    },
-                    heldGate = HeldGate.parse(p[6]),
-                    heldAtMs = p[7].toLongOrNull()
-                        ?.takeIf { it > 0L } ?: 0L,
-                )
-            }
-            if (line.startsWith("v3|")) {
-                // v4.32 pending v3: owner|cat|options|
-                // grant|grantAtMs|url (url last). Legacy
-                // lines below decode grant=false.
-                val p = line.split("|", limit = 7)
-                if (p.size < 7 || p[1].isBlank() ||
-                    p[6].isBlank() ||
-                    (p[2].isNotBlank() &&
-                        ContentCategory.entries.none {
-                            it.name == p[2]
-                        })
-                ) {
-                    return@mapNotNull null
-                }
-                val grant = p[4] == "1"
-                return@mapNotNull PendingJob(
-                    owner = p[1],
-                    url = p[6],
-                    category = ContentCategory.entries
-                        .firstOrNull { it.name == p[2] },
-                    options = p[3].takeIf { it.isNotBlank() },
-                    gateOverride = grant,
-                    gateOverrideAtMs = if (grant) {
-                        p[5].toLongOrNull()
-                            ?.takeIf { it > 0L } ?: 0L
-                    } else {
-                        0L
-                    },
-                )
-            }
-            if (line.startsWith("v2|")) {
-                val p = line.split("|", limit = 5)
-                if (p.size < 5 || p[1].isBlank() ||
-                    p[4].isBlank()
-                ) {
-                    return@mapNotNull null
-                }
-                // v4.15: an explicit unknown category fails
-                // closed — never auto-classify a job whose
-                // section was stated (Naat must not become
-                // Songs because a future enum is unknown).
-                if (p[2].isNotBlank() &&
-                    ContentCategory.entries.none {
-                        it.name == p[2]
-                    }
-                ) {
-                    return@mapNotNull null
-                }
-                return@mapNotNull PendingJob(
-                    owner = p[1],
-                    url = p[4],
-                    category = ContentCategory.entries
-                        .firstOrNull { it.name == p[2] },
-                    options = p[3].takeIf { it.isNotBlank() },
-                )
-            }
-            val parts = line.split("|", limit = 3)
-            // A line with no owner is corrupt; restoring it as a
-            // YouTube job (the old else-branch) could download
-            // the wrong thing. Drop only that line (v2.95).
-            if (parts[0].isBlank()) return@mapNotNull null
-            // v4.15: enum-shaped unknown category in the
-            // category slot fails closed instead of being
-            // re-read as a legacy URL. A legacy url segment
-            // (contains : / . etc.) never matches this shape.
-            if (parts.size == 3 &&
-                parts[1].matches(Regex("[A-Z][A-Z0-9_]*")) &&
-                ContentCategory.entries.none {
-                    it.name == parts[1]
-                }
-            ) {
-                return@mapNotNull null
-            }
-            when {
-                parts.size == 3 &&
-                    (parts[1].isEmpty() ||
-                        ContentCategory.entries.any { it.name == parts[1] }) ->
-                    // New-format line: a blank URL is corrupt and
-                    // the line drops. It must never fall through
-                    // to the legacy branch, which would resurrect
-                    // it as a job whose URL is "CATEGORY|" (v3.30
-                    // regression test caught exactly that).
-                    if (parts[2].isBlank()) {
-                        null
-                    } else {
-                        PendingJob(
-                            parts[0],
-                            parts[2],
-                            ContentCategory.entries
-                                .firstOrNull { it.name == parts[1] },
-                        )
-                    }
-                parts.size >= 2 && parts[1].isNotBlank() ->
-                    PendingJob(parts[0], line.substringAfter("|"), null)
-                else -> null
+    /** Decoded jobs plus the corrupt lines found (v4.37). */
+    data class DecodedPending(
+        val jobs: List<PendingJob>,
+        /**
+         * Non-blank lines that yielded no job: unknown
+         * owner, unknown category, blank url/owner, or a
+         * shape no version ever wrote. Exact pair
+         * duplicates are valid asks and collapse — they
+         * are never counted corrupt. The lines
+         * themselves stay out of every later encode
+         * (they cannot round-trip), so the count is
+         * surfaced to the user instead of the loss
+         * staying silent.
+         */
+        val corruptLines: List<String>,
+    )
+
+    fun decodePending(saved: String): List<PendingJob> =
+        decodePendingWithReport(saved).jobs
+
+    /**
+     * [decodePending] with the corrupt lines named
+     * (v4.37). Pure: counting/noticing is the caller's
+     * job, deduped by [corruptLineKey] so decoding the
+     * same saved text again never double-counts.
+     */
+    fun decodePendingWithReport(
+        saved: String,
+    ): DecodedPending {
+        val corrupt = mutableListOf<String>()
+        val decoded = mutableListOf<PendingJob>()
+        for (line in saved.lineSequence()) {
+            if (line.isBlank()) continue
+            val job = decodePendingLine(line)
+            if (job == null || !isKnownOwner(job.owner)) {
+                corrupt.add(line)
+            } else {
+                decoded.add(job)
             }
         }
-        // v4.33 decode integrity: an unknown-owner line
-        // drops (never restores through the wrong
-        // engine), and exact pair-identity duplicates
-        // collapse to one job — a corrupt saved text
-        // must not restore the same pair twice. Distinct
-        // category/options variants are different jobs
-        // and always survive; when duplicates disagree
-        // on the explicit grant, the grant wins
-        // (mergePendingCopies), exactly as encode does.
+        // v4.33 decode integrity: exact pair-identity
+        // duplicates collapse to one job — a corrupt
+        // saved text must not restore the same pair
+        // twice. Distinct category/options variants
+        // are different jobs and always survive; when
+        // duplicates disagree on the explicit grant,
+        // the grant wins (mergePendingCopies), exactly
+        // as encode does. (Unknown-owner lines drop in
+        // the loop above and are counted corrupt.)
         val kept = mutableListOf<PendingJob>()
         for (job in decoded) {
-            if (!isKnownOwner(job.owner)) continue
             val index = kept.indexOfFirst {
                 it.owner == job.owner && it.url == job.url &&
                     it.category == job.category &&
@@ -758,7 +646,211 @@ object DownloadQueueUx {
                     mergePendingCopies(kept[index], job)
             }
         }
-        return kept
+        return DecodedPending(kept, corrupt)
+    }
+
+    /**
+     * Stable key for one corrupt line (v4.37): a
+     * truncated SHA-256 of the exact line, so the
+     * notice store can remember "already counted"
+     * without keeping the line itself (which may
+     * carry a link) anywhere.
+     */
+    fun corruptLineKey(line: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(line.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(16)
+
+    /** Dismissible corrupt-line notice state (v4.37). */
+    data class CorruptNotice(
+        /** Corrupt lines counted since last dismiss. */
+        val count: Int = 0,
+        /**
+         * Keys already counted, oldest first. Kept
+         * across dismiss so the same lines still
+         * sitting in the store never recount; a NEW
+         * corrupt line still counts. Bounded: the
+         * oldest keys fall off past the cap, so a
+         * line identical to one counted long ago
+         * could count once more — never a valid job.
+         */
+        val seenKeys: List<String> = emptyList(),
+    )
+
+    const val MAX_CORRUPT_SEEN_KEYS = 2000
+
+    /**
+     * Fold newly seen corrupt lines into the notice
+     * (v4.37): only keys never counted before raise
+     * the count, so decoding the same pending/held
+     * text at every load/refresh is truthful.
+     */
+    fun mergeCorruptNotice(
+        notice: CorruptNotice,
+        corruptLines: List<String>,
+    ): CorruptNotice {
+        if (corruptLines.isEmpty()) return notice
+        val seen = notice.seenKeys.toMutableList()
+        val known = seen.toHashSet()
+        var added = 0
+        for (line in corruptLines) {
+            val key = corruptLineKey(line)
+            if (known.add(key)) {
+                seen.add(key)
+                added++
+            }
+        }
+        if (added == 0) return notice
+        val bounded = if (seen.size > MAX_CORRUPT_SEEN_KEYS) {
+            seen.takeLast(MAX_CORRUPT_SEEN_KEYS)
+        } else {
+            seen
+        }
+        return CorruptNotice(
+            count = notice.count + added,
+            seenKeys = bounded,
+        )
+    }
+
+    /** One pending/held line, or null when corrupt. */
+    private fun decodePendingLine(
+        line: String,
+    ): PendingJob? {
+
+        if (line.startsWith("v4|")) {
+            // v4.36 pending v4: owner|cat|options|
+            // grant|grantAtMs|heldGate|heldAtMs|url
+            // (url last). Category fails closed as
+            // in v3; an unknown held-gate token or
+            // a bad held-since only loses the
+            // display reason — the job itself is
+            // never dropped for display metadata.
+            val p = line.split("|", limit = 9)
+            if (p.size < 9 || p[1].isBlank() ||
+                p[8].isBlank() ||
+                (p[2].isNotBlank() &&
+                    ContentCategory.entries.none {
+                        it.name == p[2]
+                    })
+            ) {
+                return null
+            }
+            val grant = p[4] == "1"
+            return PendingJob(
+                owner = p[1],
+                url = p[8],
+                category = ContentCategory.entries
+                    .firstOrNull { it.name == p[2] },
+                options = p[3].takeIf { it.isNotBlank() },
+                gateOverride = grant,
+                gateOverrideAtMs = if (grant) {
+                    p[5].toLongOrNull()
+                        ?.takeIf { it > 0L } ?: 0L
+                } else {
+                    0L
+                },
+                heldGate = HeldGate.parse(p[6]),
+                heldAtMs = p[7].toLongOrNull()
+                    ?.takeIf { it > 0L } ?: 0L,
+            )
+        }
+        if (line.startsWith("v3|")) {
+            // v4.32 pending v3: owner|cat|options|
+            // grant|grantAtMs|url (url last). Legacy
+            // lines below decode grant=false.
+            val p = line.split("|", limit = 7)
+            if (p.size < 7 || p[1].isBlank() ||
+                p[6].isBlank() ||
+                (p[2].isNotBlank() &&
+                    ContentCategory.entries.none {
+                        it.name == p[2]
+                    })
+            ) {
+                return null
+            }
+            val grant = p[4] == "1"
+            return PendingJob(
+                owner = p[1],
+                url = p[6],
+                category = ContentCategory.entries
+                    .firstOrNull { it.name == p[2] },
+                options = p[3].takeIf { it.isNotBlank() },
+                gateOverride = grant,
+                gateOverrideAtMs = if (grant) {
+                    p[5].toLongOrNull()
+                        ?.takeIf { it > 0L } ?: 0L
+                } else {
+                    0L
+                },
+            )
+        }
+        if (line.startsWith("v2|")) {
+            val p = line.split("|", limit = 5)
+            if (p.size < 5 || p[1].isBlank() ||
+                p[4].isBlank()
+            ) {
+                return null
+            }
+            // v4.15: an explicit unknown category fails
+            // closed — never auto-classify a job whose
+            // section was stated (Naat must not become
+            // Songs because a future enum is unknown).
+            if (p[2].isNotBlank() &&
+                ContentCategory.entries.none {
+                    it.name == p[2]
+                }
+            ) {
+                return null
+            }
+            return PendingJob(
+                owner = p[1],
+                url = p[4],
+                category = ContentCategory.entries
+                    .firstOrNull { it.name == p[2] },
+                options = p[3].takeIf { it.isNotBlank() },
+            )
+        }
+        val parts = line.split("|", limit = 3)
+        // A line with no owner is corrupt; restoring it as a
+        // YouTube job (the old else-branch) could download
+        // the wrong thing. Drop only that line (v2.95).
+        if (parts[0].isBlank()) return null
+        // v4.15: enum-shaped unknown category in the
+        // category slot fails closed instead of being
+        // re-read as a legacy URL. A legacy url segment
+        // (contains : / . etc.) never matches this shape.
+        if (parts.size == 3 &&
+            parts[1].matches(Regex("[A-Z][A-Z0-9_]*")) &&
+            ContentCategory.entries.none {
+                it.name == parts[1]
+            }
+        ) {
+            return null
+        }
+        return when {
+            parts.size == 3 &&
+                (parts[1].isEmpty() ||
+                    ContentCategory.entries.any { it.name == parts[1] }) ->
+                // New-format line: a blank URL is corrupt and
+                // the line drops. It must never fall through
+                // to the legacy branch, which would resurrect
+                // it as a job whose URL is "CATEGORY|" (v3.30
+                // regression test caught exactly that).
+                if (parts[2].isBlank()) {
+                    null
+                } else {
+                    PendingJob(
+                        parts[0],
+                        parts[2],
+                        ContentCategory.entries
+                            .firstOrNull { it.name == parts[1] },
+                    )
+                }
+            parts.size >= 2 && parts[1].isNotBlank() ->
+                PendingJob(parts[0], line.substringAfter("|"), null)
+            else -> null
+        }
     }
 
     /**
@@ -785,6 +877,119 @@ object DownloadQueueUx {
     // when its gates open, or restored on next launch.
 
     /**
+     * Two copies one download satisfies (v3.44/v4.22):
+     * same owner+link, no disagreeing known half, and
+     * never cross-paired halves — (Naat, no options) +
+     * (no category, Video) are two asks, not one
+     * invented (Naat, Video).
+     */
+    private fun compatibleCopies(
+        other: PendingJob,
+        job: PendingJob,
+    ): Boolean =
+        other.owner == job.owner && other.url == job.url &&
+            (other.category == null ||
+                job.category == null ||
+                other.category == job.category) &&
+            (other.options == null ||
+                job.options == null ||
+                other.options == job.options) &&
+            !(other.category != null && other.options == null &&
+                job.category == null && job.options != null) &&
+            !(job.category != null && job.options == null &&
+                other.category == null &&
+                other.options != null)
+
+    /**
+     * Honest held-store cap (v4.37): at most this many
+     * saved held links. A NEW ask beyond the cap is
+     * refused visibly; a link already saved is never
+     * evicted to make room, and re-asking for a saved
+     * link still merges at the cap.
+     */
+    const val MAX_HELD = 1000
+
+    /** Outcome of one held save, batch or single. */
+    data class HeldSaveResult(
+        /** New saved text (one encode for the batch). */
+        val text: String,
+        /** Asks now saved (new lines + merges). */
+        val saved: Int,
+        /** Asks refused because the store is full. */
+        val refused: Int,
+        /** Saved held links after this save. */
+        val totalHeld: Int,
+    ) {
+        /** Truthful share outcome for a single ask. */
+        val outcome: ShareDownloadOutcome
+            get() = if (refused > 0) {
+                ShareDownloadOutcome.HELD_REFUSED_FULL
+            } else {
+                ShareDownloadOutcome.HELD_SAVED
+            }
+    }
+
+    /**
+     * Batch held save (v4.37): one decode, one encode,
+     * one write for the whole list — a gate-held
+     * playlist remainder used to re-decode/re-encode/
+     * re-commit the store per song. Cap truth: asks
+     * are taken in order; a compatible copy of an
+     * already-saved link merges without consuming a
+     * slot (even at the cap, even when the store is
+     * already over it from before the cap existed);
+     * a new distinct ask past [cap] is refused and
+     * counted, never silently dropped and never
+     * evicting an older saved link. Unpersistable
+     * asks (blank/line-breaking) count as refused —
+     * they cannot be saved truthfully either.
+     */
+    fun addHeldBatch(
+        saved: String,
+        jobs: List<PendingJob>,
+        nowMs: Long = System.currentTimeMillis(),
+        cap: Int = MAX_HELD,
+    ): HeldSaveResult {
+        val kept = decodePending(saved).toMutableList()
+        var savedCount = 0
+        var refused = 0
+        for (job in jobs) {
+            if (!isPersistable(job)) {
+                refused++
+                continue
+            }
+            val stamped =
+                withHeldReason(job, job.heldGate, nowMs)
+            val index = kept.indexOfFirst { other ->
+                compatibleCopies(other, stamped)
+            }
+            when {
+                index >= 0 -> {
+                    kept[index] =
+                        mergePendingCopies(kept[index], stamped)
+                    savedCount++
+                }
+                kept.size < cap -> {
+                    kept.add(stamped)
+                    savedCount++
+                }
+                else -> refused++
+            }
+        }
+        val text = encodeHeld(kept)
+        return HeldSaveResult(
+            text = text,
+            saved = savedCount,
+            refused = refused,
+            // Lines actually written: encode may merge
+            // compatible legacy copies, so this — not
+            // kept.size — is the truthful total.
+            totalHeld = text.lineSequence()
+                .count { it.isNotBlank() },
+        )
+    }
+
+    /**
      * Saved held lines with [job] added; pair variants
      * stay. The save stamps held-since (v4.36) so the
      * card can show the waiting age even when the
@@ -796,10 +1001,7 @@ object DownloadQueueUx {
         saved: String,
         job: PendingJob,
         nowMs: Long = System.currentTimeMillis(),
-    ): String = encodeHeld(
-        decodePending(saved) +
-            withHeldReason(job, job.heldGate, nowMs),
-    )
+    ): String = addHeldBatch(saved, listOf(job), nowMs).text
 
     /**
      * Saved held lines with exactly [job]'s pair removed
@@ -874,9 +1076,73 @@ object DownloadQueueUx {
         ShareDownloadOutcome.WAITING_SCHEDULE,
         -> HeldDrainAction.REMOVE_HELD
         ShareDownloadOutcome.HELD_SAVED,
+        // v4.37: the store was full, nothing started;
+        // a saved line for this job (drain re-submit)
+        // is still the only copy, so it stays.
+        ShareDownloadOutcome.HELD_REFUSED_FULL,
         ShareDownloadOutcome.PAUSED_NOT_SAVED,
         ShareDownloadOutcome.NOT_STARTED,
         -> HeldDrainAction.KEEP_HELD
+    }
+
+    // ---- Queue position + retry countdown (v4.37) ----
+
+    /**
+     * 1-based place in line for each job, aligned with
+     * [jobs] (v4.37, podcast position policy reused):
+     * only a QUEUED job that is really in line gets a
+     * number, in list order. Active, failed, finished
+     * and auto-retry-backoff jobs get null — a backoff
+     * wait is a timer, not a place, so numbering it
+     * would promise an order the queue does not keep.
+     */
+    fun queuePositions(jobs: List<Job>): List<Int?> {
+        var next = 0
+        return jobs.map { job ->
+            if (job.status == DownloadQueue.JobStatus.QUEUED &&
+                !job.retryWaiting
+            ) {
+                ++next
+            } else {
+                null
+            }
+        }
+    }
+
+    /** How long until an auto-retry timer fires. */
+    sealed interface RetryCountdown {
+        /** Timer reached; requeue is imminent. */
+        data object DueNow : RetryCountdown
+        data class Seconds(val seconds: Long) : RetryCountdown
+        data class MinutesSeconds(
+            val minutes: Long,
+            val seconds: Long,
+        ) : RetryCountdown
+    }
+
+    /**
+     * Retry countdown truth (v4.37): null when the
+     * retry time is unknown (never invented), DueNow
+     * once it is reached, otherwise the remaining
+     * wait rounded UP to whole seconds so the card
+     * never promises "0s" while still waiting.
+     */
+    fun retryCountdown(
+        nowMs: Long,
+        retryAtMs: Long,
+    ): RetryCountdown? {
+        if (retryAtMs <= 0L) return null
+        val remainingMs = retryAtMs - nowMs
+        if (remainingMs <= 0L) return RetryCountdown.DueNow
+        val seconds = (remainingMs + 999L) / 1000L
+        return if (seconds < 60L) {
+            RetryCountdown.Seconds(seconds)
+        } else {
+            RetryCountdown.MinutesSeconds(
+                minutes = seconds / 60L,
+                seconds = seconds % 60L,
+            )
+        }
     }
 
     // ---- Failed-jobs persistence (v2.95) ----

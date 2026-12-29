@@ -141,6 +141,9 @@ object DiagnosticsReport {
         val folderChosen: Boolean = false,
         val lastSuccessAtMs: Long = 0L,
         val lastAttemptAtMs: Long = 0L,
+        /** v4.37 prune counts; -1 = not recorded. */
+        val prunedCount: Int = -1,
+        val pruneFailedCount: Int = -1,
     )
 
     /** Allowlist parse of the stored frequency name. */
@@ -151,13 +154,20 @@ object DiagnosticsReport {
             it.name == raw?.trim()?.uppercase(Locale.US)
         } ?: AutoBackupFrequencyCode.OFF
 
-    /** Allowlist parse of the stored status name. */
+    /**
+     * Allowlist parse of the stored status name.
+     * v4.37: `SUCCESS:pruned=N,prune_failed=M` still
+     * reads as SUCCESS (counts ride separately).
+     */
     fun autoBackupStatusCode(
         raw: String?,
-    ): AutoBackupStatusCode =
-        AutoBackupStatusCode.entries.firstOrNull {
-            it.name == raw?.trim()?.uppercase(Locale.US)
+    ): AutoBackupStatusCode {
+        val head = raw?.trim()?.uppercase(Locale.US)
+            ?.substringBefore(':')
+        return AutoBackupStatusCode.entries.firstOrNull {
+            it.name == head
         } ?: AutoBackupStatusCode.NEVER
+    }
 
     data class Input(
         val versionName: String,
@@ -615,7 +625,15 @@ object DiagnosticsReport {
                 "; last success " +
                 lastSuccess.ifBlank { "never" } +
                 "; last attempt " +
-                lastAttempt.ifBlank { "never" }
+                lastAttempt.ifBlank { "never" } +
+                if (backup.prunedCount >= 0) {
+                    "; pruned " + backup.prunedCount +
+                        ", prune failed " +
+                        backup.pruneFailedCount
+                            .coerceAtLeast(0)
+                } else {
+                    ""
+                }
         }
         safeVersion(input.ytdlpVersion)?.let { lines += "yt-dlp: $it" }
         input.saveRecord?.takeIf { it.isNotBlank() }?.let {

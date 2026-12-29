@@ -35,6 +35,15 @@ enum class ShareDownloadOutcome(val messageKey: String) {
     HELD_SAVED("share_held_saved"),
 
     /**
+     * The held store is full (v4.37 cap): this link was
+     * NOT saved and nothing already saved was evicted
+     * for it. Saying HELD_SAVED here would lose the
+     * link silently; the queue screen also carries the
+     * refused count until dismissed.
+     */
+    HELD_REFUSED_FULL("share_held_full"),
+
+    /**
      * YouTube single link: the library duplicate check is still
      * running. It either queues, or the app asks Play / Download
      * anyway — neither has happened yet at toast time.

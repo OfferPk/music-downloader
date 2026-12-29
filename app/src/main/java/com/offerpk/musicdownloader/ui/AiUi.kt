@@ -261,7 +261,36 @@ internal object AiFailedRetryPolicy {
         day = today,
         removedReason = "",
         removedAtMs = 0L,
+        // Retry clears the failure cause (v4.37): a
+        // queued row must not keep claiming why an
+        // earlier attempt failed.
+        failedReason = "",
     )
+
+    /** FAILED rows per page (v4.37 show-more paging). */
+    const val PAGE_SIZE = 20
+
+    /** Rows visible after [pages] show-more taps. */
+    fun visibleCount(total: Int, pages: Int): Int =
+        minOf(
+            total.coerceAtLeast(0),
+            PAGE_SIZE * pages.coerceAtLeast(1),
+        )
+
+    fun hasMore(total: Int, pages: Int): Boolean =
+        visibleCount(total, pages) < total
+}
+
+/**
+ * FAILED cause label (v4.37): the saved failure code,
+ * never the chosen-reason. Unknown/legacy stays honest.
+ */
+internal fun aiFailedReasonRes(code: String): Int = when (code) {
+    AiSongEntry.FAILED_EXHAUSTED ->
+        R.string.ai_failed_reason_exhausted
+    AiSongEntry.FAILED_QUEUE_REJECTED ->
+        R.string.ai_failed_reason_queue_rejected
+    else -> R.string.ai_failed_reason_unknown
 }
 
 /** Saaf wajah + dobara try (v3.82): never silent zero. */
@@ -446,6 +475,10 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                                     R.string.ai_key_invalid
                                 GeminiKeyStatus.RATE_LIMITED ->
                                     R.string.ai_key_rate
+                                // Backoff (v4.37): Test made
+                                // no network call; say so.
+                                GeminiKeyStatus.BACKOFF ->
+                                    R.string.ai_key_backoff
                                 GeminiKeyStatus.NETWORK,
                                 GeminiKeyStatus.UNKNOWN,
                                 -> R.string.ai_key_network
@@ -1327,6 +1360,11 @@ fun AiDownloadsSection(
     var failedStatusRes by remember(section) {
         mutableStateOf<Int?>(null)
     }
+    // FAILED show-more paging (v4.37): 20 at a time,
+    // reset per section; every row stays reachable.
+    var failedPages by remember(section) {
+        mutableStateOf(1)
+    }
     // Review double-tap guard (v3.83): one in-flight decision
     // per row, so Songs+Naat cannot both be tapped.
     var reviewBusy by remember {
@@ -1710,6 +1748,8 @@ fun AiDownloadsSection(
                                                         AiSongStatus
                                                             .FAILED,
                                                         cat,
+                                                        AiSongEntry
+                                                            .FAILED_QUEUE_REJECTED,
                                                     )
                                                     gateStatusRes =
                                                         R.string
@@ -2854,7 +2894,11 @@ fun AiDownloadsSection(
                     color = MaterialTheme.colorScheme
                         .onSurfaceVariant,
                 )
-                failedEntries.take(20).forEach { entry ->
+                failedEntries.take(
+                    AiFailedRetryPolicy.visibleCount(
+                        failedEntries.size, failedPages,
+                    ),
+                ).forEach { entry ->
                     val failedKey = entry.videoId + "|" +
                         entry.category.name
                     Row(
@@ -2885,12 +2929,16 @@ fun AiDownloadsSection(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = entry.reason.ifBlank {
-                                    stringResource(
-                                        R.string
-                                            .ai_failed_reason_unknown,
-                                    )
-                                },
+                                // Failure cause (v4.37),
+                                // never the chosen-reason.
+                                text = stringResource(
+                                    aiFailedReasonRes(
+                                        AiSongsPolicy
+                                            .failedReasonCode(
+                                                entry,
+                                            ),
+                                    ),
+                                ),
                                 style = MaterialTheme.typography
                                     .bodySmall,
                                 color = MaterialTheme.colorScheme
@@ -3002,6 +3050,8 @@ fun AiDownloadsSection(
                                                     AiSongStatus
                                                         .FAILED,
                                                     section,
+                                                    AiSongEntry
+                                                        .FAILED_QUEUE_REJECTED,
                                                 )
                                                 failedStatusRes =
                                                     R.string
@@ -3022,6 +3072,41 @@ fun AiDownloadsSection(
                                 ),
                             )
                         }
+                    }
+                }
+                // Show-more paging beyond 20 (v4.37).
+                if (AiFailedRetryPolicy.hasMore(
+                        failedEntries.size, failedPages,
+                    )
+                ) {
+                    OutlinedButton(
+                        onClick = { failedPages++ },
+                        modifier = Modifier.fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.ai_failed_show_more,
+                                failedEntries.size -
+                                    AiFailedRetryPolicy
+                                        .visibleCount(
+                                            failedEntries.size,
+                                            failedPages,
+                                        ),
+                            ),
+                        )
+                    }
+                } else if (failedPages > 1) {
+                    OutlinedButton(
+                        onClick = { failedPages = 1 },
+                        modifier = Modifier.fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.ai_show_less,
+                            ),
+                        )
                     }
                 }
             }
@@ -3258,6 +3343,8 @@ fun AiDownloadsSection(
                                                 best.videoId,
                                                 AiSongStatus.FAILED,
                                                 section,
+                                                AiSongEntry
+                                                    .FAILED_QUEUE_REJECTED,
                                             )
                                             gateStatusRes = R.string
                                                 .ai_download_failed_stay

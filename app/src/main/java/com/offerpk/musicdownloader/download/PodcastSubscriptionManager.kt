@@ -13,6 +13,7 @@ import androidx.work.WorkerParameters
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.BackupPodcastSubscription
+import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.restrictiveBackupSubscription
 import com.offerpk.musicdownloader.data.podcastSubscriptionsToAdd
 import com.offerpk.musicdownloader.search.SearchEngine
@@ -85,6 +86,14 @@ object PodcastSubscriptionManager {
         PodcastCheckWork.sync(app, _subscriptions.value.isNotEmpty())
         PodcastDownloadManager.onAutoSlotFreed = {
             promoteCapHeld()
+            // A freed slot is also a backlog-prefetch
+            // trigger (v4.37); the planner + caps decide.
+            runBacklogPrefetch()
+        }
+        PodcastDownloadManager.onEpisodeFinished = {
+            // Finishing an episode may earn the show its
+            // next oldest unplayed one (v4.37, opt-in).
+            runBacklogPrefetch()
         }
     }
 
@@ -169,6 +178,10 @@ object PodcastSubscriptionManager {
             // shows' held episodes promote into the room.
             PodcastDownloadManager.dequeueAutoQueued(url)
             promoteCapHeld()
+            // Auto off does not cancel an opted-in
+            // backlog prefetch (v4.37): it re-queues by
+            // its own Wi-Fi-only rule, or not at all.
+            runBacklogPrefetch()
         }
     }
 
@@ -304,6 +317,11 @@ object PodcastSubscriptionManager {
                         )
                     }
             }
+            // Podcast check is a backlog-prefetch trigger
+            // (v4.37): fresh episodes are listed, cap-held
+            // promoted inside each check, and only then
+            // may the oldest unplayed backlog queue.
+            runBacklogPrefetch()
         } finally {
             _checkProgress.value = null
             _checking.value = false
@@ -424,22 +442,67 @@ object PodcastSubscriptionManager {
         }
     }
 
+    /** Backlog-prefetch opt-in, read fresh (v4.37). */
+    fun backlogPrefetchEnabled(): Boolean =
+        appContext?.let {
+            SettingsStore(it).podcastBacklogPrefetchEnabled
+        } ?: false
+
+    /**
+     * Backlog prefetch (v4.37): opt-in, default off.
+     * Queues each followed show's oldest unplayed,
+     * not-yet-downloaded episode — one per show, flood
+     * caps shared with auto-download — always
+     * Wi-Fi-only forced (whatever the per-show auto
+     * Wi-Fi setting says) and autoQueued, so the
+     * budget / scheduler / 500 MiB storage gates in
+     * the queue path all hold. Podcast queue only;
+     * no other category is reachable from here.
+     * Triggers: podcast check, a freed auto slot, an
+     * episode finishing, and the toggle turning on.
+     */
+    fun runBacklogPrefetch() {
+        if (downloadEngine == null) return
+        val episodes = PodcastDownloadManager.episodes.value
+        val ids = PodcastSubscriptionPlanner
+            .backlogPrefetchIds(
+                episodes = episodes,
+                subscriptions = _subscriptions.value,
+                enabled = backlogPrefetchEnabled(),
+                existingAutoActive = PodcastSubscriptionPlanner
+                    .autoActiveCount(episodes),
+            )
+        for (id in ids) {
+            PodcastDownloadManager.queueEpisodeDownload(
+                id, forceWifiOnly = true, autoQueued = true,
+            )
+        }
+    }
+
     /**
      * Cap-held promotion (v3.84): a freed auto slot queues
      * the newest cap-held episodes whose subscription still
      * wants auto-download, under that subscription's Wi-Fi
      * rule and every global gate. Stale markers (auto off,
      * unsubscribed) are cleared, never queued.
+     *
+     * v4.37: a prefetch-only show (auto-download off,
+     * backlog prefetch on) is NOT stale — its held
+     * episode promotes Wi-Fi-only forced, exactly like
+     * a prefetch queue, instead of losing the promise.
      */
     fun promoteCapHeld() {
         val engine = downloadEngine ?: return
         val episodes = PodcastDownloadManager.episodes.value
         val held = episodes.filter { it.capHeld }
         if (held.isEmpty()) return
+        val prefetch = backlogPrefetchEnabled()
         val subsByUrl = _subscriptions.value.associateBy { it.url }
         val stale = held.filter { episode ->
-            val sub = subsByUrl[episode.sourceSubscriptionUrl]
-            sub == null || !sub.autoDownload
+            PodcastSubscriptionPlanner.capHeldStale(
+                subsByUrl[episode.sourceSubscriptionUrl],
+                prefetch,
+            )
         }.map { it.id }.toSet()
         if (stale.isNotEmpty()) {
             PodcastDownloadManager.clearCapHeld(stale)
@@ -456,6 +519,18 @@ object PodcastSubscriptionManager {
                 .firstOrNull { it.id == id } ?: continue
             val sub = subsByUrl[episode.sourceSubscriptionUrl]
                 ?: continue
+            if (!sub.autoDownload) {
+                // Prefetch-only promotion (v4.37):
+                // Wi-Fi-only forced, auto gates apply.
+                if (prefetch) {
+                    PodcastDownloadManager
+                        .queueEpisodeDownload(
+                            id, forceWifiOnly = true,
+                            autoQueued = true,
+                        )
+                }
+                continue
+            }
             when (
                 PodcastSubscriptionPlanner.autoDownloadDecision(
                     sub, metered = engine.isMetered(),

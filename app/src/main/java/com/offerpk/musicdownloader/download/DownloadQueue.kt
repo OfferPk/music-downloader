@@ -82,6 +82,15 @@ object DownloadQueue {
         var gateOverride: Boolean = false,
         var gateOverrideAtMs: Long = 0L,
         /**
+         * v4.37: when this job's auto-retry backoff
+         * timer fires (epoch ms), 0 when not waiting.
+         * Display truth for the queue card countdown;
+         * never persisted — after process death the
+         * job restores as plain queued, no invented
+         * countdown.
+         */
+        var retryAtMs: Long = 0L,
+        /**
          * Start-time gate recheck (v4.34): asked when
          * this job's turn comes, NOT at submit — gates
          * that closed while it queued (Wi-Fi dropped,
@@ -145,6 +154,8 @@ object DownloadQueue {
          * on it, and its label can say so honestly.
          */
         val retryWaiting: Boolean = false,
+        /** v4.37: auto-retry fire time, 0 = unknown. */
+        val retryAtMs: Long = 0L,
     )
 
     /** Which kind of job the notification is showing. */
@@ -283,6 +294,8 @@ object DownloadQueue {
      */
     private fun scheduleRetry(task: Task, delayMs: Long) {
         val token = synchronized(lock) {
+            task.retryAtMs =
+                System.currentTimeMillis() + delayMs
             retryWaiting.add(task)
             val next = ++nextRetryToken
             retryTokens[pairKey(task)] = next
@@ -298,6 +311,7 @@ object DownloadQueue {
                 retryTokens.remove(pairKey(task))
                 if (task !in retryWaiting) return@launch
                 retryWaiting.remove(task)
+                task.retryAtMs = 0L
                 val cancelled =
                     retryCancelled.remove(pairKey(task))
                 if (retryMayRequeue(autoRetry, cancelled)) {
@@ -483,6 +497,125 @@ object DownloadQueue {
         runCatching { task.cancelActive() }
         publishStatus()
         return true
+    }
+
+    /**
+     * Cancel only the downloads running right now,
+     * across every engine (v4.37, the notification's
+     * Cancel action). Queued jobs and auto-retry
+     * backoff jobs survive and start in their turn —
+     * the old notification button called [cancelAll]
+     * and silently threw away everything behind the
+     * running song. Nothing running = nothing
+     * cancelled; the queued jobs still survive.
+     * Returns how many running downloads were told
+     * to cancel.
+     */
+    fun cancelActiveAll(): Int {
+        val toCancel = synchronized(lock) {
+            activeTasks.toList()
+        }
+        toCancel.forEach {
+            runCatching { it.cancelActive() }
+        }
+        if (toCancel.isNotEmpty()) publishStatus()
+        return toCancel.size
+    }
+
+    // ---- Session summary counts (v4.37) ----
+    // Terminal outcomes since the queue last drained,
+    // for the one coalesced completion notification.
+    // Guarded by [lock]; consumed (and reset) by the
+    // foreground service when the queue goes idle.
+    private var sessionDone = 0
+    private var sessionFailed = 0
+    private var sessionCancelled = 0
+    // Pairs counted failed this session: an auto-retry
+    // that later succeeds must not leave the summary
+    // claiming "1 done, 1 failed" for one song, and
+    // repeated failed attempts of one pair count once.
+    private val sessionFailedPairs =
+        mutableSetOf<List<String?>>()
+
+    /** Caller holds [lock]. */
+    private fun recordSessionOutcomeLocked(
+        status: JobStatus,
+        pair: List<String?>,
+    ) {
+        when (status) {
+            JobStatus.DONE -> {
+                if (sessionFailedPairs.remove(pair)) {
+                    sessionFailed--
+                }
+                sessionDone++
+            }
+            JobStatus.FAILED -> {
+                if (sessionFailedPairs.add(pair)) {
+                    sessionFailed++
+                }
+            }
+            JobStatus.CANCELLED -> sessionCancelled++
+            else -> Unit
+        }
+    }
+
+    /**
+     * Take the session counts and reset them (v4.37):
+     * the next drain reports only its own session,
+     * never a replay of the last one.
+     */
+    fun consumeSessionCounts():
+        DownloadSummaryPolicy.SessionCounts =
+        synchronized(lock) {
+            val counts = DownloadSummaryPolicy.SessionCounts(
+                done = sessionDone,
+                failed = sessionFailed,
+                cancelled = sessionCancelled,
+            )
+            sessionDone = 0
+            sessionFailed = 0
+            sessionCancelled = 0
+            sessionFailedPairs.clear()
+            counts
+        }
+
+    /**
+     * Add failed-history rows that did not run as
+     * their own queue task (v4.37: playlist entries
+     * that failed inside the playlist task). Each row
+     * keeps its own owner/url/category/options/label
+     * so the queue screen can retry exactly that
+     * song; a same-pair older FAILED row is replaced,
+     * never duplicated. The history cap and its
+     * dropped-count notice apply exactly as for task
+     * failures, and rows persist through the normal
+     * failed-history mirror. Session summary counts
+     * are untouched: the playlist task itself is the
+     * session outcome. Returns rows added.
+     */
+    fun addFailedHistoryRows(rows: List<Snapshot>): Int {
+        val valid = rows.filter {
+            it.status == JobStatus.FAILED &&
+                it.url.isNotBlank() &&
+                DownloadQueueUx.isKnownOwner(it.owner)
+        }
+        if (valid.isEmpty()) return 0
+        synchronized(lock) {
+            for (row in valid) {
+                history.removeAll {
+                    it.status == JobStatus.FAILED &&
+                        it.owner == row.owner &&
+                        it.url == row.url &&
+                        it.category == row.category &&
+                        it.options == row.options
+                }
+            }
+            // Newest first, caller order preserved.
+            history.addAll(0, valid)
+            recordFailedDroppedLocked(trimHistoryLocked())
+        }
+        publishStatus()
+        return valid.size
     }
 
     /**
@@ -727,7 +860,12 @@ object DownloadQueue {
         return removed.isNotEmpty() || toCancel != null
     }
 
-    /** Cancel everything — the notification's Cancel button. */
+    /**
+     * Cancel everything, queued included. No longer
+     * the notification button (v4.37: that is
+     * [cancelActiveAll], current only); kept for
+     * explicit whole-queue cancels.
+     */
     fun cancelAll() {
         val removed: List<Task>
         val toCancel: List<Task>
@@ -1145,6 +1283,16 @@ object DownloadQueue {
                     recordFailedDroppedLocked(
                         trimHistoryLocked(),
                     )
+                    recordSessionOutcomeLocked(
+                        pair = pairKey(task),
+                        status = when (terminalState) {
+                            is DownloadState.Done ->
+                                JobStatus.DONE
+                            is DownloadState.Error ->
+                                JobStatus.FAILED
+                            else -> JobStatus.CANCELLED
+                        },
+                    )
                 }
                 publishStatus()
                 if (terminalState is DownloadState.Error) {
@@ -1276,6 +1424,9 @@ object DownloadQueue {
                         recordFailedDroppedLocked(
                             trimHistoryLocked(),
                         )
+                        recordSessionOutcomeLocked(
+                            JobStatus.FAILED, pairKey(task),
+                        )
                     }
                 }
             } finally {
@@ -1329,6 +1480,7 @@ object DownloadQueue {
                     DownloadState.Idle, it.category, it.options,
                     it.gateOverride, it.gateOverrideAtMs,
                     retryWaiting = true,
+                    retryAtMs = it.retryAtMs,
                 )
             } + history.toList()
             // Null only when truly idle (v2.96): a job in

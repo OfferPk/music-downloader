@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,6 +43,7 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import androidx.compose.material3.AlertDialog
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadQueueUx
+import com.offerpk.musicdownloader.download.HeldStoreNotices
 import com.offerpk.musicdownloader.download.NetworkBadge
 import com.offerpk.musicdownloader.download.NetworkBadgeStore
 import com.offerpk.musicdownloader.download.DownloadRepair
@@ -80,6 +82,9 @@ fun DownloadsQueueScreen(
     heldJobs: List<DownloadQueueUx.PendingJob> = emptyList(),
     onStartHeld: (DownloadQueueUx.PendingJob) -> Unit = {},
     onCancelHeld: (DownloadQueueUx.PendingJob) -> Unit = {},
+    // Bulk held cancel (v4.37): held store only,
+    // returns how many saved links were removed.
+    onCancelAllHeld: () -> Int = { 0 },
     // Podcast queue work (v3.45): queued / held / downloading /
     // failed episodes, each action on its own episode id.
     podcastJobs: List<PodcastQueueJobs.Job> = emptyList(),
@@ -102,6 +107,13 @@ fun DownloadsQueueScreen(
     val snapshots by DownloadQueue.snapshots.collectAsState()
     val failedDroppedCount by DownloadQueue
         .failedDroppedCount.collectAsState()
+    // Held-store notices (v4.37): corrupt saved lines
+    // and held-cap refusals, dismissible like the
+    // failed-dropped notice.
+    val corruptLineCount by HeldStoreNotices
+        .corruptLineCount.collectAsState()
+    val heldRefusedCount by HeldStoreNotices
+        .heldRefusedCount.collectAsState()
     // v4.34 truthful network badge for the summary card.
     val networkBadge by NetworkBadgeStore.badge.collectAsState()
     // v4.34: podcast auto-download low-storage banner,
@@ -110,6 +122,9 @@ fun DownloadsQueueScreen(
         .download.PodcastDownloadManager.storageBanner
         .collectAsState()
     var showCancelQueuedConfirm by remember {
+        mutableStateOf(false)
+    }
+    var showCancelHeldConfirm by remember {
         mutableStateOf(false)
     }
     val active = snapshots.filter { it.status == DownloadQueue.JobStatus.ACTIVE }
@@ -135,6 +150,31 @@ fun DownloadsQueueScreen(
         )
     }
     val summary = DownloadQueueUx.summarize(jobs)
+    // Queue position per pending card (v4.37): only
+    // jobs really in line are numbered; a retry-backoff
+    // card shows its countdown instead of a place.
+    val queuePositions = DownloadQueueUx.queuePositions(jobs)
+    val positionByPair = snapshots.indices.mapNotNull { i ->
+        val position = queuePositions.getOrNull(i)
+            ?: return@mapNotNull null
+        val job = snapshots[i]
+        listOf(
+            job.owner, job.url, job.category?.name,
+            job.options,
+        ) to position
+    }.toMap()
+    var nowMs by remember {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
+    val anyRetryCountdown = queued.any {
+        it.retryWaiting && it.retryAtMs > 0L
+    }
+    LaunchedEffect(anyRetryCountdown) {
+        while (anyRetryCountdown) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
     val podcastCounts = PodcastQueueJobs.counts(podcastJobs)
     val failedGroups = DownloadQueueUx.failedGroups(jobs)
     val failedByCategory = DownloadQueueUx.failedByCategory(jobs)
@@ -332,14 +372,16 @@ fun DownloadsQueueScreen(
                     ) {
                         Text(
                             stringResource(
-                                if (feedback.startsWith(
+                                when {
+                                    feedback.startsWith(
                                         "cancelled:",
-                                    )
-                                ) {
-                                    R.string
+                                    ) -> R.string
                                         .downloads_feedback_cancelled_queued
-                                } else {
-                                    R.string
+                                    feedback.startsWith(
+                                        "heldcancelled:",
+                                    ) -> R.string
+                                        .downloads_feedback_held_cancelled
+                                    else -> R.string
                                         .downloads_feedback_retrying
                                 },
                                 count,
@@ -363,7 +405,8 @@ fun DownloadsQueueScreen(
         }
         if (snapshots.isEmpty() && waitingJobs.isEmpty() &&
             heldJobs.isEmpty() && podcastJobs.isEmpty() &&
-            subscriptionSummary.total == 0
+            subscriptionSummary.total == 0 &&
+            corruptLineCount == 0 && heldRefusedCount == 0
         ) {
             item { Text(stringResource(R.string.downloads_empty)) }
         }
@@ -463,6 +506,23 @@ fun DownloadsQueueScreen(
                             )
                         }
                         if (heldJobs.isNotEmpty()) {
+                            // Bulk held cancel (v4.37):
+                            // saved held links only; the
+                            // waiting/active/queued jobs
+                            // are untouched.
+                            OutlinedButton(
+                                onClick = {
+                                    showCancelHeldConfirm = true
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .downloads_cancel_all_held,
+                                        heldJobs.size,
+                                    ),
+                                )
+                            }
                             Text(
                                 stringResource(
                                     R.string.downloads_held_saved_count,
@@ -1309,15 +1369,70 @@ fun DownloadsQueueScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            // Backoff truth (v4.36): this card
-                            // is waiting out a retry timer, not
-                            // holding a place in line.
-                            if (job.retryWaiting) {
+                            // Place in line (v4.37): only a
+                            // job really queued is numbered.
+                            positionByPair[
+                                listOf(
+                                    job.owner, job.url,
+                                    job.category?.name,
+                                    job.options,
+                                ),
+                            ]?.let { position ->
                                 Text(
                                     stringResource(
                                         R.string
-                                            .downloads_retry_waiting,
+                                            .downloads_queue_position,
+                                        position,
                                     ),
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            // Backoff truth (v4.36/v4.37):
+                            // this card is waiting out a
+                            // retry timer, not holding a
+                            // place in line; the countdown
+                            // shows only when the retry
+                            // time is really known.
+                            if (job.retryWaiting) {
+                                val countdown =
+                                    DownloadQueueUx
+                                        .retryCountdown(
+                                            nowMs, job.retryAtMs,
+                                        )
+                                Text(
+                                    text = when (countdown) {
+                                        null -> stringResource(
+                                            R.string
+                                                .downloads_retry_waiting,
+                                        )
+                                        DownloadQueueUx
+                                            .RetryCountdown
+                                            .DueNow ->
+                                            stringResource(
+                                                R.string
+                                                    .downloads_retry_due_now,
+                                            )
+                                        is DownloadQueueUx
+                                            .RetryCountdown
+                                            .Seconds ->
+                                            stringResource(
+                                                R.string
+                                                    .downloads_retry_countdown_seconds,
+                                                countdown.seconds,
+                                            )
+                                        is DownloadQueueUx
+                                            .RetryCountdown
+                                            .MinutesSeconds ->
+                                            stringResource(
+                                                R.string
+                                                    .downloads_retry_countdown_minutes,
+                                                countdown.minutes,
+                                                countdown.seconds,
+                                            )
+                                    },
                                     style = MaterialTheme
                                         .typography.bodySmall,
                                     color = MaterialTheme
@@ -1382,6 +1497,80 @@ fun DownloadsQueueScreen(
                    Spacer(modifier = Modifier.weight(1f))
                }
               }
+            }
+        }
+        // Held-store notices (v4.37): corrupt saved
+        // lines and held-cap refusals, each dismissible.
+        // Valid saved links were never dropped by the
+        // corrupt counting, and refused asks never
+        // evicted a saved link — the cards say so.
+        if (corruptLineCount > 0) {
+            item(key = "corrupt-lines-notice") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .downloads_corrupt_notice,
+                                corruptLineCount,
+                            ),
+                            style = MaterialTheme
+                                .typography.bodyMedium,
+                        )
+                        TextButton(
+                            onClick = {
+                                HeldStoreNotices
+                                    .dismissCorruptNotice()
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .downloads_feedback_dismiss,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (heldRefusedCount > 0) {
+            item(key = "held-refused-notice") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .downloads_held_refused_notice,
+                                heldRefusedCount,
+                                DownloadQueueUx.MAX_HELD,
+                            ),
+                            style = MaterialTheme
+                                .typography.bodyMedium,
+                        )
+                        TextButton(
+                            onClick = {
+                                HeldStoreNotices
+                                    .dismissHeldRefusedNotice()
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .downloads_feedback_dismiss,
+                                ),
+                            )
+                        }
+                    }
+                }
             }
         }
         if (failedDroppedCount > 0) {
@@ -1546,6 +1735,58 @@ fun DownloadsQueueScreen(
                 }
             }
         }
+    }
+    // v4.37 bulk held cancel confirm: count named,
+    // held store only — waiting/active/queued jobs
+    // and every file stay exactly as they are.
+    if (showCancelHeldConfirm) {
+        AlertDialog(
+            onDismissRequest = {
+                showCancelHeldConfirm = false
+            },
+            title = {
+                Text(
+                    stringResource(
+                        R.string
+                            .downloads_cancel_all_held_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string
+                            .downloads_cancel_all_held_body,
+                        heldJobs.size,
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showCancelHeldConfirm = false
+                    val removed = onCancelAllHeld()
+                    queueFeedback = "heldcancelled:$removed"
+                }) {
+                    Text(
+                        stringResource(
+                            R.string
+                                .downloads_cancel_all_held_confirm,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showCancelHeldConfirm = false
+                }) {
+                    Text(
+                        stringResource(
+                            R.string.downloads_feedback_dismiss,
+                        ),
+                    )
+                }
+            },
+        )
     }
     // v4.34 cancel-all-queued confirm: count named, the
     // running download and every file/partial stay safe.

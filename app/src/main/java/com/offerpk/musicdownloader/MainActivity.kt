@@ -625,8 +625,8 @@ private fun MainScreen(
                 )
             }
             val nowMs = System.currentTimeMillis()
-            com.offerpk.musicdownloader.data
-                .PendingAiTagMarksStore(app)
+            val markResult = com.offerpk.musicdownloader
+                .data.PendingAiTagMarksStore(app)
                 .add(
                     outcomes.filter { (item, outcome) ->
                         item.isAiDownload &&
@@ -642,6 +642,18 @@ private fun MainScreen(
                             )
                     },
                 )
+            // v4.37 backup truth: a failed mark write
+            // is recorded (counts only), never claimed
+            // as saved.
+            if (!markResult.writeOk) {
+                com.offerpk.musicdownloader.diagnostics
+                    .ErrorHistoryStore.record(
+                        app,
+                        "backup",
+                        "AI tag marks could not be saved",
+                        markResult.summaryLine,
+                    )
+            }
             com.offerpk.musicdownloader.data
                 .BackupMissingDownloadOutcomes
                 .count(outcomes.map { it.second })
@@ -808,6 +820,7 @@ private fun MainScreen(
             ShareDownloadOutcome.ALREADY_QUEUED ->
                 Default100ActionResult.ALREADY
             ShareDownloadOutcome.PAUSED_NOT_SAVED,
+            ShareDownloadOutcome.HELD_REFUSED_FULL,
             ShareDownloadOutcome.NOT_STARTED,
             -> Default100ActionResult.FAILED
         }
@@ -1202,10 +1215,16 @@ private fun MainScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                // v4.37: drain summary posts only while
+                // the app is not in the foreground.
+                com.offerpk.musicdownloader.download
+                    .AppForeground.isForeground = true
                 updateViewModel.onAppResumed()
                 app.rearmDownloadForegroundService()
             }
             if (event == Lifecycle.Event.ON_PAUSE) {
+                com.offerpk.musicdownloader.download
+                    .AppForeground.isForeground = false
                 updateViewModel.onAppPaused()
             }
         }
@@ -2045,6 +2064,12 @@ private fun MainScreen(
                     },
                     onCancelHeld = { held ->
                         downloadViewModel.removeHeldLink(held)
+                    },
+                    // Bulk held cancel (v4.37): held
+                    // store only, waiting/active/queued
+                    // untouched.
+                    onCancelAllHeld = {
+                        downloadViewModel.cancelAllHeldLinks()
                     },
                     // Podcast queue work (v3.45): each action
                     // names its own episode; anyway beats the

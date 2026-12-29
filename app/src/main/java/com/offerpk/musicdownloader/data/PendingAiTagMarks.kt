@@ -83,6 +83,21 @@ object PendingAiTagMarksPolicy {
     ): List<PendingAiTagMark> =
         marks.filter { it.pair in presentPairs }
 
+    /**
+     * One honest summary line for an add outcome
+     * (v4.37): counts and write truth only — no video
+     * id or category ever rides in a summary.
+     */
+    fun addSummaryLine(
+        requested: Int,
+        stored: Int,
+        writeOk: Boolean,
+    ): String =
+        "ai_tag_marks requested=" +
+            requested.coerceAtLeast(0) +
+            " stored=" + stored.coerceAtLeast(0) +
+            " write=" + if (writeOk) "ok" else "failed"
+
     /** Marks still waiting after [landedPairs] applied. */
     fun remaining(
         marks: List<PendingAiTagMark>,
@@ -142,16 +157,42 @@ class PendingAiTagMarksStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    /** Add marks for accepted AI items; returns the stored set. */
+    /**
+     * Add outcome (v4.37): the stored set plus whether
+     * the write actually landed, so a failed write is
+     * reported to the caller instead of silently
+     * claiming marks that are not on disk.
+     */
+    data class AddResult(
+        val marks: List<PendingAiTagMark>,
+        val requested: Int,
+        val writeOk: Boolean,
+    ) {
+        /** Counts-only summary line; no ids/categories. */
+        val summaryLine: String
+            get() = PendingAiTagMarksPolicy.addSummaryLine(
+                requested, marks.size, writeOk,
+            )
+    }
+
+    /** Add marks for accepted AI items, truthfully. */
     fun add(
         added: List<PendingAiTagMark>,
-    ): List<PendingAiTagMark> = synchronized(LOCK) {
-        if (added.isEmpty()) return loadLocked()
+    ): AddResult = synchronized(LOCK) {
+        if (added.isEmpty()) {
+            return AddResult(loadLocked(), 0, writeOk = true)
+        }
         val merged = PendingAiTagMarksPolicy.merge(
             loadLocked(), added,
         )
-        writeLocked(merged)
-        merged
+        val writeOk = writeLocked(merged)
+        // On a failed write the marks on disk are the
+        // old set; report exactly that, not the merge.
+        AddResult(
+            marks = if (writeOk) merged else loadLocked(),
+            requested = added.size,
+            writeOk = writeOk,
+        )
     }
 
     /** Drop marks whose tag has been applied. */
@@ -162,8 +203,9 @@ class PendingAiTagMarksStore(context: Context) {
         val kept = PendingAiTagMarksPolicy.remaining(
             loadLocked(), pairs,
         )
-        writeLocked(kept)
-        kept
+        // Failed write = marks stay on disk; return
+        // what is really stored, not the intention.
+        if (writeLocked(kept)) kept else loadLocked()
     }
 
     private fun loadLocked(): List<PendingAiTagMark> {
@@ -173,8 +215,14 @@ class PendingAiTagMarksStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    private fun writeLocked(marks: List<PendingAiTagMark>) {
-        runCatching {
+    /**
+     * Write + read-back verify (v4.37): true only when
+     * the file on disk decodes to exactly [marks].
+     */
+    private fun writeLocked(
+        marks: List<PendingAiTagMark>,
+    ): Boolean {
+        val written = runCatching {
             file.parentFile?.mkdirs()
             val temp = File(file.parentFile, "$FILE_NAME.tmp")
             temp.writeText(
@@ -190,7 +238,8 @@ class PendingAiTagMarksStore(context: Context) {
                 )
                 temp.delete()
             }
-        }
+        }.isSuccess
+        return written && loadLocked() == marks
     }
 
     companion object {

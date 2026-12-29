@@ -78,6 +78,16 @@ data class AiSongEntry(
     val removedReason: String = "",
     /** When removed/deleted verdict happened (v4.09). */
     val removedAtMs: Long = 0L,
+    /**
+     * Why this entry FAILED (v4.37): one of
+     * [FAILED_EXHAUSTED] / [FAILED_QUEUE_REJECTED] /
+     * [FAILED_UNKNOWN], empty when not failed. This is
+     * the failure cause — [reason] is why the song was
+     * CHOSEN and must never be shown as why it failed.
+     * Old JSON without the field loads as
+     * [FAILED_UNKNOWN] for a FAILED row, empty else.
+     */
+    val failedReason: String = "",
 ) {
     companion object {
         const val ORIGIN_DAILY = "daily"
@@ -86,6 +96,28 @@ data class AiSongEntry(
         const val ORIGIN_INDEX = "index"
         const val REASON_USER = "user"
         const val REASON_CLEANUP = "cleanup"
+        /** Attempts ran out without landing (v4.37). */
+        const val FAILED_EXHAUSTED = "exhausted"
+        /** The queue/gate would not take it (v4.37). */
+        const val FAILED_QUEUE_REJECTED = "queue-rejected"
+        /** Legacy FAILED row, cause never saved (v4.37). */
+        const val FAILED_UNKNOWN = "unknown"
+
+        /** Stored code -> honest code (v4.37). */
+        fun sanitizeFailedReason(
+            raw: String?,
+            status: AiSongStatus,
+        ): String {
+            val code = raw?.trim().orEmpty()
+            if (status != AiSongStatus.FAILED) return ""
+            return when (code) {
+                FAILED_EXHAUSTED,
+                FAILED_QUEUE_REJECTED,
+                FAILED_UNKNOWN,
+                -> code
+                else -> FAILED_UNKNOWN
+            }
+        }
 
         fun fromJson(obj: JSONObject): AiSongEntry? {
             val id = obj.optString("videoId").trim()
@@ -95,15 +127,16 @@ data class AiSongEntry(
             val category = ContentCategory.parseStrict(
                 obj.optString("category"),
             ) ?: return null
+            val status = runCatching {
+                AiSongStatus.valueOf(obj.optString("status"))
+            }.getOrDefault(AiSongStatus.QUEUED)
             return AiSongEntry(
                 videoId = id,
                 title = obj.optString("title"),
                 artist = obj.optString("artist"),
                 category = category,
                 day = obj.optString("day"),
-                status = runCatching {
-                    AiSongStatus.valueOf(obj.optString("status"))
-                }.getOrDefault(AiSongStatus.QUEUED),
+                status = status,
                 attempts = obj.optInt("attempts").coerceAtLeast(0),
                 addedAtMs = obj.optLong("addedAtMs"),
                 sourceQuery = obj.optString("sourceQuery"),
@@ -115,6 +148,11 @@ data class AiSongEntry(
                 removedReason = obj.optString("removedReason"),
                 removedAtMs = obj.optLong("removedAtMs")
                     .coerceAtLeast(0L),
+                // Absent in old JSON: FAILED loads as
+                // unknown, never as the chosen-reason.
+                failedReason = sanitizeFailedReason(
+                    obj.optString("failedReason"), status,
+                ),
             )
         }
     }
@@ -134,6 +172,10 @@ data class AiSongEntry(
         .put("origin", origin)
         .put("removedReason", removedReason)
         .put("removedAtMs", removedAtMs)
+        .put(
+            "failedReason",
+            sanitizeFailedReason(failedReason, status),
+        )
 
 }
 
@@ -1582,6 +1624,7 @@ object AiSongsPolicy {
         ShareDownloadOutcome.ALREADY_QUEUED ->
             QueueTruth.ALREADY
         ShareDownloadOutcome.PAUSED_NOT_SAVED,
+        ShareDownloadOutcome.HELD_REFUSED_FULL,
         ShareDownloadOutcome.NOT_STARTED,
         -> QueueTruth.NOT_ADDED
     }
@@ -1688,17 +1731,37 @@ object AiSongsPolicy {
     fun failAppendedEntry(
         entries: List<AiSongEntry>,
         entry: AiSongEntry,
+        failedReason: String =
+            AiSongEntry.FAILED_QUEUE_REJECTED,
     ): List<AiSongEntry> {
         val index = entries.lastIndexOf(entry)
         if (index < 0) return entries
         return entries.mapIndexed { i, existing ->
             if (i == index) {
-                existing.copy(status = AiSongStatus.FAILED)
+                existing.copy(
+                    status = AiSongStatus.FAILED,
+                    failedReason = AiSongEntry
+                        .sanitizeFailedReason(
+                            failedReason,
+                            AiSongStatus.FAILED,
+                        ),
+                )
             } else {
                 existing
             }
         }
     }
+
+    /**
+     * Failure-cause code a FAILED row may show (v4.37):
+     * the saved code, or unknown for a legacy row. The
+     * chosen-reason ([AiSongEntry.reason]) is never a
+     * failure cause and is never returned here.
+     */
+    fun failedReasonCode(entry: AiSongEntry): String =
+        AiSongEntry.sanitizeFailedReason(
+            entry.failedReason, entry.status,
+        ).ifBlank { AiSongEntry.FAILED_UNKNOWN }
 
     fun batchClockMayMark(
         saveOk: Boolean,
@@ -1881,6 +1944,9 @@ object AiEntryMovePolicy {
             } else {
                 ""
             },
+            failedReason = AiSongEntry.sanitizeFailedReason(
+                winner.failedReason, winner.status,
+            ),
         )
     }
 
@@ -2076,11 +2142,17 @@ class AiSongsStore(private val context: Context) {
             )
         }
 
-    /** Mark one entry's status (outcome-aware picks). */
+    /**
+     * Mark one entry's status (outcome-aware picks).
+     * v4.37: a FAILED mark carries its cause code; any
+     * other status clears it, so a re-queued or landed
+     * row never keeps a stale failure cause.
+     */
     fun setStatus(
         videoId: String,
         status: AiSongStatus,
         category: ContentCategory? = null,
+        failedReason: String? = null,
     ) {
         AiVault.locked {
             val state = load()
@@ -2091,7 +2163,15 @@ class AiSongsStore(private val context: Context) {
                             (category == null ||
                                 it.category == category)
                         ) {
-                            it.copy(status = status)
+                            it.copy(
+                                status = status,
+                                failedReason = AiSongEntry
+                                    .sanitizeFailedReason(
+                                        failedReason
+                                            ?: it.failedReason,
+                                        status,
+                                    ),
+                            )
                         } else {
                             it
                         }
@@ -2528,9 +2608,16 @@ object AiDailySongsManager {
                         entry.status == AiSongStatus.QUEUED &&
                             (entry.videoId to
                                 entry.category.name) in libraryKeys ->
-                            entry.copy(status = AiSongStatus.DOWNLOADED)
+                            entry.copy(
+                                status = AiSongStatus.DOWNLOADED,
+                                failedReason = "",
+                            )
                         AiSongsPolicy.isExhausted(entry, today) ->
-                            entry.copy(status = AiSongStatus.FAILED)
+                            entry.copy(
+                                status = AiSongStatus.FAILED,
+                                failedReason = AiSongEntry
+                                    .FAILED_EXHAUSTED,
+                            )
                         else -> entry
                     }
                 },
@@ -2631,20 +2718,34 @@ object AiDailySongsManager {
                                 AiSongsPolicy.QueueTruth.ALREADY
                             val attempts = it.attempts +
                                 if (burnsAttempt) 1 else 0
+                            val newStatus = when {
+                                block != null ->
+                                    AiSongStatus.FAILED
+                                truth ==
+                                    AiSongsPolicy
+                                        .QueueTruth
+                                        .NOT_ADDED &&
+                                    attempts >=
+                                    AiSongsPolicy
+                                        .MAX_ATTEMPTS ->
+                                    AiSongStatus.FAILED
+                                else -> AiSongStatus.QUEUED
+                            }
                             it.copy(
                                 attempts = attempts,
-                                status = when {
-                                    block != null ->
-                                        AiSongStatus.FAILED
-                                    truth ==
-                                        AiSongsPolicy
-                                            .QueueTruth
-                                            .NOT_ADDED &&
-                                        attempts >=
-                                        AiSongsPolicy
-                                            .MAX_ATTEMPTS ->
-                                        AiSongStatus.FAILED
-                                    else -> AiSongStatus.QUEUED
+                                status = newStatus,
+                                // v4.37 failure truth:
+                                // gate block = queue-
+                                // rejected, attempts out
+                                // = exhausted, re-queued
+                                // clears the old cause.
+                                failedReason = when {
+                                    newStatus !=
+                                        AiSongStatus.FAILED -> ""
+                                    block != null -> AiSongEntry
+                                        .FAILED_QUEUE_REJECTED
+                                    else -> AiSongEntry
+                                        .FAILED_EXHAUSTED
                                 },
                             )
                         } else {

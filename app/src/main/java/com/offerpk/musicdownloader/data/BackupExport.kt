@@ -1064,6 +1064,7 @@ data class BackupMissingDownloadOutcomes(
                     ShareDownloadOutcome.ALREADY_QUEUED ->
                         already++
                     ShareDownloadOutcome.PAUSED_NOT_SAVED,
+                    ShareDownloadOutcome.HELD_REFUSED_FULL,
                     ShareDownloadOutcome.NOT_STARTED ->
                         notStarted++
                 }
@@ -1084,7 +1085,8 @@ data class BackupMissingDownloadOutcomes(
          */
         fun accepted(outcome: ShareDownloadOutcome): Boolean =
             outcome != ShareDownloadOutcome.NOT_STARTED &&
-                outcome != ShareDownloadOutcome.PAUSED_NOT_SAVED
+                outcome != ShareDownloadOutcome.PAUSED_NOT_SAVED &&
+                outcome != ShareDownloadOutcome.HELD_REFUSED_FULL
     }
 }
 

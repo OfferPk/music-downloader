@@ -223,7 +223,8 @@ class AsalGapsV434BackupTest {
         assertEquals(2, outcomes.queued)
         assertEquals(4, outcomes.held)
         assertEquals(1, outcomes.already)
-        assertEquals(2, outcomes.notStarted)
+        // v4.37: HELD_REFUSED_FULL is also not-started.
+        assertEquals(3, outcomes.notStarted)
         assertEquals(
             ShareDownloadOutcome.entries.size,
             outcomes.total,
@@ -269,6 +270,11 @@ class AsalGapsV434BackupTest {
         assertFalse(
             BackupMissingDownloadOutcomes.accepted(
                 ShareDownloadOutcome.PAUSED_NOT_SAVED,
+            ),
+        )
+        assertFalse(
+            BackupMissingDownloadOutcomes.accepted(
+                ShareDownloadOutcome.HELD_REFUSED_FULL,
             ),
         )
     }

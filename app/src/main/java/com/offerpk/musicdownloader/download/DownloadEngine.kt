@@ -231,6 +231,23 @@ class DownloadEngine(
         _cookieSummary.asStateFlow()
 
     init {
+        // Held-store notices (v4.37): load persisted
+        // counts, then count corrupt pending/held
+        // lines NOW — at this load point, before the
+        // pending mirror or a held save rewrites either
+        // store and the corrupt lines are gone. Dedupe
+        // by content key makes every later decode
+        // (refresh, drain) recount-proof. Valid lines
+        // are untouched; counting only reads.
+        HeldStoreNotices.init(context)
+        HeldStoreNotices.recordCorruptLines(
+            DownloadQueueUx.decodePendingWithReport(
+                settings.pendingDownloads,
+            ).corruptLines +
+                DownloadQueueUx.decodePendingWithReport(
+                    settings.heldDownloads,
+                ).corruptLines,
+        )
         refreshCookieSummaryAsync()
         registerNetworkBadgeCallback()
     }
@@ -1198,8 +1215,14 @@ class DownloadEngine(
         _heldJobs.asStateFlow()
 
     private fun refreshHeldJobs() {
-        _heldJobs.value =
-            DownloadQueueUx.decodePending(settings.heldDownloads)
+        val decoded = DownloadQueueUx
+            .decodePendingWithReport(settings.heldDownloads)
+        // Deduped by content key (v4.37): refreshing
+        // over the same saved text never recounts.
+        HeldStoreNotices.recordCorruptLines(
+            decoded.corruptLines,
+        )
+        _heldJobs.value = decoded.jobs
     }
 
     internal fun saveHeldLink(
@@ -1215,18 +1238,58 @@ class DownloadEngine(
         // v4.36: why this job waits, for the honest
         // reason + age line on the held card.
         heldGate: DownloadQueueUx.HeldGate? = null,
-    ) {
-        synchronized(this) {
-            settings.heldDownloads = DownloadQueueUx.addHeld(
-                settings.heldDownloads,
-                DownloadQueueUx.PendingJob(
-                    owner, url, category, options,
-                    gateOverride, gateOverrideAtMs,
-                    heldGate = heldGate,
-                ),
-            )
-            refreshHeldJobs()
+    ): DownloadQueueUx.HeldSaveResult = saveHeldLinks(
+        listOf(
+            DownloadQueueUx.PendingJob(
+                owner, url, category, options,
+                gateOverride, gateOverrideAtMs,
+                heldGate = heldGate,
+            ),
+        ),
+    )
+
+    /**
+     * Batch held save (v4.37): the whole list in one
+     * decode/encode/write under the store lock — a
+     * gate-held playlist remainder no longer commits
+     * prefs per song. Honest cap: asks beyond
+     * [DownloadQueueUx.MAX_HELD] are refused and
+     * counted in the result AND in the queue-screen
+     * notice; already-saved links are never evicted.
+     * Corrupt lines in the current text are counted
+     * (deduped) before the rewrite drops them.
+     */
+    internal fun saveHeldLinks(
+        jobs: List<DownloadQueueUx.PendingJob>,
+    ): DownloadQueueUx.HeldSaveResult = synchronized(this) {
+        val before = settings.heldDownloads
+        HeldStoreNotices.recordCorruptLines(
+            DownloadQueueUx.decodePendingWithReport(before)
+                .corruptLines,
+        )
+        val result = DownloadQueueUx.addHeldBatch(before, jobs)
+        if (result.text != before) {
+            settings.heldDownloads = result.text
         }
+        HeldStoreNotices.recordHeldRefused(result.refused)
+        refreshHeldJobs()
+        result
+    }
+
+    /**
+     * Cancel every saved held-overflow link at once
+     * (v4.37, queue screen bulk cancel): held store
+     * only — the waiting slot, active and queued jobs
+     * are untouched, and nothing is deleted from the
+     * library. Returns how many saved links were
+     * removed.
+     */
+    fun cancelAllHeldLinks(): Int = synchronized(this) {
+        val count = DownloadQueueUx
+            .decodePending(settings.heldDownloads).size
+        if (count > 0) settings.heldDownloads = ""
+        refreshHeldJobs()
+        count
     }
 
     /**
@@ -1259,11 +1322,22 @@ class DownloadEngine(
                 ),
             )
         } else {
-            saveHeldLink(
+            val result = saveHeldLink(
                 owner, task.url, task.category, task.options,
                 heldGate =
                     DownloadQueueUx.HeldGate.fromBlock(block),
             )
+            if (result.refused > 0) {
+                // Held store full (v4.37): this job has
+                // no saved home, so parking must fail
+                // loudly — the queue puts it back at the
+                // front of pending (bounded pace) instead
+                // of the job vanishing. The refusal is
+                // already counted in the queue notice.
+                throw IllegalStateException(
+                    "held store full: job kept queued",
+                )
+            }
         }
         watch()
         runCatching { DownloadScheduleWork.sync(context) }
@@ -1482,6 +1556,8 @@ class DownloadEngine(
             if (schedule.decision == ScheduleDecision.WAIT) {
                 val held = !DownloadQueue.isBusy(OWNER) &&
                     !holdsOtherLink(url, category, encodedOptions)
+                var heldOutcome =
+                    ShareDownloadOutcome.HELD_SAVED
                 if (held) {
                     _state.value = DownloadState.QueuedForSchedule(
                         url, category,
@@ -1492,7 +1568,7 @@ class DownloadEngine(
                 } else {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE)
+                    heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE).outcome
                 }
                 watchForUnmeteredNetwork()
                 runCatching {
@@ -1501,7 +1577,7 @@ class DownloadEngine(
                 return if (held) {
                     ShareDownloadOutcome.WAITING_SCHEDULE
                 } else {
-                    ShareDownloadOutcome.HELD_SAVED
+                    heldOutcome
                 }
             }
         }
@@ -1517,18 +1593,20 @@ class DownloadEngine(
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url, category, encodedOptions)
+            var heldOutcome =
+                ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForWifi(
                     url, category, encodedOptions,
                 )
             } else {
-                saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI)
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
                 ShareDownloadOutcome.WAITING_WIFI
             } else {
-                ShareDownloadOutcome.HELD_SAVED
+                heldOutcome
             }
         }
         // Data saver: the mobile-data budget is used up and the
@@ -1540,18 +1618,20 @@ class DownloadEngine(
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url, category, encodedOptions)
+            var heldOutcome =
+                ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForBudget(
                     url, category, encodedOptions,
                 )
             } else {
-                saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET)
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
                 ShareDownloadOutcome.WAITING_BUDGET
             } else {
-                ShareDownloadOutcome.HELD_SAVED
+                heldOutcome
             }
         }
         // Duplicate check first (single songs; playlists already
@@ -2382,6 +2462,8 @@ class DownloadEngine(
             schedule.decision == ScheduleDecision.WAIT) {
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url, category, encodedOptions)
+            var heldOutcome =
+                ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForSchedule(
                     url, category,
@@ -2390,14 +2472,14 @@ class DownloadEngine(
                     encodedOptions,
                 )
             } else {
-                saveHeldLink(OWNER, url, category, encodedOptions)
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions).outcome
             }
             watchForUnmeteredNetwork()
             runCatching { DownloadScheduleWork.sync(context) }
             return if (held) {
                 ShareDownloadOutcome.WAITING_SCHEDULE
             } else {
-                ShareDownloadOutcome.HELD_SAVED
+                heldOutcome
             }
         }
         // Wi-Fi Only (v2.97): Instagram/web links used to spend
@@ -2415,18 +2497,20 @@ class DownloadEngine(
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url, category, encodedOptions)
+            var heldOutcome =
+                ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForWifi(
                     url, category, encodedOptions,
                 )
             } else {
-                saveHeldLink(OWNER, url, category, encodedOptions)
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
                 ShareDownloadOutcome.WAITING_WIFI
             } else {
-                ShareDownloadOutcome.HELD_SAVED
+                heldOutcome
             }
         }
         // Data saver budget pause (v3.94): held like every
@@ -2436,18 +2520,20 @@ class DownloadEngine(
             budgetDecisionOrWarn() == BudgetDecision.PAUSE) {
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url, category, encodedOptions)
+            var heldOutcome =
+                ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForBudget(
                     url, category, encodedOptions,
                 )
             } else {
-                saveHeldLink(OWNER, url, category, encodedOptions)
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
                 ShareDownloadOutcome.WAITING_BUDGET
             } else {
-                ShareDownloadOutcome.HELD_SAVED
+                heldOutcome
             }
         }
         val placeholderPublished =
@@ -2718,19 +2804,16 @@ context.getString(R.string.err_link_unreadable),
      */
     /**
      * Which gate blocks a playlist entry right now
-     * (v4.31), as a waiting-state factory, or null when
-     * the entry may start. v4.34: the shared evaluator
-     * ([gateBlockNow]) decides, schedule → Wi-Fi →
-     * budget, exactly like every engine's start hook.
+     * (v4.31), or null when the entry may start.
+     * v4.34: the shared evaluator ([gateBlockNow])
+     * decides, schedule → Wi-Fi → budget, exactly
+     * like every engine's start hook. v4.37: the
+     * block itself is returned so the waiting state
+     * and the held cards' reason come from ONE
+     * evaluation, never two that could disagree.
      */
     private fun playlistGateBlock():
-        ((String, ContentCategory?, String?) ->
-            DownloadState)? {
-        val block = gateBlockNow() ?: return null
-        return { url, category, options ->
-            waitingStateFor(block, url, category, options)
-        }
-    }
+        DownloadGatePolicy.Block? = gateBlockNow()
 
     private suspend fun downloadPlaylist(
         playlistId: String,
@@ -2796,8 +2879,51 @@ context.getString(R.string.err_link_unreadable),
         var downloaded = 0
         var skipped = 0
         var failed = 0
+        var heldRefused = 0
         var gateHeldFrom = -1
         var gateHeldState: DownloadState? = null
+        // Failed entries become failed-history rows
+        // (v4.37): own category/options snapshot and
+        // title label, retryable per song from the
+        // queue screen — permanent failures too, with
+        // their honest message/diagnosis. Recorded as
+        // each failure happens, so cancelling the
+        // playlist later cannot erase them; the
+        // summary counts below stay exactly as before.
+        fun recordEntryFailure(
+            entry: PlaylistEntry,
+            message: String,
+            details: String?,
+        ) {
+            val url =
+                "https://www.youtube.com/watch?v=" +
+                    entry.videoId
+            DownloadQueue.addFailedHistoryRows(
+                listOf(
+                    DownloadQueue.Snapshot(
+                        owner = OWNER,
+                        label = entry.title.ifBlank { url },
+                        url = url,
+                        status = DownloadQueue
+                            .JobStatus.FAILED,
+                        state = DownloadState.Error(
+                            message.ifBlank {
+                                context.getString(
+                                    R.string
+                                        .err_download_generic,
+                                )
+                            },
+                            details?.let {
+                                SecretScrub.scrub(it)
+                            },
+                            videoId = entry.videoId,
+                        ),
+                        category = category,
+                        options = snapshot.encode(),
+                    ),
+                ),
+            )
+        }
         entries.forEachIndexed { index, entry ->
             currentCoroutineContext().ensureActive()
             if (gateHeldFrom >= 0) return@forEachIndexed
@@ -2811,24 +2937,41 @@ context.getString(R.string.err_link_unreadable),
             // explicit Download Now Anyway grant is
             // exempt; expiry mid-playlist re-gates here.
             if (!overrideLive()) {
-                val blocked = playlistGateBlock()
-                if (blocked != null) {
+                val block = playlistGateBlock()
+                if (block != null) {
                     gateHeldFrom = index
-                    gateHeldState = blocked(
+                    gateHeldState = waitingStateFor(
+                        block,
                         "https://www.youtube.com/watch?v=" +
                             entry.videoId,
                         category,
                         snapshot.encode(),
                     )
-                    entries.drop(index).forEach { rest ->
-                        saveHeldLink(
-                            OWNER,
-                            "https://www.youtube.com/watch?v=" +
-                                rest.videoId,
-                            category,
-                            snapshot.encode(),
-                        )
-                    }
+                    // Batch save (v4.37): one decode/
+                    // encode/write for the remainder,
+                    // each with the gate reason. The
+                    // first blocked entry itself rides
+                    // the waiting slot above (mirrored
+                    // to pending), so it is not also
+                    // held-saved — cancelling the
+                    // waiting job can no longer
+                    // resurrect it from the held store,
+                    // and a cap refusal count names
+                    // only songs really not kept.
+                    heldRefused = saveHeldLinks(
+                        entries.drop(index + 1).map { rest ->
+                            DownloadQueueUx.PendingJob(
+                                owner = OWNER,
+                                url = "https://www." +
+                                    "youtube.com/watch?v=" +
+                                    rest.videoId,
+                                category = category,
+                                options = snapshot.encode(),
+                                heldGate = DownloadQueueUx
+                                    .HeldGate.fromBlock(block),
+                            )
+                        },
+                    ).refused
                     watchForUnmeteredNetwork()
                     runCatching {
                         DownloadScheduleWork.sync(context)
@@ -2857,6 +3000,9 @@ context.getString(R.string.err_link_unreadable),
                 // that song failed, never kills the playlist.
                 if (e is CancellationException) throw e
                 failed++
+                recordEntryFailure(
+                    entry, friendlyError(e), e.message,
+                )
                 return@forEachIndexed
             }
             if (alreadyOwned) {
@@ -2893,15 +3039,25 @@ context.getString(R.string.err_link_unreadable),
                     snapshot = snapshot,
                 )
                 downloaded++
-            } catch (_: DownloadFailure) {
+            } catch (e: DownloadFailure) {
                 // Private, removed or age-restricted song — count it
-                // and move on to the next one.
+                // and move on to the next one. The row
+                // keeps the honest diagnosis; the Repair
+                // Center decides retryability per cause.
                 failed++
+                recordEntryFailure(
+                    entry,
+                    e.message ?: "",
+                    e.details,
+                )
             } catch (e: Throwable) {
                 // v4.12/v4.24: finish-path failure/Error
                 // counts this song failed; playlist goes on.
                 if (e is CancellationException) throw e
                 failed++
+                recordEntryFailure(
+                    entry, friendlyError(e), e.message,
+                )
             }
         }
         val summary = context.getString(
@@ -2916,9 +3072,23 @@ context.getString(R.string.err_link_unreadable),
             context.getString(R.string.playlist_summary_failed, failed)
         } else {
             ""
+        }) + (if (heldRefused > 0) {
+            // Cap refusal named in the summary itself
+            // (v4.37), not only in the queue notice.
+            context.getString(
+                R.string.playlist_summary_held_refused,
+                heldRefused,
+            )
+        } else {
+            ""
         })
         if (gen != generation) return
         gateHeldState?.let { held ->
+            // Waiting state owns the first blocked
+            // entry; the summary (incl. any refused
+            // count) is already counted in the queue
+            // notice, and downloaded/failed rows above
+            // stay visible on the queue screen.
             _state.value = held
             return
         }
