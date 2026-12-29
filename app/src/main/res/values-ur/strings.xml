@@ -1127,8 +1127,8 @@
     <string name="widget_category_podcast">پوڈکاسٹ</string>
     <string name="widget_category_preview">جھلک</string>
     <string name="widget_category_unknown">اب چل رہا ہے</string>
-    <string name="widget_summary_a11y">اب چل رہا ہے: %1$s، %2$s، %3$s۔ ایپ کھولنے کے لیے دبائیں۔</string>
-    <string name="widget_summary_no_artist_a11y">اب چل رہا ہے: %1$s، %2$s۔ ایپ کھولنے کے لیے دبائیں۔</string>
+    <string name="widget_summary_a11y">اب چل رہا ہے: %1$s، %2$s، %3$s۔ چلتا ہوا ٹریک کھولنے کے لیے دبائیں۔</string>
+    <string name="widget_summary_no_artist_a11y">اب چل رہا ہے: %1$s، %2$s۔ چلتا ہوا ٹریک کھولنے کے لیے دبائیں۔</string>
     <string name="now_playing_repeat_one">ایک ہی دہرائیں</string>
     <string name="now_playing_repeat_off">دہرانا بند ہے</string>
     <string name="mini_player_open">اب چل رہا ہے کھولیں، %1$s</string>
@@ -1312,6 +1312,7 @@
     <string name="car_next">اگلا ٹریک</string>
     <string name="car_previous">پچھلا ٹریک</string>
     <string name="car_empty_list">%2$s میں ابھی %1$s نہیں ہیں۔</string>
+    <string name="car_checking_tracks">آپ کے ٹریک دیکھے جا رہے ہیں…</string>
     <string name="car_bluetooth_title">جب گاڑی منسلک ہو</string>
     <string name="car_bluetooth_note">دونوں بند رہتے ہیں جب تک آپ یہاں سے، ڈرائیونگ سے پہلے، آن نہ کریں۔ صرف گاڑی منسلک ہونے سے نہ کار موڈ کھلتا ہے نہ موسیقی شروع ہوتی ہے۔</string>
     <string name="settings_car_open">گاڑی کے بلوٹوتھ پر کار موڈ کھولیں</string>
@@ -2478,6 +2479,10 @@
     <string name="backup_auto_backup_folder_pending">خودکار بیک اپ چالو ہے، مگر اس فون پر اس کا فولڈر چننا ابھی باقی ہے — نیچے فولڈر چنیں تاکہ یہ چل سکے۔</string>
     <string name="backup_undo_summary_artwork">سرورق واپس رکھے گئے: %1$d</string>
     <string name="backup_undo_summary_podcast_toggles">پوڈکاسٹ رکنیت کی ترتیبات واپس رکھ دی گئیں: %1$d</string>
+    <string name="backup_summary_undo_not_saved">اس بحالی کی واپسی محفوظ نہیں ہو سکی۔ آپ ابھی اسی خلاصے سے واپسی کر سکتے ہیں؛ یہ خلاصہ بند کرنے سے وہ واپسی ختم ہو جائے گی۔ بیک اپ میں موجود کوئی پرانی واپسی اس بحالی کی نہیں ہے۔</string>
+    <string name="backup_summary_undo_not_cleared">پچھلی بحالی کی واپسی ختم نہیں ہو سکی، اس لیے وہ یہاں چھپا دی گئی ہے۔ وہ اس بحالی کی نہیں ہے۔</string>
+    <string name="backup_export_unknown_category_dropped">%1$d گانے اس بیک اپ میں نہیں ڈالے گئے کیونکہ ان کا حصہ معلوم نہیں تھا۔ وہ آپ کے فون پر موجود ہیں؛ کچھ حذف نہیں ہوا۔</string>
+    <string name="backup_export_unknown_bookmarks_dropped">%1$d نشانات اس بیک اپ میں نہیں ڈالے گئے کیونکہ ان کا حصہ معلوم نہیں تھا۔ وہ آپ کے فون پر موجود ہیں؛ کچھ حذف نہیں ہوا۔</string>
     <string name="backup_podcast_subscriptions_over_cap">بیک اپ نہیں بنا: پوڈکاسٹ سبسکرپشنز %1$d ہیں، 500 کی حد سے زیادہ۔ کچھ شوز کی سبسکرپشن ختم کر کے دوبارہ برآمد کریں۔ کچھ حذف نہیں ہوا۔</string>
     <string name="pc_subs_cap_reached">آپ پہلے ہی 500 شوز فالو کر رہے ہیں — یہی حد ہے۔ پہلے ایک کی سبسکرپشن ختم کریں؛ آپ کے موجودہ شوز ویسے ہی رہیں گے۔</string>
     <string name="share_held_full">محفوظ فہرست بھر گئی ہے (1000 لنک)، اس لیے یہ لنک محفوظ نہیں ہوا — ڈاؤن لوڈز میں کچھ محفوظ لنک منسوخ کر کے یہ لنک دوبارہ بھیجیں</string>

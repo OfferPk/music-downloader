@@ -131,7 +131,10 @@ class AsalGapsV410Test {
             ),
         )
         val clean = BackupExportSnapshot.sanitize(data)
-        assertEquals(3, clean.songs.size)
+        // v4.44: the WHATEVER row is dropped + counted,
+        // never carried as legacy-absent.
+        assertEquals(2, clean.songs.size)
+        assertEquals(1, clean.droppedUnknownCategorySongs)
         val rich = clean.songs.first {
             it.videoId == "dup1" && it.category == "SONGS"
         }

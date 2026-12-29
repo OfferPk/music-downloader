@@ -104,7 +104,7 @@ class PodcastSubscriptionBackupV372Test {
             "https://www.youtube.com/@someshow/videos",
             only.url,
         )
-        assertTrue(only.autoDownload)
+        assertFalse(only.autoDownload) // v4.44 restrictive duplicate merge: auto AND
         assertTrue(only.autoWifiOnly)
     }
 

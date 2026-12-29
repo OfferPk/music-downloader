@@ -13,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.ScheduleWaitReason
+import com.offerpk.musicdownloader.download.WaitingJobs
 import com.offerpk.musicdownloader.download.WaitingSlot
 
 /**
@@ -22,7 +23,7 @@ import com.offerpk.musicdownloader.download.WaitingSlot
  * Before this, the dialog was driven straight by the
  * waiting state and `onDismissRequest = clearState()`:
  * a back-press or outside tap CANCELLED the held job
- * (and bypassed cancelWaiting()'s held-overflow
+ * (and bypassed cancelWaiting(job)'s held-overflow
  * drain), so dismissing a dialog silently deleted a
  * download the user only meant to look away from.
  *
@@ -31,7 +32,7 @@ import com.offerpk.musicdownloader.download.WaitingSlot
  * waiting in its slot, visible on the status card and
  * the queue screen, and still auto-starts when its
  * gate opens. Only the explicit Cancel button cancels,
- * through cancelWaiting() so overflow links saved
+ * through cancelWaiting(job) so overflow links saved
  * behind it drain. The hide is keyed to the exact
  * waiting job (gate + pair identity): a new job, or
  * the same job held by a different gate, shows its
@@ -39,13 +40,16 @@ import com.offerpk.musicdownloader.download.WaitingSlot
  */
 @Composable
 fun GateWaitingDialog(
+    owner: String,
     state: DownloadState,
-    onDownloadNowAnyway: (
-        url: String,
-        category: com.offerpk.musicdownloader.data.ContentCategory?,
-        wifiOnly: Boolean,
-    ) -> Unit,
-    onCancelWaiting: () -> Unit,
+    // v4.44 exact identity: both actions name the
+    // ONE waiting job this dialog shows (owner + URL
+    // + category + options + gate + flags). A stale
+    // tap after that job was cancelled/replaced is a
+    // no-op in the engine, never an action on the
+    // next waiting job.
+    onDownloadNowAnyway: (WaitingJobs.Job) -> Unit,
+    onCancelWaiting: (WaitingJobs.Job) -> Unit,
 ) {
     val key = WaitingSlot.dialogKey(state)
     var hiddenKey by rememberSaveable {
@@ -57,42 +61,30 @@ fun GateWaitingDialog(
         if (key == null) hiddenKey = null
     }
     if (key == null || key == hiddenKey) return
+    val job = WaitingJobs.jobFor(owner, state) ?: return
 
     val titleRes: Int
     val bodyRes: Int
-    val url: String
-    val category:
-        com.offerpk.musicdownloader.data.ContentCategory?
-    val wifiOnly: Boolean
-    when (state) {
-        is DownloadState.QueuedForWifi -> {
+    when (job.gate) {
+        WaitingJobs.Gate.WIFI -> {
             titleRes = R.string.queued_wifi_title
             bodyRes = R.string.queued_wifi_body
-            url = state.url
-            category = state.category
-            wifiOnly = state.wifiOnly
         }
-        is DownloadState.QueuedForBudget -> {
+        WaitingJobs.Gate.BUDGET -> {
             titleRes = R.string.queued_budget_title
             bodyRes = R.string.queued_budget_body
-            url = state.url
-            category = state.category
-            wifiOnly = state.wifiOnly
         }
-        is DownloadState.QueuedForSchedule -> {
+        WaitingJobs.Gate.SCHEDULE -> {
             titleRes = R.string.queued_schedule_title
             bodyRes = if (
-                state.reason == ScheduleWaitReason.NEVER_ALLOWED
+                job.scheduleReason ==
+                ScheduleWaitReason.NEVER_ALLOWED
             ) {
                 R.string.queued_schedule_reason_never
             } else {
                 R.string.queued_schedule_body
             }
-            url = state.url
-            category = state.category
-            wifiOnly = state.wifiOnly
         }
-        else -> return
     }
 
     ResponsiveAlertDialog(
@@ -102,9 +94,7 @@ fun GateWaitingDialog(
         text = { Text(stringResource(bodyRes)) },
         confirmButton = {
             TextButton(
-                onClick = {
-                    onDownloadNowAnyway(url, category, wifiOnly)
-                },
+                onClick = { onDownloadNowAnyway(job) },
             ) {
                 Text(stringResource(R.string.download_now_anyway))
             }
@@ -114,7 +104,9 @@ fun GateWaitingDialog(
                 TextButton(onClick = { hiddenKey = key }) {
                     Text(stringResource(R.string.queued_gate_later))
                 }
-                TextButton(onClick = onCancelWaiting) {
+                TextButton(
+                    onClick = { onCancelWaiting(job) },
+                ) {
                     Text(stringResource(R.string.library_cancel))
                 }
             }

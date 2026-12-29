@@ -1127,8 +1127,8 @@
     <string name="widget_category_podcast">Podcast</string>
     <string name="widget_category_preview">Preview</string>
     <string name="widget_category_unknown">Now Playing</string>
-    <string name="widget_summary_a11y">Now playing: %1$s, %2$s, %3$s. Tap to open the app.</string>
-    <string name="widget_summary_no_artist_a11y">Now playing: %1$s, %2$s. Tap to open the app.</string>
+    <string name="widget_summary_a11y">Now playing: %1$s, %2$s, %3$s. Tap to open Now Playing.</string>
+    <string name="widget_summary_no_artist_a11y">Now playing: %1$s, %2$s. Tap to open Now Playing.</string>
     <string name="now_playing_repeat_one">Repeat one</string>
     <string name="now_playing_repeat_off">Repeat off</string>
     <string name="mini_player_open">Open Now Playing, %1$s</string>
@@ -1312,6 +1312,7 @@
     <string name="car_next">Next track</string>
     <string name="car_previous">Previous track</string>
     <string name="car_empty_list">No %1$s in %2$s yet.</string>
+    <string name="car_checking_tracks">Checking your tracks…</string>
     <string name="car_bluetooth_title">When the car connects</string>
     <string name="car_bluetooth_note">Both are off unless you switch them on here, before driving. Connecting the car alone never opens Car Mode and never starts the music.</string>
     <string name="settings_car_open">Open Car Mode on car Bluetooth</string>
@@ -2478,6 +2479,10 @@
     <string name="backup_auto_backup_folder_pending">Automatic backup is on, but its folder still needs choosing on this phone — choose a folder below so it can run.</string>
     <string name="backup_undo_summary_artwork">Covers put back: %1$d</string>
     <string name="backup_undo_summary_podcast_toggles">Podcast subscription toggles put back: %1$d</string>
+    <string name="backup_summary_undo_not_saved">Undo for this restore could not be saved. You can still undo it from this summary now; closing this summary will lose that undo. Any older undo in Backup is not for this restore.</string>
+    <string name="backup_summary_undo_not_cleared">The previous restore\'s undo could not be cleared, so it is hidden here. It does not belong to this restore.</string>
+    <string name="backup_export_unknown_category_dropped">%1$d tracks were not put in this backup because their section was unknown. They stay on your phone; nothing was deleted.</string>
+    <string name="backup_export_unknown_bookmarks_dropped">%1$d bookmarks were not put in this backup because their section was unknown. They stay on your phone; nothing was deleted.</string>
     <string name="backup_podcast_subscriptions_over_cap">Backup was not made: podcast subscriptions are %1$d, over the 500 limit. Unsubscribe some shows, then export again. Nothing was deleted.</string>
     <string name="pc_subs_cap_reached">You already follow 500 shows — that is the limit. Unsubscribe one first; your current shows stay as they are.</string>
     <string name="share_held_full">Saved list is full (1000 links), so this link was not saved — cancel some saved links in Downloads, then share it again</string>

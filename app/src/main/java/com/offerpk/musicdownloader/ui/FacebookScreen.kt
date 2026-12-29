@@ -380,7 +380,12 @@ fun FacebookScreen(
                 },
                 text = stringResource(R.string.queued_wifi_title),
                 actionLabel = stringResource(R.string.library_cancel),
-                onAction = { viewModel.cancelWaiting() },
+                onAction = {
+                    com.offerpk.musicdownloader.download
+                        .WaitingJobs.jobFor(
+                            "facebook", s,
+                        )?.let { viewModel.cancelWaiting(it) }
+                },
             )
             is DownloadState.QueuedForBudget -> StatusCard(
                 icon = {
@@ -392,7 +397,12 @@ fun FacebookScreen(
                 },
                 text = stringResource(R.string.queued_budget_title),
                 actionLabel = stringResource(R.string.library_cancel),
-                onAction = { viewModel.cancelWaiting() },
+                onAction = {
+                    com.offerpk.musicdownloader.download
+                        .WaitingJobs.jobFor(
+                            "facebook", s,
+                        )?.let { viewModel.cancelWaiting(it) }
+                },
             )
             is DownloadState.QueuedForSchedule -> StatusCard(
                 icon = {
@@ -404,7 +414,12 @@ fun FacebookScreen(
                 },
                 text = stringResource(R.string.queued_schedule_title),
                 actionLabel = stringResource(R.string.library_cancel),
-                onAction = { viewModel.cancelWaiting() },
+                onAction = {
+                    com.offerpk.musicdownloader.download
+                        .WaitingJobs.jobFor(
+                            "facebook", s,
+                        )?.let { viewModel.cancelWaiting(it) }
+                },
             )
             DownloadState.Idle -> {
                 Text(
@@ -462,15 +477,16 @@ fun FacebookScreen(
     // the YouTube screen offers; strings already existed.
     // Gate-held dialog (v4.42): dismiss/Later hides
     // only, job stays waiting; Cancel goes through
-    // cancelWaiting() with its overflow drain.
+    // cancelWaiting(job) with its overflow drain.
     GateWaitingDialog(
+        owner = "facebook",
         state = state,
-        onDownloadNowAnyway = { url, category, wifiOnly ->
-            viewModel.downloadNowAnyway(
-                url, category, wifiOnly = wifiOnly,
-            )
+        onDownloadNowAnyway = { job ->
+            viewModel.downloadNowAnyway(job)
         },
-        onCancelWaiting = { viewModel.cancelWaiting() },
+        onCancelWaiting = { job ->
+            viewModel.cancelWaiting(job)
+        },
     )
 
     // Same confirm as the Library delete — file gone only after Delete.

@@ -24,24 +24,23 @@ class TikTokViewModel(
         gateOverrideAtMs: Long = 0L,
         // v4.41: retry carries the job's Wi-Fi flag.
         wifiOnly: Boolean = false,
+        aiOrigin: AiJobOrigin? = null,
+        manualAsk: Boolean = false,
     ) = engine.download(
         url, category, options = options,
         explicitGateOverride = explicitGateOverride,
         gateOverrideAtMs = gateOverrideAtMs,
         wifiOnly = wifiOnly,
+        aiOrigin = aiOrigin,
+        manualAsk = manualAsk,
     )
-    fun downloadNowAnyway(
-        url: String,
-        category: ContentCategory? = null,
-        options: String? = null,
-        wifiOnly: Boolean = false,
-    ) = engine.downloadNowAnyway(
-        url, category, options, wifiOnly = wifiOnly,
-    )
+    /** Exact waiting job only (v4.44). */
+    fun downloadNowAnyway(job: WaitingJobs.Job) =
+        engine.downloadNowAnyway(job)
     fun cancel() = engine.cancelCurrent()
     fun startHeldLink(job: DownloadQueueUx.PendingJob) =
         engine.startHeldLink(job)
-    fun cancelWaiting(job: WaitingJobs.Job? = null) =
+    fun cancelWaiting(job: WaitingJobs.Job) =
         engine.cancelWaiting(job)
     fun cancelActiveOnly(
         identity: DownloadQueue.ActiveIdentity? = null,

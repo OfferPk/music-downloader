@@ -140,6 +140,29 @@ object ContentCategoryClassifier {
         return out.toString()
     }
 
+    /**
+     * Strong-evidence categories present in [title]
+     * (v4.44): Naat and/or Qawwali, both when both
+     * kinds of evidence appear. Batch hint routing
+     * uses this to refuse a guess on conflicting
+     * evidence (category null, real title classifies
+     * later) instead of classifyForAi's first-wins.
+     * Weak Naat words are not strong evidence here.
+     */
+    fun evidenceCategories(
+        title: String,
+    ): Set<ContentCategory> {
+        val haystack = foldScript(" $title ").lowercase()
+        val out = mutableSetOf<ContentCategory>()
+        if (NAAT_KEYWORDS.any { matches(haystack, it) }) {
+            out += ContentCategory.NAAT
+        }
+        if (QAWWALI_KEYWORDS.any { matches(haystack, it) }) {
+            out += ContentCategory.QAWWALI
+        }
+        return out
+    }
+
     fun classifyForAi(
         title: String,
         artist: String = "",

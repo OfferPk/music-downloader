@@ -194,6 +194,16 @@ object NowPlayingWidgetPolicy {
         next: NowPlayingWidgetState?,
     ): Boolean = previous != next
 
+    /**
+     * Where a widget body tap lands (v4.44): a live track
+     * opens Now Playing for that same session; the empty
+     * face opens the app only — it must never claim a
+     * player exists, and neither tap starts playback.
+     */
+    fun bodyOpensNowPlaying(
+        state: NowPlayingWidgetState?,
+    ): Boolean = state != null
+
     /** Collapse whitespace and cap length; blank becomes "". */
     fun cleanText(raw: String?): String {
         val cleaned = raw.orEmpty().replace(Regex("\\s+"), " ").trim()

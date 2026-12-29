@@ -139,6 +139,31 @@ fun SearchScreen(
         ?: com.offerpk.musicdownloader.search
             .SearchResultStats.SearchSort.VIEWS
 
+    // Frozen result order (v4.44): the order first painted
+    // for one search run + sort choice stays put while
+    // stats batches fill numbers in. Only a new search
+    // (fresh generation) or a sort-chip tap re-sorts.
+    // Saved across rotation so turning the phone does not
+    // shuffle the list either.
+    var frozenOrderKey by rememberSaveable { mutableStateOf("") }
+    var frozenOrderIds by rememberSaveable {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    val resultsNow = state as? SearchUiState.Results
+    val freezeKey = resultsNow?.let {
+        it.generation.toString() + ":" + searchSort.name
+    }
+    LaunchedEffect(freezeKey) {
+        val key = freezeKey ?: return@LaunchedEffect
+        if (frozenOrderKey == key) return@LaunchedEffect
+        val current = state as? SearchUiState.Results
+            ?: return@LaunchedEffect
+        frozenOrderIds = com.offerpk.musicdownloader.search
+            .SearchResultStats.sorted(current.results, searchSort)
+            .map { it.videoId }
+        frozenOrderKey = key
+    }
+
     fun clearFilters() {
         filterCategoryName = ""
         filterDownloadedOnly = false
@@ -778,15 +803,27 @@ fun SearchScreen(
                     }
                 }
                 // Results arrive de-duplicated from the ViewModel;
-                // filters only narrow what is shown.
-                val shown = com.offerpk.musicdownloader
-                    .search.SearchResultStats.sorted(
-                        SearchResultsPolicy.filter(
-                            s.results, filters,
-                            downloadedCategoriesByVideoId,
-                        ),
-                        searchSort,
-                    )
+                // filters only narrow what is shown. The
+                // first-paint order is frozen (v4.44):
+                // stats merges update numbers in place,
+                // and only a new search or sort chip —
+                // a fresh freeze key — re-sorts.
+                val ordered = if (
+                    frozenOrderKey ==
+                    s.generation.toString() + ":" + searchSort.name
+                ) {
+                    com.offerpk.musicdownloader.search
+                        .SearchResultStats.applyFrozenOrder(
+                            frozenOrderIds, s.results,
+                        )
+                } else {
+                    null
+                } ?: com.offerpk.musicdownloader.search
+                    .SearchResultStats.sorted(s.results, searchSort)
+                val shown = SearchResultsPolicy.filter(
+                    ordered, filters,
+                    downloadedCategoriesByVideoId,
+                )
                 if (shown.isEmpty()) {
                     EmptyState(
                         icon = Icons.Filled.Search,

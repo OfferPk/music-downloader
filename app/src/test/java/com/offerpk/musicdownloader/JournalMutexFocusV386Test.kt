@@ -464,7 +464,7 @@ class JournalMutexFocusV386Test {
         assertTrue(
             backup.contains("restore snapshot could not be saved"),
         )
-        assertTrue(backup.contains("if (store.writeJournal(journal))"))
+        assertTrue(backup.contains("val landed = store.writeJournal(journal)"))
         assertTrue(backup.contains("restoreSnapshotRecovery"))
     }
 

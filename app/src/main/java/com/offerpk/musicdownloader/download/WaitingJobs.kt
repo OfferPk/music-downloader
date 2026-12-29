@@ -33,7 +33,32 @@ object WaitingJobs {
         /** v4.43: AI origin + manual ask of this job. */
         val aiOrigin: AiJobOrigin? = null,
         val manualAsk: Boolean = false,
-    )
+    ) {
+        /** Held-store gate stamp for this exact job. */
+        val heldGate: DownloadQueueUx.HeldGate
+            get() = when (gate) {
+                Gate.WIFI -> DownloadQueueUx.HeldGate.WIFI
+                Gate.BUDGET -> DownloadQueueUx.HeldGate.BUDGET
+                Gate.SCHEDULE ->
+                    DownloadQueueUx.HeldGate.SCHEDULE
+            }
+
+        /**
+         * Exact held-store line for spilling this job
+         * (v4.44): gate stamp, category, options and
+         * every flag ride unchanged — a spilled job is
+         * the same job, never a plainer copy. No gate
+         * grant is minted by the spill.
+         */
+        fun toPendingJob(): DownloadQueueUx.PendingJob =
+            DownloadQueueUx.PendingJob(
+                owner, url, category, options,
+                heldGate = heldGate,
+                wifiOnly = wifiOnly,
+                aiOrigin = aiOrigin,
+                manualAsk = manualAsk,
+            )
+    }
 
     /**
      * Held jobs in a stable source order (YouTube, Facebook,
@@ -121,6 +146,107 @@ object WaitingSlot {
             state is DownloadState.QueuedForSchedule
 
     /**
+     * Slot occupied (v4.44): a gate-waiting job owns
+     * the engine state exactly like a queued/running
+     * job. DownloadQueue.isBusy cannot see the waiting
+     * slot, so every Error / Duplicate / placeholder /
+     * Idle publish guard must ask this — otherwise an
+     * ungated second job (or a plain error) overwrote
+     * the waiting job and its link was gone.
+     */
+    fun occupied(
+        state: DownloadState,
+        queueBusy: Boolean,
+    ): Boolean = queueBusy || isWaiting(state)
+
+    /**
+     * Same-pair merge (v4.44): a re-submit of the pair
+     * already waiting keeps ONE waiting job with the
+     * stricter flags — Wi-Fi-only OR, manual ask OR,
+     * AI origin preserved (the waiting copy's first).
+     * The new claim's gate is the latest gate truth.
+     * Null when either state is not waiting or the
+     * pairs differ (url/category/options).
+     */
+    fun mergedWaiting(
+        current: DownloadState,
+        waiting: DownloadState,
+    ): DownloadState? {
+        val cur = WaitingJobs.jobFor("", current)
+            ?: return null
+        val next = WaitingJobs.jobFor("", waiting)
+            ?: return null
+        if (cur.url != next.url ||
+            cur.category != next.category ||
+            cur.options != next.options
+        ) {
+            return null
+        }
+        val wifiOnly = cur.wifiOnly || next.wifiOnly
+        val aiOrigin = cur.aiOrigin ?: next.aiOrigin
+        val manualAsk = cur.manualAsk || next.manualAsk
+        return when (waiting) {
+            is DownloadState.QueuedForWifi -> waiting.copy(
+                wifiOnly = wifiOnly,
+                aiOrigin = aiOrigin,
+                manualAsk = manualAsk,
+            )
+            is DownloadState.QueuedForBudget -> waiting.copy(
+                wifiOnly = wifiOnly,
+                aiOrigin = aiOrigin,
+                manualAsk = manualAsk,
+            )
+            is DownloadState.QueuedForSchedule ->
+                waiting.copy(
+                    wifiOnly = wifiOnly,
+                    aiOrigin = aiOrigin,
+                    manualAsk = manualAsk,
+                )
+            else -> null
+        }
+    }
+
+    /**
+     * What an ungated enqueue must do with the waiting
+     * slot first (v4.44). A second, different job may
+     * never publish its placeholder / FetchingInfo over
+     * a waiting job: the exact waiting job spills to
+     * the held store first ([Spill]), and only then
+     * may the slot be claimed. The same pair ungated
+     * is that waiting job itself starting ([SamePair]:
+     * claim it exactly, merge its stricter flags into
+     * the queued task, no held duplicate). [Clear]
+     * means nothing waits.
+     */
+    sealed interface EnqueuePlan {
+        data object Clear : EnqueuePlan
+        data class SamePair(
+            val job: WaitingJobs.Job,
+            val state: DownloadState,
+        ) : EnqueuePlan
+        data class Spill(
+            val job: WaitingJobs.Job,
+            val state: DownloadState,
+        ) : EnqueuePlan
+    }
+
+    fun planEnqueue(
+        state: DownloadState,
+        owner: String,
+        url: String,
+        category: ContentCategory?,
+        options: String?,
+    ): EnqueuePlan {
+        val job = WaitingJobs.jobFor(owner, state)
+            ?: return EnqueuePlan.Clear
+        return if (holdsOther(state, url, category, options)) {
+            EnqueuePlan.Spill(job, state)
+        } else {
+            EnqueuePlan.SamePair(job, state)
+        }
+    }
+
+    /**
      * Pair identity (v3.99): [state] holds a different
      * job than url+category+options. The same link held
      * as Songs must not be overwritten by its Naat copy;
@@ -145,6 +271,109 @@ object WaitingSlot {
     }
 
     /**
+     * Run [block] under the claim lock (v4.44): an
+     * ungated enqueue holds it across prepare +
+     * placeholder + queue-add, so a gated submit
+     * cannot claim the waiting slot in between and
+     * then be overwritten by the queued job's start.
+     * The gated claim then sees the queue busy and
+     * overflows to the held store, kept. Reentrant:
+     * [claim]/[prepareEnqueue] inside are safe.
+     */
+    fun <T> withSlotLock(block: () -> T): T =
+        synchronized(claimLock, block)
+
+    /**
+     * Publish [next] (Error / Duplicate / Idle) only
+     * while the slot is unoccupied, checked and
+     * written under the claim lock (v4.44): a waiting
+     * job claimed in the race window is never
+     * overwritten. False = occupied, nothing written;
+     * the caller keeps its link via the held path.
+     */
+    fun publishUnlessOccupied(
+        flow: kotlinx.coroutines.flow.MutableStateFlow<DownloadState>,
+        queueBusy: () -> Boolean,
+        next: DownloadState,
+    ): Boolean = synchronized(claimLock) {
+        if (occupied(flow.value, queueBusy())) {
+            false
+        } else {
+            flow.value = next
+            true
+        }
+    }
+
+    /** Outcome of [prepareEnqueue]. */
+    sealed interface PrepareResult {
+        /**
+         * Slot is free for the enqueue. [samePair] is
+         * the waiting job this enqueue IS (its stricter
+         * flags merge into the queued task), or null
+         * when nothing waited / the waiting job spilled
+         * to the held store.
+         */
+        data class Ready(val samePair: WaitingJobs.Job?) :
+            PrepareResult
+
+        /**
+         * The waiting job could not spill (held store
+         * full) or the slot kept changing: the enqueue
+         * must NOT proceed — proceeding would overwrite
+         * the waiting job. Nothing was deleted.
+         */
+        data object Refused : PrepareResult
+    }
+
+    /**
+     * Prepare the waiting slot for an ungated enqueue
+     * (v4.44): spill a different waiting job to the
+     * held store via [spill] (true = saved) BEFORE
+     * claiming the slot, or claim the same-pair
+     * waiting job exactly. Bounded re-plan when the
+     * slot changes under the CAS; a spilled copy that
+     * then loses the CAS stays saved (held merge
+     * dedupes), never deleted.
+     */
+    fun prepareEnqueue(
+        flow: kotlinx.coroutines.flow.MutableStateFlow<DownloadState>,
+        owner: String,
+        url: String,
+        category: ContentCategory?,
+        options: String?,
+        spill: (WaitingJobs.Job) -> Boolean,
+    ): PrepareResult {
+        repeat(3) {
+            when (val plan = planEnqueue(
+                flow.value, owner, url, category, options,
+            )) {
+                EnqueuePlan.Clear ->
+                    return PrepareResult.Ready(null)
+                is EnqueuePlan.SamePair -> {
+                    if (claimForStart(flow, plan.state)) {
+                        return PrepareResult.Ready(plan.job)
+                    }
+                }
+                is EnqueuePlan.Spill -> {
+                    if (!spill(plan.job)) {
+                        return PrepareResult.Refused
+                    }
+                    if (claimForStart(flow, plan.state)) {
+                        return PrepareResult.Ready(null)
+                    }
+                }
+            }
+        }
+        // Slot kept changing: only proceed if it is
+        // genuinely clear now.
+        return if (isWaiting(flow.value)) {
+            PrepareResult.Refused
+        } else {
+            PrepareResult.Ready(null)
+        }
+    }
+
+    /**
      * Claim the waiting slot for [waiting] atomically:
      * only while the owner is not busy in the queue and
      * no different job already waits, and only over the
@@ -160,10 +389,20 @@ object WaitingSlot {
         category: ContentCategory?,
         options: String?,
     ): Boolean = synchronized(claimLock) {
-        if (busy()) return false
         val current = flow.value
+        // v4.44 same-pair re-claim: merge the stricter
+        // flags into the one waiting job instead of
+        // overflowing a duplicate or dropping the
+        // tighter Wi-Fi / manual-ask truth. This holds
+        // even while the queue is busy elsewhere — the
+        // job stays waiting, nothing starts.
+        mergedWaiting(current, waiting)?.let { merged ->
+            return@synchronized merged == current ||
+                flow.compareAndSet(current, merged)
+        }
+        if (busy()) return@synchronized false
         if (holdsOther(current, url, category, options)) {
-            return false
+            return@synchronized false
         }
         // CAS against the observed state: a cancel or a
         // newer job landing outside the lock between the
@@ -214,15 +453,26 @@ object WaitingSlot {
      * the next job's, and a gate-reason change for the
      * same job re-shows the truth. Null when not waiting.
      */
-    fun dialogKey(state: DownloadState): String? = when (state) {
-        is DownloadState.QueuedForWifi ->
-            "wifi|${state.category?.name}|${state.options}|${state.url}"
-        is DownloadState.QueuedForBudget ->
-            "budget|${state.category?.name}|${state.options}|${state.url}"
-        is DownloadState.QueuedForSchedule ->
-            "schedule|${state.reason}|${state.category?.name}|" +
-                "${state.options}|${state.url}"
-        else -> null
+    fun dialogKey(state: DownloadState): String? {
+        // v4.44: flags are part of the exact identity —
+        // a stricter same-pair merge re-shows the dialog
+        // truthfully instead of staying hidden.
+        val job = WaitingJobs.jobFor("", state) ?: return null
+        val flags = "${job.wifiOnly}|${job.manualAsk}|" +
+            "${job.aiOrigin}"
+        return when (state) {
+            is DownloadState.QueuedForWifi ->
+                "wifi|$flags|${state.category?.name}|" +
+                    "${state.options}|${state.url}"
+            is DownloadState.QueuedForBudget ->
+                "budget|$flags|${state.category?.name}|" +
+                    "${state.options}|${state.url}"
+            is DownloadState.QueuedForSchedule ->
+                "schedule|${state.reason}|$flags|" +
+                    "${state.category?.name}|" +
+                    "${state.options}|${state.url}"
+            else -> null
+        }
     }
 
     /**
@@ -253,6 +503,26 @@ object WaitingSlot {
         val current = flow.value
         return matchesJob(current, owner, job) &&
             cancelExact(flow, current)
+    }
+
+    /**
+     * Download Now Anyway identity (v4.44): claim
+     * ONLY the exact waiting job the tap named —
+     * owner + URL + category + options + gate +
+     * Wi-Fi flag + origin/manual ask must still match
+     * the slot. Any mismatch (cancelled, replaced,
+     * auto-started, another category/options copy)
+     * is a no-op: nothing is Idled and no mixed
+     * category/options job starts.
+     */
+    fun claimForStartJob(
+        flow: kotlinx.coroutines.flow.MutableStateFlow<DownloadState>,
+        owner: String,
+        job: WaitingJobs.Job,
+    ): Boolean {
+        val current = flow.value
+        return matchesJob(current, owner, job) &&
+            claimForStart(flow, current)
     }
 }
 

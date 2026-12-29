@@ -60,7 +60,8 @@ class ErrorMessagesLocalizationTest {
             errorKeys - ur.keys,
         )
         val code = mainSources().joinToString("\n") { it.readText() }
-        val unused = errorKeys.filter { "R.string.$it" !in code }
+        val compact = code.replace(Regex("\\s+"), "")
+        val unused = errorKeys.filter { "R.string.$it" !in compact }
         assertEquals("err_ keys never referenced from code", emptyList<String>(), unused)
         // Urdu wording must be a real translation, not the English
         // copied over (brand names alone may match, sentences may not).

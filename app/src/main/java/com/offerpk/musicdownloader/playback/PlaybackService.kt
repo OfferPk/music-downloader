@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.playback
 
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
@@ -39,6 +40,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import com.offerpk.musicdownloader.MainActivity
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.ai.AiRecordStore
 import com.offerpk.musicdownloader.data.ContentCategory
@@ -132,6 +134,20 @@ class PlaybackService : MediaLibraryService() {
     private var widgetArtworkSongId: Long? = null
     private var widgetArtworkUri: String? = null
     private var widgetArtworkJob: Job? = null
+
+    // Android Auto browse freshness (v4.44): last
+    // browse-visible fingerprints, the current custom
+    // library ids, and the pending debounced notify.
+    // Null fingerprint = first emission not seen yet;
+    // that one never notifies, the head unit's first
+    // browse read is already fresh.
+    private var browseSongFingerprint:
+        List<CarBrowseNotifyPolicy.SongFingerprint>? = null
+    private var browseLibraryFingerprint:
+        List<CarBrowseNotifyPolicy.LibraryFingerprint>? = null
+    private var browseLibraryIds: List<Long> = emptyList()
+    private var browseNotifyJob: Job? = null
+    private var browseLibrariesJob: Job? = null
 
     // Favourite flag per library song, kept current by the
     // songs collector below, so the notification / car heart
@@ -842,6 +858,29 @@ class PlaybackService : MediaLibraryService() {
                 .setBitmapLoader(
                     CacheBitmapLoader(SimpleBitmapLoader()),
                 )
+                // Notification / lock-screen tap (v4.44)
+                // lands on Now Playing for this session,
+                // not the Download tab. Navigation only:
+                // the extra never starts or switches
+                // playback, and with no session there is
+                // no notification to tap at all.
+                .setSessionActivity(
+                    PendingIntent.getActivity(
+                        this,
+                        SESSION_ACTIVITY_REQUEST_CODE,
+                        Intent(this, MainActivity::class.java)
+                            .apply {
+                                flags =
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                putExtra(
+                                    EXTRA_OPEN_NOW_PLAYING, true,
+                                )
+                            },
+                        PendingIntent.FLAG_UPDATE_CURRENT or
+                            PendingIntent.FLAG_IMMUTABLE,
+                    ),
+                )
                 .build()
         // Home-screen widget (v2.65): it controls this session
         // directly while it lives, and shows its empty face
@@ -852,6 +891,19 @@ class PlaybackService : MediaLibraryService() {
         publishWidgetState()
         widgetArtworkJob = serviceScope.launch {
             app.repository.getAllSongs().collect { songs ->
+                // Car browse freshness (v4.44): a real
+                // browse-visible change (new download,
+                // favourite, category move, delete)
+                // tells Android Auto, debounced;
+                // playback bookkeeping never does.
+                val fingerprint = CarBrowseNotifyPolicy
+                    .songFingerprints(songs)
+                if (browseSongFingerprint != null &&
+                    browseSongFingerprint != fingerprint
+                ) {
+                    scheduleBrowseNotify()
+                }
+                browseSongFingerprint = fingerprint
                 // Keep the loudness cache current; if the playing
                 // track was just measured (or its file/category
                 // changed), its gain follows at once.
@@ -877,6 +929,33 @@ class PlaybackService : MediaLibraryService() {
                     publishWidgetState()
                 }
             }
+        }
+        // Custom libraries feed the car root too
+        // (v4.44): create / rename / membership changes
+        // notify the same debounced round.
+        browseLibrariesJob = serviceScope.launch {
+            app.libraryRepository.getLibrariesWithCounts()
+                .collect { libraries ->
+                    browseLibraryIds =
+                        libraries.map { it.library.id }
+                    val fingerprint = libraries.map {
+                        CarBrowseNotifyPolicy
+                            .LibraryFingerprint(
+                                id = it.library.id,
+                                name = it.library.name,
+                                songCount = it.songCount,
+                                customArtworkPath = it.library
+                                    .customArtworkPath,
+                                coverPaths = it.coverPaths,
+                            )
+                    }
+                    if (browseLibraryFingerprint != null &&
+                        browseLibraryFingerprint != fingerprint
+                    ) {
+                        scheduleBrowseNotify()
+                    }
+                    browseLibraryFingerprint = fingerprint
+                }
         }
         publishRepeatState()
         startSessionSaver()
@@ -2907,6 +2986,46 @@ class PlaybackService : MediaLibraryService() {
         publishWidgetState()
     }
 
+    /**
+     * One debounced Android Auto children-changed round
+     * (v4.44) for the root, section and library nodes.
+     * A burst of library writes collapses into a single
+     * round after a short quiet period; the head unit
+     * then refetches counts and lists that are actually
+     * current instead of showing a stale tree until the
+     * next reconnect.
+     */
+    private fun scheduleBrowseNotify() {
+        browseNotifyJob?.cancel()
+        browseNotifyJob = serviceScope.launch {
+            delay(CarBrowseNotifyPolicy.DEBOUNCE_MS)
+            val session = mediaLibrarySession
+                ?: return@launch
+            val nodes = CarBrowseNotifyPolicy.nodesToNotify(
+                rootId = ROOT_ID,
+                sectionNodeIds = ContentCategory.entries
+                    .map { sectionNodeId(it) },
+                sectionChildNodeIds =
+                    ContentCategory.entries.flatMap { category ->
+                        listOf(
+                            sectionAllNodeId(category),
+                            sectionRecentNodeId(category),
+                            sectionFavouritesNodeId(category),
+                        )
+                    },
+                libraryNodeIds = browseLibraryIds
+                    .map { libraryNodeId(it) },
+            )
+            for (node in nodes) {
+                runCatching {
+                    session.notifyChildrenChanged(
+                        node, Int.MAX_VALUE, null,
+                    )
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         abandonAudioFocus()
         // The session is going away: the widget must not keep
@@ -2914,6 +3033,10 @@ class PlaybackService : MediaLibraryService() {
         NowPlayingWidgetBridge.unregister(this)
         widgetArtworkJob?.cancel()
         widgetArtworkJob = null
+        browseNotifyJob?.cancel()
+        browseNotifyJob = null
+        browseLibrariesJob?.cancel()
+        browseLibrariesJob = null
         sessionSaveJob?.cancel()
         sessionSaveJob = null
         crossfadeMonitorJob?.cancel()
@@ -5295,6 +5418,9 @@ class PlaybackService : MediaLibraryService() {
 
         /** Media id prefix for podcast items (see MediaItemMapper). */
         private const val PODCAST_PREFIX = "podcast:"
+
+        /** Session-activity (notification tap) request code. */
+        private const val SESSION_ACTIVITY_REQUEST_CODE = 4401
 
         /** Browse-tree ids. Song items keep their numeric song id. */
         private const val ROOT_ID = "root"

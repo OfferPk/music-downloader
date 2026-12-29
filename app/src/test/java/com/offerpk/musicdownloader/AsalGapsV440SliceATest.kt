@@ -136,7 +136,7 @@ class AsalGapsV440SliceATest {
         val app = source("MusicApp.kt")
         assertTrue(app.contains("wifiOnly = pending.wifiOnly"))
         assertTrue(app.contains("wifiOnly = it.wifiOnly"))
-        assertTrue(app.contains("wifiOnly = state.wifiOnly"))
+        assertTrue(app.contains("toPendingJob()"))
     }
 
     // ---- Core 2: updater override earned ----

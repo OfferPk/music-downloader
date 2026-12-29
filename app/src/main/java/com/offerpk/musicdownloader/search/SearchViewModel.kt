@@ -26,6 +26,15 @@ sealed interface SearchUiState {
         val results: List<SearchResult>,
         /** v4.05: query these results actually belong to. */
         val query: String = "",
+        /**
+         * v4.44: which search run these results belong
+         * to. A stats merge keeps the generation (same
+         * list, frozen order); every new search — even
+         * the same query again — gets a fresh one, so
+         * the screen re-sorts exactly then and on a
+         * sort-chip tap, never under the user's thumb.
+         */
+        val generation: Long = 0L,
     ) : SearchUiState
     data class Error(val message: String) : SearchUiState
 }
@@ -73,6 +82,9 @@ class SearchViewModel(
     val previewError: StateFlow<String?> = _previewError.asStateFlow()
 
     private var searchJob: Job? = null
+
+    /** Search-run counter for the frozen-order key. */
+    private var searchGeneration = 0L
 
     /**
      * Recent Search-tab queries, most recent first, persisted
@@ -254,6 +266,9 @@ class SearchViewModel(
                         )
                     } else {
                         SearchUiState.Results(results, query)
+                            .copy(
+                                generation = ++searchGeneration,
+                            )
                     }
                     if (results.isNotEmpty()) {
                         enrichStats(results, savedId)
@@ -274,8 +289,10 @@ class SearchViewModel(
      * Fetch likes + upload date (and fresher views) for the
      * results already on screen, batch by batch. Runs inside
      * the search job, so a new search or clearing cancels it;
-     * each batch merges in and re-sorts by views at once. A
-     * failed batch changes nothing — unknown stays unknown.
+     * each batch merges in place (v4.44) — the first-paint
+     * order is frozen and no row moves while numbers fill
+     * in. A failed batch changes nothing — unknown stays
+     * unknown.
      */
     private suspend fun enrichStats(
         initial: List<SearchResult>,
@@ -286,13 +303,12 @@ class SearchViewModel(
             current = SearchResultStats.merge(current, stats)
             val shown = _state.value as? SearchUiState.Results
             if (shown != null) {
-                _state.value = SearchUiState.Results(
-                    current, shown.query,
-                )
+                // Same generation: same list, frozen order.
+                _state.value = shown.copy(results = current)
             }
         }
         // Keep a saved search's offline cache as fresh as the
-        // screen: same enriched, views-sorted results.
+        // screen: same enriched results, in shown order.
         if (savedId != null && current != initial) {
             _savedSearches.value = SavedSearchPlanner.recordRun(
                 _savedSearches.value, savedId,

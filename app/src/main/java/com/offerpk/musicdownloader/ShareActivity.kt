@@ -38,10 +38,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.download.FacebookDownloadOptions
 import com.offerpk.musicdownloader.download.QueueDownloadOptions
+import com.offerpk.musicdownloader.download.ShareNetworkPolicy
 import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import com.offerpk.musicdownloader.download.ShareHeldFallbackPolicy
 import com.offerpk.musicdownloader.download.ShareSource
@@ -214,6 +218,35 @@ class ShareActivity : ComponentActivity() {
      * ready) so the link is kept and visible on the
      * queue screen instead of lost with a toast.
      */
+    /**
+     * This job's exact options snapshot for the held
+     * store (v4.44): category/format chosen on the
+     * sheet (or the current engine choice for
+     * Facebook/TikTok/auto-start) ride the held line,
+     * so the drain starts the job the user asked for
+     * — never whatever the global choice became later.
+     */
+    private fun heldOptionsFor(
+        shared: SharedDownload,
+        format: String?,
+    ): String = when (shared.source) {
+        ShareSource.YOUTUBE -> QueueDownloadOptions.snapshot(
+            QueueDownloadOptions.Source.YOUTUBE,
+            format ?: app.settings.downloadQuality,
+        ).encode()
+        ShareSource.INSTAGRAM, ShareSource.WEB ->
+            QueueDownloadOptions.snapshot(
+                QueueDownloadOptions.Source.SHARED,
+                format ?: app.settings.downloadQuality,
+            ).encode()
+        ShareSource.FACEBOOK -> FacebookDownloadOptions.snapshot(
+            app.facebookVideoEngine.mode.value,
+            app.facebookVideoEngine.videoQuality.value,
+        ).encode()
+        ShareSource.TIKTOK ->
+            QueueDownloadOptions.tiktokSnapshot().encode()
+    }
+
     private fun saveHeldFallback(
         shared: SharedDownload,
         category: ContentCategory?,
@@ -230,11 +263,15 @@ class ShareActivity : ComponentActivity() {
         // saved or refused-full — is what the toast
         // says. Never a blanket "saved".
         val result = app.downloadEngine.saveHeldLink(
-            owner, shared.url, category, options,
+            owner, shared.url, category,
+            // v4.44: format snapshot always rides held.
+            options ?: heldOptionsFor(shared, null),
             heldGate = ShareHeldFallbackPolicy
                 .heldGate(blocker),
             wifiOnly = ShareHeldFallbackPolicy
                 .wifiOnly(blocker),
+            // The user's own share tap: protected.
+            manualAsk = true,
         )
         return ShareHeldFallbackPolicy.toastOutcome(result)
     }
@@ -264,24 +301,19 @@ class ShareActivity : ComponentActivity() {
         // options snapshot (Facebook/TikTok formats are
         // fixed by their engines); the global quality
         // is written only on an accepted outcome.
-        val jobOptions = when (shared.source) {
-            ShareSource.YOUTUBE -> format?.let {
-                QueueDownloadOptions.snapshot(
-                    QueueDownloadOptions.Source.YOUTUBE, it,
-                ).encode()
-            }
-            ShareSource.INSTAGRAM, ShareSource.WEB ->
-                format?.let {
-                    QueueDownloadOptions.snapshot(
-                        QueueDownloadOptions.Source.SHARED, it,
-                    ).encode()
-                }
-            ShareSource.FACEBOOK, ShareSource.TIKTOK -> null
-        }
+        // v4.44: exact snapshot for every source, so
+        // category/format survive queue, waiting and
+        // the held fallback alike.
+        val jobOptions = heldOptionsFor(shared, format)
         fun persistGlobalIfAccepted(
             outcome: ShareDownloadOutcome,
         ) {
-            if (format != null && jobOptions != null &&
+            // Only sources with a sheet format choice
+            // may persist it globally (never FB/TikTok).
+            if (format != null &&
+                (shared.source == ShareSource.YOUTUBE ||
+                    shared.source == ShareSource.INSTAGRAM ||
+                    shared.source == ShareSource.WEB) &&
                 ShareHeldFallbackPolicy
                     .persistGlobalQuality(outcome)
             ) {
@@ -290,7 +322,13 @@ class ShareActivity : ComponentActivity() {
         }
         // No "started" toast yet (v3.16): nothing has started
         // until the engine answers with the real outcome below.
-        lifecycleScope.launch {
+        // v4.44: hand-off runs on an app scope, not the
+        // activity lifecycle — dismissing the sheet
+        // during the bounded engine wait must not cancel
+        // the hand-off and lose the link; it still
+        // queues or held-saves and toasts the truth.
+        CoroutineScope(SupervisorJob() + Dispatchers.Main)
+            .launch {
             val ready = withTimeoutOrNull(ENGINE_WAIT_MS) {
                 app.downloadEngine.engineReady.first { it }
             }
@@ -313,7 +351,7 @@ class ShareActivity : ComponentActivity() {
                 )
                 persistGlobalIfAccepted(outcome)
                 Toast.makeText(
-                    this@ShareActivity,
+                    applicationContext,
                     if (offline &&
                         outcome ==
                         ShareDownloadOutcome.HELD_SAVED
@@ -343,14 +381,18 @@ class ShareActivity : ComponentActivity() {
                 ShareSource.FACEBOOK ->
                     app.facebookVideoEngine.download(
                         shared.url, category,
+                        options = jobOptions,
                         wifiOnly = offline,
+                        manualAsk = true,
                     )
                 // TikTok keeps its own engine and its own folder,
                 // with the category as a subfolder inside it.
                 ShareSource.TIKTOK ->
                     app.tiktokAudioEngine.download(
                         shared.url, category,
+                        options = jobOptions,
                         wifiOnly = offline,
+                        manualAsk = true,
                     )
                 ShareSource.INSTAGRAM, ShareSource.WEB ->
                     app.downloadEngine.downloadSharedAudio(
@@ -359,6 +401,7 @@ class ShareActivity : ComponentActivity() {
                         category,
                         options = jobOptions,
                         wifiOnly = offline,
+                        manualAsk = true,
                     )
             }
             // v4.43: global quality only on acceptance.
@@ -368,7 +411,7 @@ class ShareActivity : ComponentActivity() {
             // behind another job, duplicate check running, paused
             // without saving, or not started.
             Toast.makeText(
-                this@ShareActivity,
+                applicationContext,
                 // Offline + held = the honest saved-offline
                 // line, not "Wi-Fi Only is on" (it may not
                 // be; the job's own flag is holding it).
@@ -394,12 +437,25 @@ class ShareActivity : ComponentActivity() {
         }
     }
 
-    private fun hasNetwork(): Boolean {
+    private fun hasNetwork(): Boolean = try {
         val manager =
             getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val network = manager.activeNetwork ?: return false
         val capabilities = manager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        // v4.44: captive/unvalidated is not online.
+        ShareNetworkPolicy.isOnline(
+            hasInternet = capabilities.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET,
+            ),
+            validated = capabilities.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+            ),
+            captivePortal = capabilities.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL,
+            ),
+        )
+    } catch (_: Exception) {
+        false
     }
 
     private companion object {
@@ -602,7 +658,12 @@ private fun ShareSheet(
                     // v4.42: offline Download saves the link
                     // through the gate paths; it is not
                     // a dead button any more.
-                    enabled = engineReady && !started,
+                    // v4.44: engine-not-ready is not a dead
+                    // button either — the tap bounded-waits
+                    // for the engine and falls back to the
+                    // held store (category/format exact),
+                    // so Download stays enabled.
+                    enabled = !started,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(stringResource(R.string.download_button))

@@ -422,6 +422,16 @@ class FacebookVideoEngine(
     }
 
     fun cancelCurrent() {
+        // v4.44: waiting-only cancel goes through the
+        // exact waiting cancel (held drain), never a
+        // bare Idle deleting the waiting job.
+        val waitingJob = WaitingJobs.jobFor(OWNER, _state.value)
+        if (waitingJob != null &&
+            !DownloadQueue.isBusy(OWNER)
+        ) {
+            cancelWaiting(waitingJob)
+            return
+        }
         if (!DownloadQueue.cancel(OWNER)) {
             // Invalidate + take the job atomically (v2.98),
             // then cancel it outside the gate lock.
@@ -512,7 +522,7 @@ class FacebookVideoEngine(
         // this job overflows to the held store.
         val parked = DownloadState.QueuedForWifi(
             task.url, task.category, task.options,
-            task.wifiOnly,
+            task.wifiOnly, task.aiOrigin, task.manualAsk,
         )
         if (!_state.compareAndSet(observed, parked)) {
             downloadEngine.saveHeldLink(
@@ -520,6 +530,8 @@ class FacebookVideoEngine(
                 task.options,
                 heldGate = DownloadQueueUx.HeldGate.WIFI,
                 wifiOnly = task.wifiOnly,
+                aiOrigin = task.aiOrigin,
+                manualAsk = task.manualAsk,
             )
         }
         watchForBudgetRelease()
@@ -543,6 +555,10 @@ class FacebookVideoEngine(
         gateOverrideAtMs: Long = 0L,
         // v4.40: per-job Wi-Fi-only (held restore).
         wifiOnly: Boolean = false,
+        // v4.44: origin/manual ask ride this engine's
+        // jobs exactly (waiting/held/queue/spill).
+        aiOrigin: AiJobOrigin? = null,
+        manualAsk: Boolean = false,
     ): ShareDownloadOutcome {
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
@@ -563,20 +579,20 @@ class FacebookVideoEngine(
             )
         val encodedOptions = snapshot.encode()
         if (!downloadEngine.engineReady.value) {
-            if (!DownloadQueue.isBusy(OWNER)) {
-                _state.value = DownloadState.Error(
-                    downloadEngine.engineNotReadyMessage(),
-                )
-            }
+            // v4.44: Error never over a waiting job.
+            WaitingSlot.publishUnlessOccupied(
+                _state, { DownloadQueue.isBusy(OWNER) },
+                DownloadState.Error(downloadEngine.engineNotReadyMessage(),),
+            )
             return ShareDownloadOutcome.NOT_STARTED
         }
         val url = extractFacebookUrl(rawUrl.trim())
         if (url == null) {
-            if (!DownloadQueue.isBusy(OWNER)) {
-                _state.value = DownloadState.Error(
-context.getString(R.string.err_not_facebook_link),
-                )
-            }
+            // v4.44: Error never over a waiting job.
+            WaitingSlot.publishUnlessOccupied(
+                _state, { DownloadQueue.isBusy(OWNER) },
+                DownloadState.Error(context.getString(R.string.err_not_facebook_link),),
+            )
             return ShareDownloadOutcome.NOT_STARTED
         }
         // v4.42 sensitive-link policy (normalised URL
@@ -585,14 +601,20 @@ context.getString(R.string.err_not_facebook_link),
         if (SensitiveLinkPolicy
                 .hasCredentialsOrSensitiveParams(url)
         ) {
-            if (!DownloadQueue.isBusy(OWNER)) {
-                _state.value = DownloadState.Error(
-                    context.getString(R.string.err_sensitive_link),
-                )
-            }
+            // v4.44: Error never over a waiting job.
+            WaitingSlot.publishUnlessOccupied(
+                _state, { DownloadQueue.isBusy(OWNER) },
+                DownloadState.Error(context.getString(R.string.err_sensitive_link),),
+            )
             return ShareDownloadOutcome.NOT_STARTED
         }
-        if (DownloadQueue.isQueued(OWNER, url, category, encodedOptions)) {
+        // Already queued exact pair: merge stricter
+        // flags in place, never a waiting/held duplicate
+        // (v4.44: this check stays before the gates).
+        if (DownloadQueue.isQueued(
+                OWNER, url, category, encodedOptions,
+            )
+        ) {
             if (explicitGateOverride) {
                 DownloadQueue.upgradeGateOverride(
                     OWNER, url, category, encodedOptions,
@@ -601,6 +623,17 @@ context.getString(R.string.err_not_facebook_link),
             }
             if (wifiOnly) {
                 DownloadQueue.markWifiOnly(
+                    OWNER, url, category, encodedOptions,
+                )
+            }
+            if (aiOrigin != null) {
+                DownloadQueue.markAiOrigin(
+                    OWNER, url, category, encodedOptions,
+                    aiOrigin,
+                )
+            }
+            if (manualAsk) {
+                DownloadQueue.markManualAsk(
                     OWNER, url, category, encodedOptions,
                 )
             }
@@ -623,6 +656,7 @@ context.getString(R.string.err_not_facebook_link),
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                         encodedOptions, wifiOnly,
+                        aiOrigin, manualAsk,
                     ),
                     busy = { DownloadQueue.isBusy(OWNER) },
                     url = url,
@@ -634,7 +668,7 @@ context.getString(R.string.err_not_facebook_link),
                 if (!held) {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly).outcome
+                    heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
                 }
                 watchForBudgetRelease()
                 runCatching {
@@ -667,6 +701,7 @@ context.getString(R.string.err_not_facebook_link),
                 _state,
                 DownloadState.QueuedForWifi(
                     url, category, encodedOptions, wifiOnly,
+                    aiOrigin, manualAsk,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -676,7 +711,7 @@ context.getString(R.string.err_not_facebook_link),
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly).outcome
+                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
             }
             watchForBudgetRelease()
             return if (held) {
@@ -700,6 +735,7 @@ context.getString(R.string.err_not_facebook_link),
                 _state,
                 DownloadState.QueuedForBudget(
                     url, category, encodedOptions, wifiOnly,
+                    aiOrigin, manualAsk,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -709,7 +745,7 @@ context.getString(R.string.err_not_facebook_link),
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly).outcome
+                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
             }
             watchForBudgetRelease()
             return if (held) {
@@ -719,23 +755,76 @@ context.getString(R.string.err_not_facebook_link),
             }
         }
         // v4.31: usage reset at job start, not submit.
-        val placeholderPublished =
-            DownloadQueueGuard.queuedPlaceholderMayPublish(
-                DownloadQueue.isBusy(OWNER),
-            )
-        if (placeholderPublished) {
-            _state.value = DownloadState.Downloading(
-                title = context.getString(
-                    R.string.download_queued_title,
-                ),
-                percent = -1f,
-                downloadedBytes = 0L,
-                status = context.getString(
-                    R.string.download_queued_status,
-                ),
-            )
-        }
-        val added = DownloadQueue.enqueue(
+        // v4.44 ungated enqueue under the slot lock:
+        // a different waiting job spills exact to held
+        // first; the same pair claims + merges flags;
+        // spill refused = no enqueue over the waiting
+        // job. Already-queued merges flags in place.
+        val result = WaitingSlot.withSlotLock {
+            val prep = WaitingSlot.prepareEnqueue(
+                _state, OWNER, url, category,
+                encodedOptions,
+            ) { job ->
+                downloadEngine.saveHeldLinks(
+                    listOf(job.toPendingJob()),
+                ).refused == 0
+            }
+            if (prep is WaitingSlot.PrepareResult.Refused) {
+                return@withSlotLock null
+            }
+            val samePair =
+                (prep as WaitingSlot.PrepareResult.Ready)
+                    .samePair
+            val effWifiOnly = wifiOnly ||
+                (samePair?.wifiOnly == true)
+            val effAiOrigin = aiOrigin ?: samePair?.aiOrigin
+            val effManualAsk = manualAsk ||
+                (samePair?.manualAsk == true)
+            if (DownloadQueue.isQueued(
+                    OWNER, url, category, encodedOptions,
+                )
+            ) {
+                if (explicitGateOverride) {
+                    DownloadQueue.upgradeGateOverride(
+                        OWNER, url, category,
+                        encodedOptions, grantAtMs,
+                    )
+                }
+                if (effWifiOnly) {
+                    DownloadQueue.markWifiOnly(
+                        OWNER, url, category, encodedOptions,
+                    )
+                }
+                if (effAiOrigin != null) {
+                    DownloadQueue.markAiOrigin(
+                        OWNER, url, category,
+                        encodedOptions, effAiOrigin,
+                    )
+                }
+                if (effManualAsk) {
+                    DownloadQueue.markManualAsk(
+                        OWNER, url, category, encodedOptions,
+                    )
+                }
+                return@withSlotLock false to false
+            }
+            val placeholderPublished =
+                DownloadQueueGuard.queuedPlaceholderMayPublish(
+                    DownloadQueue.isBusy(OWNER),
+                )
+            if (placeholderPublished) {
+                _state.value = DownloadState.Downloading(
+                    title = context.getString(
+                        R.string.download_queued_title,
+                    ),
+                    percent = -1f,
+                    downloadedBytes = 0L,
+                    status = context.getString(
+                        R.string.download_queued_status,
+                    ),
+                )
+            }
+            val added = DownloadQueue.enqueue(
             context,
             DownloadQueue.Task(
                 owner = OWNER,
@@ -769,25 +858,30 @@ context.getString(R.string.err_not_facebook_link),
                     // queued — an unconditional Idle here was
                     // read by the queue as the RUNNING download
                     // being cancelled.
-                    if (DownloadQueueGuard.shouldResetEngineState(
-                            DownloadQueue.isBusy(OWNER),
-                        )
-                    ) {
-                        _state.value = DownloadState.Idle
-                    }
+                    WaitingSlot.publishUnlessOccupied(
+                        _state,
+                        { DownloadQueue.isBusy(OWNER) },
+                        DownloadState.Idle,
+                    )
                 },
                 url = url,
                 category = category,
                 options = encodedOptions,
                 gateOverride = explicitGateOverride,
                 gateOverrideAtMs = grantAtMs,
-                wifiOnly = wifiOnly,
+                wifiOnly = effWifiOnly,
+                aiOrigin = effAiOrigin,
+                manualAsk = effManualAsk,
             ),
-        )
-        if (!added && placeholderPublished &&
-            !DownloadQueue.isBusy(OWNER)
-        ) {
-            _state.value = DownloadState.Idle
+            )
+            added to placeholderPublished
+        } ?: return ShareDownloadOutcome.HELD_REFUSED_FULL
+        val (added, placeholderPublished) = result
+        if (!added && placeholderPublished) {
+            WaitingSlot.publishUnlessOccupied(
+                _state, { DownloadQueue.isBusy(OWNER) },
+                DownloadState.Idle,
+            )
         }
         return if (added) {
             ShareDownloadOutcome.QUEUED
@@ -797,61 +891,25 @@ context.getString(R.string.err_not_facebook_link),
     }
 
     /** Explicit override from the Wi-Fi/budget/schedule card. */
-    fun downloadNowAnyway(
-        url: String,
-        category: ContentCategory? = null,
-        options: String? = null,
-        // v4.41: waiting job's own Wi-Fi flag; the
-        // warned tap's grant exempts it while live.
-        wifiOnly: Boolean = false,
-    ) {
-        // v4.42 exact-state claim: the tap acts only
-        // on the waiting job it saw; if that job was
-        // cancelled/replaced/auto-started first, the
-        // CAS fails and nothing is Idled or started.
-        run {
-            val captured = _state.value
-            val waitingUrl = when (val s = captured) {
-                is DownloadState.QueuedForWifi -> s.url
-                is DownloadState.QueuedForBudget -> s.url
-                is DownloadState.QueuedForSchedule -> s.url
-                else -> null
-            }
-            // The held job's own snapshot wins (v3.38); the
-            // caller may also pass one explicitly.
-            val waitingOptions = options ?: when (
-                val s = captured
-            ) {
-                is DownloadState.QueuedForWifi -> s.options
-                is DownloadState.QueuedForBudget -> s.options
-                is DownloadState.QueuedForSchedule -> s.options
-                else -> null
-            }
-            // Stricter copy wins: caller or held state.
-            val waitingWifiOnly = wifiOnly || when (
-                val s = captured
-            ) {
-                is DownloadState.QueuedForWifi -> s.wifiOnly
-                is DownloadState.QueuedForBudget -> s.wifiOnly
-                is DownloadState.QueuedForSchedule -> s.wifiOnly
-                else -> false
-            }
-            if (waitingUrl != null && waitingUrl != url) return
-            if (waitingUrl == null && DownloadQueue.isBusy(OWNER)) return
-            if (waitingUrl != null &&
-                !WaitingSlot.claimForStart(_state, captured)
-            ) return
-            download(
-                url, category,
-                ignoreBudgetGate = true,
-                // Manual override beats the scheduler too.
-                ignoreScheduleGate = true,
-                ignoreWifiGate = true,
-                options = waitingOptions,
-                explicitGateOverride = true,
-                wifiOnly = waitingWifiOnly,
-            )
+    fun downloadNowAnyway(job: WaitingJobs.Job) {
+        // v4.44 exact identity (see DownloadEngine):
+        // owner + URL + category + options + gate +
+        // flags must still match the slot; mismatch
+        // is a full no-op, no mixed start, no drain.
+        if (!WaitingSlot.claimForStartJob(_state, OWNER, job)) {
+            return
         }
+        download(
+            job.url, job.category,
+            ignoreBudgetGate = true,
+            ignoreScheduleGate = true,
+            ignoreWifiGate = true,
+            options = job.options,
+            explicitGateOverride = true,
+            wifiOnly = job.wifiOnly,
+            aiOrigin = job.aiOrigin,
+            manualAsk = true,
+        )
         // Overflow links behind this job start too when
         // every gate is open now (v3.44); otherwise saved.
         drainHeldLinks()
@@ -876,6 +934,8 @@ context.getString(R.string.err_not_facebook_link),
             // v4.41: job's own Wi-Fi flag rides
             // along under the live grant.
             wifiOnly = job.wifiOnly,
+            aiOrigin = job.aiOrigin,
+            manualAsk = true,
         )
         val accepted = outcome == ShareDownloadOutcome.QUEUED
         if (accepted) downloadEngine.removeHeldLink(job)
@@ -883,7 +943,7 @@ context.getString(R.string.err_not_facebook_link),
     }
 
     /** Cancel the gate-held job, then re-check overflow. */
-    fun cancelWaiting(job: WaitingJobs.Job? = null) {
+    fun cancelWaiting(job: WaitingJobs.Job) {
         // v4.42: clear only the exact waiting job
         // observed; overflow drains only when this
         // call really freed the slot. v4.43: when the
@@ -891,11 +951,8 @@ context.getString(R.string.err_not_facebook_link),
         // category + options + gate must still match
         // the slot — a stale/double tap is a no-op and
         // never cancels the next waiting job.
-        val cancelled = if (job != null) {
-            WaitingSlot.cancelJob(_state, OWNER, job)
-        } else {
-            WaitingSlot.cancelExact(_state, _state.value)
-        }
+        // v4.44: only the exact named job cancels.
+        val cancelled = WaitingSlot.cancelJob(_state, OWNER, job)
         if (cancelled) {
             drainHeldLinks()
         }
@@ -941,24 +998,32 @@ context.getString(R.string.err_not_facebook_link),
         val waitingCategory: ContentCategory?
         val waitingOptions: String?
         val waitingWifiOnly: Boolean
+        val waitingOrigin: AiJobOrigin?
+        val waitingManualAsk: Boolean
         when (val s = captured) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
                 waitingWifiOnly = s.wifiOnly
+                waitingOrigin = s.aiOrigin
+                waitingManualAsk = s.manualAsk
             }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
                 waitingWifiOnly = s.wifiOnly
+                waitingOrigin = s.aiOrigin
+                waitingManualAsk = s.manualAsk
             }
             is DownloadState.QueuedForSchedule -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
                 waitingWifiOnly = s.wifiOnly
+                waitingOrigin = s.aiOrigin
+                waitingManualAsk = s.manualAsk
             }
             else -> {
                 drainHeldLinks()
@@ -977,6 +1042,7 @@ context.getString(R.string.err_not_facebook_link),
                     schedule.reason
                         ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                     waitingOptions, waitingWifiOnly,
+                    waitingOrigin, waitingManualAsk,
                 ),
             )
             runCatching { DownloadScheduleWork.sync(context) }
@@ -1000,6 +1066,7 @@ context.getString(R.string.err_not_facebook_link),
                     DownloadState.QueuedForBudget(
                         waitingUrl, waitingCategory,
                         waitingOptions, waitingWifiOnly,
+                        waitingOrigin, waitingManualAsk,
                     ),
                 )
             }
@@ -1019,6 +1086,8 @@ context.getString(R.string.err_not_facebook_link),
                 ignoreWifiGate = true,
                 options = waitingOptions,
                 wifiOnly = waitingWifiOnly,
+                aiOrigin = waitingOrigin,
+                manualAsk = waitingManualAsk,
             )
         }
         // Release overflow links saved behind this job (v2.95).
@@ -1073,6 +1142,8 @@ context.getString(R.string.err_not_facebook_link),
                     explicitGateOverride = carryGrant,
                     gateOverrideAtMs = held.gateOverrideAtMs,
                     wifiOnly = held.wifiOnly,
+                    aiOrigin = held.aiOrigin,
+                    manualAsk = held.manualAsk,
                 )
             } catch (e: Exception) {
                 return

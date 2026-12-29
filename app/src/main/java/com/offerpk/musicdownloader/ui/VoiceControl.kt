@@ -53,6 +53,34 @@ data class VoiceFeedback(
 )
 
 /**
+ * Exactly-once listening session (v4.44). [begin] succeeds
+ * only from idle; [end] succeeds only once per begun
+ * session. Every exit — result, error, start failure, or
+ * the button leaving composition while listening (tab
+ * switch, car exit) — goes through [end], so the caller's
+ * ducked music is restored exactly once: never stranded
+ * paused, never resumed twice by a stale callback that
+ * arrives after dispose.
+ */
+internal class VoiceListeningSession {
+    private var active = false
+
+    fun begin(): Boolean {
+        if (active) return false
+        active = true
+        return true
+    }
+
+    fun end(): Boolean {
+        if (!active) return false
+        active = false
+        return true
+    }
+
+    val isActive: Boolean get() = active
+}
+
+/**
  * Voice control button (v2.86): one big microphone target for the
  * Library and Car Mode, so play / pause / next / section /
  * favourites can be done without reading or typing — driving
@@ -86,14 +114,26 @@ fun VoiceCommandButton(
     val latestEnd by rememberUpdatedState(onListeningEnd)
 
     val recognizer = remember {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        } else {
-            null
-        }
+        // A speech service that cannot even be created
+        // reads as unavailable, never as a crash.
+        runCatching {
+            if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            } else {
+                null
+            }
+        }.getOrNull()
     }
+    val session = remember { VoiceListeningSession() }
     DisposableEffect(recognizer) {
-        onDispose { recognizer?.destroy() }
+        onDispose {
+            // Leaving while listening (v4.44): end the
+            // session exactly once so the ducked music
+            // resumes instead of staying paused with no
+            // button left to restore it.
+            if (session.end()) latestEnd(null)
+            recognizer?.destroy()
+        }
     }
 
     fun showFeedback(feedback: VoiceFeedback) {
@@ -114,6 +154,7 @@ fun VoiceCommandButton(
             showFeedback(VoiceFeedback(R.string.voice_unavailable))
             return
         }
+        if (!session.begin()) return
         listening = true
         status = VoiceFeedback(R.string.voice_listening)
         latestStart()
@@ -135,7 +176,34 @@ fun VoiceCommandButton(
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             }
-        speech.startListening(intent)
+        // A start that throws (v4.44) ends the session
+        // exactly once: feedback shown, ducked music
+        // restored, button back to idle — the same exit
+        // as a recognition error, never a stuck pause.
+        runCatching { speech.startListening(intent) }
+            .onFailure {
+                if (session.end()) {
+                    listening = false
+                    showFeedback(
+                        VoiceFeedback(R.string.voice_error_generic),
+                    )
+                    latestEnd(null)
+                }
+            }
+    }
+
+    fun stopListening() {
+        val speech = recognizer ?: return
+        runCatching { speech.stopListening() }
+            .onFailure {
+                if (session.end()) {
+                    listening = false
+                    showFeedback(
+                        VoiceFeedback(R.string.voice_error_generic),
+                    )
+                    latestEnd(null)
+                }
+            }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -166,6 +234,10 @@ fun VoiceCommandButton(
                 }
 
                 override fun onResults(results: Bundle?) {
+                    // Stale callback after dispose/failure:
+                    // the session already ended exactly
+                    // once; never resume or report twice.
+                    if (!session.end()) return
                     listening = false
                     val hypotheses = results
                         ?.getStringArrayList(
@@ -179,6 +251,7 @@ fun VoiceCommandButton(
                 }
 
                 override fun onError(error: Int) {
+                    if (!session.end()) return
                     listening = false
                     val messageRes = when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH,
@@ -207,7 +280,7 @@ fun VoiceCommandButton(
         Button(
             onClick = {
                 when {
-                    listening -> recognizer?.stopListening()
+                    listening -> stopListening()
                     ContextCompat.checkSelfPermission(
                         context,
                         Manifest.permission.RECORD_AUDIO,

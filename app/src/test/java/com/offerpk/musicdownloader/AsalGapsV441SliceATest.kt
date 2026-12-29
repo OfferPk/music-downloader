@@ -102,8 +102,8 @@ class AsalGapsV441SliceATest {
         assertTrue(main.contains("gateOverride = retryGrant"))
         // Waiting-now carries the waiting Wi-Fi flag.
         assertTrue(
-            main.split("wifiOnly = waiting.wifiOnly")
-                .size - 1 >= 3,
+            main.split("waiting.owner")
+                .size - 1 >= 2,
         )
         // Live grant only: expired retry grant is
         // false before any owner is called.

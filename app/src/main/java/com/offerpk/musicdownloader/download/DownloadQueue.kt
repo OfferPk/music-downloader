@@ -238,6 +238,31 @@ object DownloadQueue {
             this.generation == generation
     }
 
+    /**
+     * Attempt-specific history truth (v4.44): a
+     * terminal row records THIS attempt only when
+     * owner + pair + enqueue generation all match.
+     * An older attempt's row for the same pair must
+     * never hide a new attempt's failure (the old
+     * pair-only check did exactly that after an
+     * auto-retry/manual re-queue).
+     */
+    fun alreadyRecordedForAttempt(
+        rows: List<Snapshot>,
+        owner: String,
+        url: String,
+        category: ContentCategory?,
+        options: String?,
+        generation: Long,
+    ): Boolean = generation > 0L && rows.any {
+        it.owner == owner && it.url == url &&
+            it.category == category &&
+            it.options == options &&
+            it.generation == generation &&
+            it.status != JobStatus.ACTIVE &&
+            it.status != JobStatus.QUEUED
+    }
+
     /** Which kind of job the notification is showing. */
     enum class ShownKind { ACTIVE, QUEUED, RETRY_WAITING }
 
@@ -398,6 +423,11 @@ object DownloadQueue {
                 val cancelled =
                     retryCancelled.remove(pairKey(task))
                 if (retryMayRequeue(autoRetry, cancelled)) {
+                    // v4.44: the retry is a NEW attempt —
+                    // fresh generation, so a stale Cancel
+                    // tap / old history row from the failed
+                    // attempt can never act on it.
+                    task.generation = ++nextTaskGeneration
                     pending.addLast(task)
                 } else {
                     // Cancelled or toggle turned off during
@@ -1668,6 +1698,9 @@ object DownloadQueue {
                             manualAsk = task.manualAsk,
                             finishedAtMs =
                                 System.currentTimeMillis(),
+                            // v4.44: attempt identity on
+                            // the history row itself.
+                            generation = task.generation,
                         ),
                     )
                     recordFailedDroppedLocked(
@@ -1790,14 +1823,15 @@ object DownloadQueue {
                 // task already has its terminal row.
                 runCatching { task.cancelActive() }
                 synchronized(lock) {
-                    val alreadyRecorded = history.any {
-                        it.owner == task.owner &&
-                            it.url == task.url &&
-                            it.category == task.category &&
-                            it.options == task.options &&
-                            it.status != JobStatus.ACTIVE &&
-                            it.status != JobStatus.QUEUED
-                    }
+                    // v4.44: attempt-specific — an old
+                    // row for this pair does not record
+                    // this attempt's failure.
+                    val alreadyRecorded =
+                        alreadyRecordedForAttempt(
+                            history, task.owner, task.url,
+                            task.category, task.options,
+                            task.generation,
+                        )
                     if (!alreadyRecorded) {
                         history.add(
                             0,
@@ -1825,6 +1859,7 @@ object DownloadQueue {
                                 manualAsk = task.manualAsk,
                                 finishedAtMs =
                                     System.currentTimeMillis(),
+                                generation = task.generation,
                             ),
                         )
                         recordFailedDroppedLocked(

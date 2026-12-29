@@ -15,6 +15,7 @@ import android.view.View
 import android.widget.RemoteViews
 import com.offerpk.musicdownloader.MainActivity
 import com.offerpk.musicdownloader.data.AppLanguageContext
+import com.offerpk.musicdownloader.playback.EXTRA_OPEN_NOW_PLAYING
 import com.offerpk.musicdownloader.R
 import java.io.File
 
@@ -73,6 +74,21 @@ object NowPlayingWidgetBridge {
     }
 
     /**
+     * Re-render the current face even though the track state
+     * did not change (v4.44): the app language was just
+     * saved or restored, so every widget string must follow
+     * it at once instead of waiting for the next track
+     * change. The [NowPlayingWidgetPolicy.shouldUpdate]
+     * guard on ordinary publishes stays exactly as it was;
+     * this is only for the language-change moment.
+     */
+    fun forceRender(context: Context) {
+        NowPlayingWidgetProvider.renderAll(
+            context.applicationContext, state,
+        )
+    }
+
+    /**
      * Process-start stale sweep: a fresh process has no live
      * session yet, so any face the launcher still shows from a
      * previous process is stale and is cleared. If a session
@@ -99,7 +115,8 @@ object NowPlayingWidgetBridge {
  * Home-screen Now Playing widget: current track, artwork, section
  * label (Songs / Naat / Qawwali, or Podcast / Preview for streams)
  * and play-pause / next / previous for the existing session only.
- * Tapping the body opens the app; there is no queue or category
+ * Tapping the body opens Now Playing while a track is live and
+ * the app only on the empty face; there is no queue or category
  * switching here.
  */
 class NowPlayingWidgetProvider : AppWidgetProvider() {
@@ -220,13 +237,24 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 },
             )
 
-            // Body tap opens the app (navigation only, never plays).
+            // Body tap (v4.44): a live track opens Now
+            // Playing for that session; the empty face
+            // opens the app only. Navigation only either
+            // way — a body tap never starts playback.
+            // Distinct request codes, because PendingIntent
+            // identity ignores extras: the two faces must
+            // never overwrite each other's destination.
+            val opensPlayer = NowPlayingWidgetPolicy
+                .bodyOpensNowPlaying(state)
             val openApp = PendingIntent.getActivity(
                 context,
-                0,
+                if (opensPlayer) 4 else 0,
                 Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    if (opensPlayer) {
+                        putExtra(EXTRA_OPEN_NOW_PLAYING, true)
+                    }
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )

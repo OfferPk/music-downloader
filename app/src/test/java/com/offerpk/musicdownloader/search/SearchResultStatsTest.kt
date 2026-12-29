@@ -33,7 +33,10 @@ class SearchResultStatsTest {
         )
     }
 
-    @Test fun mergeFillsLikesDateAndResorts() {
+    @Test fun mergeFillsLikesDateInPlaceOrderFrozen() {
+        // v4.44: stats merge in place — the first-paint
+        // order never moves under the user's thumb, even
+        // when a fresher count would outrank the row above.
         val merged = SearchResultStats.merge(
             listOf(result("a", 100L), result("b", null)),
             mapOf(
@@ -44,13 +47,37 @@ class SearchResultStatsTest {
                 "a" to SearchResultStats.VideoStats(likeCount = 7L),
             ),
         )
-        assertEquals(listOf("b", "a"), merged.map { it.videoId })
-        assertEquals(42L, merged[0].likeCount)
-        assertEquals(1_700_000_000_000L, merged[0].uploadDateMs)
+        assertEquals(listOf("a", "b"), merged.map { it.videoId })
+        assertEquals(900L, merged[1].viewCount)
+        assertEquals(42L, merged[1].likeCount)
+        assertEquals(1_700_000_000_000L, merged[1].uploadDateMs)
         // A null fetched value never erases a known number.
-        assertEquals(100L, merged[1].viewCount)
-        assertEquals(7L, merged[1].likeCount)
-        assertNull(merged[1].uploadDateMs)
+        assertEquals(100L, merged[0].viewCount)
+        assertEquals(7L, merged[0].likeCount)
+        assertNull(merged[0].uploadDateMs)
+    }
+
+    @Test fun frozenOrderAppliesToFreshObjectsOnly() {
+        val fresh = listOf(
+            result("b", 900L), result("a", 100L),
+        )
+        val frozen = SearchResultStats.applyFrozenOrder(
+            listOf("a", "b"), fresh,
+        )
+        assertEquals(listOf("a", "b"), frozen!!.map { it.videoId })
+        assertEquals(900L, frozen[1].viewCount)
+        // Different membership is a different list: null,
+        // so the caller sorts it as new.
+        assertNull(
+            SearchResultStats.applyFrozenOrder(
+                listOf("a", "c"), fresh,
+            ),
+        )
+        assertNull(
+            SearchResultStats.applyFrozenOrder(
+                listOf("a"), fresh,
+            ),
+        )
     }
 
     @Test fun parseStatsLineRealAndMissingValues() {

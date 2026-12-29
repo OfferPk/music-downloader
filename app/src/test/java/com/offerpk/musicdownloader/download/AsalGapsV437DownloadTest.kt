@@ -461,7 +461,7 @@ class AsalGapsV437DownloadTest {
     fun heldBulkCancelHeldOnlyWithConfirm() {
         val engine = mainSource("download/DownloadEngine.kt")
         val body = engine.substringAfter("fun cancelAllHeldLinks()")
-            .substringBefore("    /**\n     * Eject-to-held")
+            .substringBefore("    /** Spend marks")
         assertTrue(body.contains("settings.heldDownloads = \"\""))
         assertFalse(body.contains("DownloadQueue.cancel"))
         assertFalse(body.contains("_state.value"))

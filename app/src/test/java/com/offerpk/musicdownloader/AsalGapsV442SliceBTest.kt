@@ -217,9 +217,12 @@ class AsalGapsV442SliceBTest {
             3,
             src.split("operationMutex.withLock").size - 1,
         )
+        // v4.44: exportJson delegates to the result
+        // form, which takes the one lock.
         assertTrue(
             src.contains(
-                "suspend fun exportJson(): String =\n" +
+                "suspend fun exportJsonWithResult()" +
+                    ": BackupExportResult =\n" +
                     "        operationMutex.withLock",
             ),
         )
