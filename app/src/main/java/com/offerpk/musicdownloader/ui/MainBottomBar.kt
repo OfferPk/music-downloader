@@ -79,6 +79,13 @@ fun MainBottomBar(
     // display-only; defaults keep older call sites working.
     sleepRemainingMs: Long? = null,
     sleepEndOfTrack: Boolean = false,
+    // v4.36 buffering + transport + AI-tag truth,
+    // forwarded to the mini player unchanged.
+    isBuffering: Boolean = false,
+    hasNext: Boolean = true,
+    previousEnabled: Boolean = true,
+    previousRestarts: Boolean = false,
+    isAiDownload: Boolean = false,
 ) {
     Column {
         if (currentSong != null) {
@@ -93,6 +100,11 @@ fun MainBottomBar(
                 onPrevious = onPrevious,
                 sleepRemainingMs = sleepRemainingMs,
                 sleepEndOfTrack = sleepEndOfTrack,
+                isBuffering = isBuffering,
+                hasNext = hasNext,
+                previousEnabled = previousEnabled,
+                previousRestarts = previousRestarts,
+                isAiDownload = isAiDownload,
             )
         }
         // v2.66: label size follows the window (8sp on a 360dp

@@ -138,6 +138,13 @@ object DownloadQueue {
         /** v4.32: explicit grant, for mirror + retry. */
         val gateOverride: Boolean = false,
         val gateOverrideAtMs: Long = 0L,
+        /**
+         * v4.36: this QUEUED card is really an
+         * auto-retry backoff wait, not a place in
+         * line — move-to-front must not offer itself
+         * on it, and its label can say so honestly.
+         */
+        val retryWaiting: Boolean = false,
     )
 
     /** Which kind of job the notification is showing. */
@@ -551,6 +558,47 @@ object DownloadQueue {
         removed?.let { runCatching { it.onRemovedFromQueue() } }
         publishStatus()
         return removed != null
+    }
+
+    /**
+     * Move one queued job to the front of the line
+     * (v4.36, queue screen): pair-exact — the Naat
+     * card never moves the Songs variant of the same
+     * link — and pending only. A job in auto-retry
+     * backoff is NOT in line (its wait is a timer,
+     * not a place), so it cannot move and returns
+     * false; the running download is never touched
+     * or interrupted, the moved job simply starts
+     * next when its engine is free and its gates
+     * pass at start time exactly as before. Already
+     * at the front is a true no-op.
+     */
+    fun moveQueuedToFront(
+        owner: String,
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ): Boolean {
+        val moved = synchronized(lock) {
+            val index = pending.indexOfFirst {
+                it.owner == owner && it.url == url &&
+                    it.category == category &&
+                    it.options == options
+            }
+            when {
+                index < 0 -> false
+                index == 0 -> true
+                else -> {
+                    pending.addFirst(pending.removeAt(index))
+                    true
+                }
+            }
+        }
+        if (moved) {
+            publishStatus()
+            refreshWorkers()
+        }
+        return moved
     }
 
     /**
@@ -1280,6 +1328,7 @@ object DownloadQueue {
                     it.owner, it.label, it.url, JobStatus.QUEUED,
                     DownloadState.Idle, it.category, it.options,
                     it.gateOverride, it.gateOverrideAtMs,
+                    retryWaiting = true,
                 )
             } + history.toList()
             // Null only when truly idle (v2.96): a job in

@@ -196,14 +196,20 @@ class PodcastViewModel(
      * A good link checks only itself at once (baseline seed),
      * never every other subscription again.
      */
-    fun subscribe(rawUrl: String): Boolean {
-        val ok = PodcastSubscriptionManager.subscribe(rawUrl)
-        if (ok) {
+    fun subscribe(
+        rawUrl: String,
+    ): PodcastSubscribeOutcome {
+        val outcome = PodcastSubscriptionManager
+            .subscribeOutcome(rawUrl)
+        if (outcome == PodcastSubscribeOutcome.ADDED ||
+            outcome ==
+            PodcastSubscribeOutcome.ALREADY_SUBSCRIBED
+        ) {
             PodcastSubscriptionPlanner
                 .normalizeSubscriptionUrl(rawUrl)
                 ?.let { checkSubscriptionNow(it) }
         }
-        return ok
+        return outcome
     }
 
     fun unsubscribe(url: String) =

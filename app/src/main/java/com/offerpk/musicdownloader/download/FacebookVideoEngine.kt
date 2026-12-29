@@ -566,7 +566,7 @@ context.getString(R.string.err_not_facebook_link),
                 } else {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions)
+                    downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE)
                 }
                 watchForBudgetRelease()
                 runCatching {
@@ -598,7 +598,7 @@ context.getString(R.string.err_not_facebook_link),
                     url, category, encodedOptions,
                 )
             } else {
-                downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions)
+                downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI)
             }
             watchForBudgetRelease()
             return if (held) {
@@ -622,7 +622,7 @@ context.getString(R.string.err_not_facebook_link),
                     url, category, encodedOptions,
                 )
             } else {
-                downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions)
+                downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET)
             }
             watchForBudgetRelease()
             return if (held) {

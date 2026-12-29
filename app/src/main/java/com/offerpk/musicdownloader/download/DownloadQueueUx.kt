@@ -27,7 +27,33 @@ object DownloadQueueUx {
         /** v4.32: explicit gate-bypass grant, if any. */
         val gateOverride: Boolean = false,
         val gateOverrideAtMs: Long = 0L,
+        /** v4.36: QUEUED card that is really backoff. */
+        val retryWaiting: Boolean = false,
     )
+
+    /**
+     * Move-to-front eligibility (v4.36): only a job
+     * really in line — QUEUED and not in auto-retry
+     * backoff — may move, and only its exact pair
+     * (owner+url+category+options) counts. An active,
+     * failed or backoff card, or the other variant
+     * of the same link, is never the target.
+     */
+    fun canMoveToFront(job: Job): Boolean =
+        job.status == DownloadQueue.JobStatus.QUEUED &&
+            !job.retryWaiting
+
+    fun moveToFrontTarget(
+        jobs: List<Job>,
+        owner: String,
+        url: String,
+        category: ContentCategory?,
+        options: String?,
+    ): Job? = jobs.firstOrNull {
+        canMoveToFront(it) &&
+            it.owner == owner && it.url == url &&
+            it.category == category && it.options == options
+    }
 
     data class Summary(
         val activeCount: Int,
@@ -213,6 +239,33 @@ object DownloadQueueUx {
     // empty). The legacy "owner|url" line still decodes, so an
     // upgrade never loses a queued job saved by an older version.
 
+    /**
+     * Why a held link is waiting (v4.36), for the
+     * queue card's reason line. Null on a job saved
+     * behind a running/held job with no gate of its
+     * own, and on every line saved before v4.36 —
+     * the card then says only that it is saved and
+     * waiting, never an invented reason.
+     */
+    enum class HeldGate {
+        WIFI, BUDGET, SCHEDULE;
+
+        companion object {
+            /** Gate truth from the shared evaluator. */
+            fun fromBlock(
+                block: DownloadGatePolicy.Block,
+            ): HeldGate = when (block) {
+                DownloadGatePolicy.Block.WIFI -> WIFI
+                DownloadGatePolicy.Block.BUDGET -> BUDGET
+                DownloadGatePolicy.Block.SCHEDULE -> SCHEDULE
+            }
+
+            /** Unknown token reads as no reason, kept. */
+            fun parse(token: String): HeldGate? =
+                entries.firstOrNull { it.name == token }
+        }
+    }
+
     data class PendingJob(
         val owner: String,
         val url: String,
@@ -232,6 +285,17 @@ object DownloadQueueUx {
         val gateOverride: Boolean = false,
         /** When the explicit grant was made (epoch ms). */
         val gateOverrideAtMs: Long = 0L,
+        /**
+         * v4.36 held reason + since-when, optional:
+         * set when a park/submit save knows the gate
+         * that held this link. Display truth only —
+         * gates re-evaluate at drain/start exactly as
+         * before, and an old line without them still
+         * decodes and drains unchanged.
+         */
+        val heldGate: HeldGate? = null,
+        /** When this link was first held (epoch ms). */
+        val heldAtMs: Long = 0L,
     )
 
     /** Explicit grants live 48 hours, then gates apply. */
@@ -300,6 +364,18 @@ object DownloadQueueUx {
             a.gateOverride -> a
             else -> b
         }
+        // v4.36 held truth merge: the earliest known
+        // held-since wins (a re-save must not reset
+        // the waiting age), and its gate wins with
+        // it; a copy with no timestamp never erases
+        // a known reason.
+        val held = when {
+            a.heldAtMs > 0L && b.heldAtMs > 0L ->
+                if (a.heldAtMs <= b.heldAtMs) a else b
+            a.heldAtMs > 0L -> a
+            b.heldAtMs > 0L -> b
+            else -> null
+        }
         return PendingJob(
             owner = a.owner,
             url = a.url,
@@ -307,7 +383,71 @@ object DownloadQueueUx {
             options = a.options ?: b.options,
             gateOverride = grant.gateOverride,
             gateOverrideAtMs = grant.gateOverrideAtMs,
+            heldGate = held?.heldGate
+                ?: a.heldGate ?: b.heldGate,
+            heldAtMs = held?.heldAtMs ?: 0L,
         )
+    }
+
+    /**
+     * Stamp a park/submit save with its held reason
+     * (v4.36). An already-stamped job keeps its
+     * first held-since (age truth); the gate updates
+     * to the latest known blocker. A non-positive
+     * [atMs] stamps nothing.
+     */
+    fun withHeldReason(
+        job: PendingJob,
+        gate: HeldGate?,
+        atMs: Long,
+    ): PendingJob = job.copy(
+        heldGate = gate ?: job.heldGate,
+        heldAtMs = when {
+            job.heldAtMs > 0L -> job.heldAtMs
+            atMs > 0L -> atMs
+            else -> 0L
+        },
+    )
+
+    /** How long a held link has waited, display only. */
+    sealed interface HeldAge {
+        data object JustNow : HeldAge
+        data class Minutes(val minutes: Long) : HeldAge
+        data class HoursMinutes(
+            val hours: Long,
+            val minutes: Long,
+        ) : HeldAge
+        data class DaysHours(
+            val days: Long,
+            val hours: Long,
+        ) : HeldAge
+    }
+
+    /**
+     * Waiting age for the held card (v4.36): how
+     * long it has waited so far, never an ETA or a
+     * promise of when it will start. Null when the
+     * held-since is unknown (pre-v4.36 line) or
+     * future-dated beyond a small clock skew — the
+     * card then shows the reason alone.
+     */
+    fun heldAge(nowMs: Long, heldAtMs: Long): HeldAge? {
+        if (heldAtMs <= 0L) return null
+        val ageMs = nowMs - heldAtMs
+        if (ageMs < -5L * 60L * 1000L) return null
+        val minutes = (ageMs.coerceAtLeast(0L) / 60_000L)
+        return when {
+            minutes < 1L -> HeldAge.JustNow
+            minutes < 60L -> HeldAge.Minutes(minutes)
+            minutes < 24L * 60L -> HeldAge.HoursMinutes(
+                hours = minutes / 60L,
+                minutes = minutes % 60L,
+            )
+            else -> HeldAge.DaysHours(
+                days = minutes / (24L * 60L),
+                hours = (minutes % (24L * 60L)) / 60L,
+            )
+        }
     }
 
     /**
@@ -368,6 +508,20 @@ object DownloadQueueUx {
                     '\n' !in it && '\r' !in it
             }
         return when {
+            job.heldGate != null || job.heldAtMs > 0L ->
+                // v4.36 v4 pending line: v3 fields plus
+                // held gate + held-since; url stays
+                // last so pipes in it survive. A job
+                // with no held truth keeps its exact
+                // v3/v2/plain line below, byte-identical.
+                "v4|${job.owner}|" +
+                    "${job.category?.name.orEmpty()}|" +
+                    "${options.orEmpty()}|" +
+                    "${if (job.gateOverride) 1 else 0}|" +
+                    "${job.gateOverrideAtMs}|" +
+                    "${job.heldGate?.name.orEmpty()}|" +
+                    "${job.heldAtMs.coerceAtLeast(0L)}|" +
+                    job.url
             job.gateOverride ->
                 // v4.32 v3 pending line carries the
                 // explicit grant + its timestamp; the
@@ -446,6 +600,43 @@ object DownloadQueueUx {
 
     fun decodePending(saved: String): List<PendingJob> {
         val decoded = saved.lineSequence().mapNotNull { line ->
+            if (line.startsWith("v4|")) {
+                // v4.36 pending v4: owner|cat|options|
+                // grant|grantAtMs|heldGate|heldAtMs|url
+                // (url last). Category fails closed as
+                // in v3; an unknown held-gate token or
+                // a bad held-since only loses the
+                // display reason — the job itself is
+                // never dropped for display metadata.
+                val p = line.split("|", limit = 9)
+                if (p.size < 9 || p[1].isBlank() ||
+                    p[8].isBlank() ||
+                    (p[2].isNotBlank() &&
+                        ContentCategory.entries.none {
+                            it.name == p[2]
+                        })
+                ) {
+                    return@mapNotNull null
+                }
+                val grant = p[4] == "1"
+                return@mapNotNull PendingJob(
+                    owner = p[1],
+                    url = p[8],
+                    category = ContentCategory.entries
+                        .firstOrNull { it.name == p[2] },
+                    options = p[3].takeIf { it.isNotBlank() },
+                    gateOverride = grant,
+                    gateOverrideAtMs = if (grant) {
+                        p[5].toLongOrNull()
+                            ?.takeIf { it > 0L } ?: 0L
+                    } else {
+                        0L
+                    },
+                    heldGate = HeldGate.parse(p[6]),
+                    heldAtMs = p[7].toLongOrNull()
+                        ?.takeIf { it > 0L } ?: 0L,
+                )
+            }
             if (line.startsWith("v3|")) {
                 // v4.32 pending v3: owner|cat|options|
                 // grant|grantAtMs|url (url last). Legacy
@@ -593,9 +784,22 @@ object DownloadQueueUx {
     // line format as pending) and drained through the engine
     // when its gates open, or restored on next launch.
 
-    /** Saved held lines with [job] added; pair variants stay. */
-    fun addHeld(saved: String, job: PendingJob): String =
-        encodeHeld(decodePending(saved) + job)
+    /**
+     * Saved held lines with [job] added; pair variants
+     * stay. The save stamps held-since (v4.36) so the
+     * card can show the waiting age even when the
+     * caller does not know a gate; a job already
+     * stamped — or already saved — keeps its first
+     * held-since through the merge, never reset.
+     */
+    fun addHeld(
+        saved: String,
+        job: PendingJob,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String = encodeHeld(
+        decodePending(saved) +
+            withHeldReason(job, job.heldGate, nowMs),
+    )
 
     /**
      * Saved held lines with exactly [job]'s pair removed

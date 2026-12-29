@@ -215,6 +215,9 @@ fun PodcastScreen(
     }
     var subscriptionUrl by rememberSaveable { mutableStateOf("") }
     var subscriptionBadLink by remember { mutableStateOf(false) }
+    var subscriptionCapReached by remember {
+        mutableStateOf(false)
+    }
     var cleanupConfirm by remember { mutableStateOf(false) }
     var unsubscribeConfirmUrl by remember { mutableStateOf<String?>(null) }
 
@@ -849,6 +852,7 @@ fun PodcastScreen(
             onValueChange = {
                 subscriptionUrl = it
                 subscriptionBadLink = false
+                subscriptionCapReached = false
             },
             label = { Text(stringResource(R.string.pc_subs_hint)) },
             singleLine = true,
@@ -860,11 +864,23 @@ fun PodcastScreen(
         ) {
             Button(
                 onClick = {
-                    if (viewModel.subscribe(subscriptionUrl)) {
-                        // subscribe() checks only the new one.
-                        subscriptionUrl = ""
-                    } else {
-                        subscriptionBadLink = true
+                    when (viewModel.subscribe(subscriptionUrl)) {
+                        com.offerpk.musicdownloader.download
+                            .PodcastSubscribeOutcome.ADDED,
+                        com.offerpk.musicdownloader.download
+                            .PodcastSubscribeOutcome
+                            .ALREADY_SUBSCRIBED -> {
+                            // subscribe() checks only the new one.
+                            subscriptionUrl = ""
+                        }
+                        com.offerpk.musicdownloader.download
+                            .PodcastSubscribeOutcome
+                            .CAP_REACHED ->
+                            subscriptionCapReached = true
+                        com.offerpk.musicdownloader.download
+                            .PodcastSubscribeOutcome
+                            .INVALID_LINK ->
+                            subscriptionBadLink = true
                     }
                 },
                 enabled = subscriptionUrl.isNotBlank(),
@@ -888,6 +904,15 @@ fun PodcastScreen(
                     ),
                 )
             }
+        }
+        if (subscriptionCapReached) {
+            Text(
+                text = stringResource(
+                    R.string.pc_subs_cap_reached,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
         if (subscriptionBadLink) {
             Text(

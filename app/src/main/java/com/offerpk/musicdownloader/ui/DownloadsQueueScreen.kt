@@ -86,6 +86,11 @@ fun DownloadsQueueScreen(
     onPodcastDownloadNowAnyway: (String) -> Unit = {},
     onPodcastCancel: (String) -> Unit = {},
     onPodcastRetry: (String) -> Unit = {},
+    // Cap-held cancel clears only the marker (v4.36);
+    // failed dismiss keeps the partial file, one or all.
+    onPodcastCancelCapHeld: (String) -> Unit = {},
+    onPodcastDismissFailed: (String) -> Unit = {},
+    onPodcastDismissAllFailed: () -> Unit = {},
     // Subscription check truth (v3.46): counts + next check,
     // with a manual check from here too.
     subscriptionSummary: PodcastSubscriptionPlanner.CheckSummary =
@@ -126,6 +131,7 @@ fun DownloadsQueueScreen(
             downloadedBytes = downloading?.downloadedBytes ?: 0L,
             gateOverride = job.gateOverride,
             gateOverrideAtMs = job.gateOverrideAtMs,
+            retryWaiting = job.retryWaiting,
         )
     }
     val summary = DownloadQueueUx.summarize(jobs)
@@ -476,6 +482,22 @@ fun DownloadsQueueScreen(
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
+                            // Cap-held is inside waiting
+                            // (v4.36); name its share so the
+                            // waiting count never hides it.
+                            if (podcastCounts.capHeld > 0) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .downloads_podcast_cap_held_count,
+                                        podcastCounts.capHeld,
+                                    ),
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         val estimated = summary.estimatedTotalBytes
                         if (estimated != null) {
@@ -755,6 +777,70 @@ fun DownloadsQueueScreen(
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                        // Held reason + waiting age (v4.36):
+                        // why it waits and how long so far.
+                        // No ETA is promised — gates open
+                        // when they open. An old saved line
+                        // with no reason/age shows neither,
+                        // never an invented one.
+                        val heldReason = held.heldGate?.let { gate ->
+                            stringResource(
+                                when (gate) {
+                                    DownloadQueueUx.HeldGate.WIFI ->
+                                        R.string
+                                            .downloads_held_reason_wifi
+                                    DownloadQueueUx.HeldGate.BUDGET ->
+                                        R.string
+                                            .downloads_held_reason_budget
+                                    DownloadQueueUx.HeldGate.SCHEDULE ->
+                                        R.string
+                                            .downloads_held_reason_schedule
+                                },
+                            )
+                        }
+                        val heldAgeText = DownloadQueueUx.heldAge(
+                            System.currentTimeMillis(),
+                            held.heldAtMs,
+                        )?.let { age ->
+                            when (age) {
+                                DownloadQueueUx.HeldAge.JustNow ->
+                                    stringResource(
+                                        R.string
+                                            .downloads_held_age_just_now,
+                                    )
+                                is DownloadQueueUx.HeldAge.Minutes ->
+                                    stringResource(
+                                        R.string
+                                            .downloads_held_age_minutes,
+                                        age.minutes,
+                                    )
+                                is DownloadQueueUx.HeldAge
+                                    .HoursMinutes ->
+                                    stringResource(
+                                        R.string
+                                            .downloads_held_age_hours_minutes,
+                                        age.hours, age.minutes,
+                                    )
+                                is DownloadQueueUx.HeldAge.DaysHours ->
+                                    stringResource(
+                                        R.string
+                                            .downloads_held_age_days_hours,
+                                        age.days, age.hours,
+                                    )
+                            }
+                        }
+                        val heldReasonAge = listOfNotNull(
+                            heldReason, heldAgeText,
+                        ).joinToString(" · ")
+                        if (heldReasonAge.isNotEmpty()) {
+                            Text(
+                                heldReasonAge,
+                                style = MaterialTheme
+                                    .typography.bodySmall,
+                                color = MaterialTheme
+                                    .colorScheme.onSurfaceVariant,
+                            )
+                        }
                         FlowRow(
                             horizontalArrangement =
                                 Arrangement.spacedBy(8.dp),
@@ -792,11 +878,32 @@ fun DownloadsQueueScreen(
         // budget rules are never bypassed from here.
         if (podcastJobs.isNotEmpty()) {
             item {
-                Text(
-                    stringResource(R.string.downloads_podcast_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.semantics { heading() },
-                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.downloads_podcast_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    // Dismiss every failed podcast card at
+                    // once (v4.36); each episode returns to
+                    // not-downloaded and its partial file
+                    // stays for a later resume.
+                    if (podcastCounts.failed > 1) {
+                        OutlinedButton(
+                            onClick = onPodcastDismissAllFailed,
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .downloads_podcast_dismiss_all_failed,
+                                    podcastCounts.failed,
+                                ),
+                            )
+                        }
+                    }
+                }
             }
         }
         podcastJobs.forEach { job ->
@@ -854,6 +961,10 @@ fun DownloadsQueueScreen(
                                 PodcastQueueJobs.Kind.WAITING_SCHEDULE ->
                                     stringResource(
                                         R.string.pc_status_waiting_schedule,
+                                    )
+                                PodcastQueueJobs.Kind.CAP_HELD ->
+                                    stringResource(
+                                        R.string.podcast_cap_held,
                                     )
                                 PodcastQueueJobs.Kind.FAILED ->
                                     stringResource(
@@ -916,6 +1027,9 @@ fun DownloadsQueueScreen(
                                     R.string
                                         .downloads_podcast_schedule_body
                                 }
+                            PodcastQueueJobs.Kind.CAP_HELD ->
+                                R.string
+                                    .downloads_podcast_cap_held_body
                             PodcastQueueJobs.Kind.FAILED ->
                                 R.string.downloads_podcast_failed_body
                             PodcastQueueJobs.Kind.DOWNLOADING -> null
@@ -970,7 +1084,20 @@ fun DownloadsQueueScreen(
                                     )
                                 }
                             }
-                            if (job.canCancel) {
+                            if (job.cancelClearsMarkerOnly) {
+                                // Cap-held: clears only the
+                                // auto marker, episode stays.
+                                OutlinedButton(onClick = {
+                                    onPodcastCancelCapHeld(job.id)
+                                }) {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .downloads_podcast_cap_held_cancel,
+                                        ),
+                                    )
+                                }
+                            } else if (job.canCancel) {
                                 OutlinedButton(onClick = {
                                     onPodcastCancel(job.id)
                                 }) {
@@ -981,11 +1108,9 @@ fun DownloadsQueueScreen(
                                     )
                                 }
                             }
-                            if (job.kind ==
-                                PodcastQueueJobs.Kind.FAILED
-                            ) {
+                            if (job.canDismissFailed) {
                                 OutlinedButton(onClick = {
-                                    onPodcastCancel(job.id)
+                                    onPodcastDismissFailed(job.id)
                                 }) {
                                     Text(
                                         stringResource(
@@ -1184,14 +1309,53 @@ fun DownloadsQueueScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            // Backoff truth (v4.36): this card
+                            // is waiting out a retry timer, not
+                            // holding a place in line.
+                            if (job.retryWaiting) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .downloads_retry_waiting,
+                                    ),
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            // Move to front (v4.36): pair-exact,
+                            // in-line jobs only — a retry-backoff
+                            // card has no place to move from.
+                            if (job.status ==
+                                DownloadQueue.JobStatus.QUEUED &&
+                                !job.retryWaiting
+                            ) {
+                                OutlinedButton(onClick = {
+                                    DownloadQueue.moveQueuedToFront(
+                                        job.owner, job.url,
+                                        job.category, job.options,
+                                    )
+                                }) {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .downloads_move_to_front,
+                                        ),
+                                    )
+                                }
+                            }
                             if (job.status == DownloadQueue.JobStatus.ACTIVE ||
                                 job.status == DownloadQueue.JobStatus.QUEUED
                             ) {
+                                // Label truth (v4.36): this tap
+                                // cancels; nothing here pauses,
+                                // so the button says only Cancel.
                                 OutlinedButton(onClick = {
                                     if (job.status == DownloadQueue.JobStatus.QUEUED) {
                                         DownloadQueue.removeQueued(
@@ -1201,7 +1365,7 @@ fun DownloadsQueueScreen(
                                     } else {
                                         onCancelOwner(job.owner)
                                     }
-                                }) { Text(stringResource(R.string.downloads_pause_cancel)) }
+                                }) { Text(stringResource(R.string.library_cancel)) }
                             }
                             if (job.status ==
                                 DownloadQueue.JobStatus.CANCELLED

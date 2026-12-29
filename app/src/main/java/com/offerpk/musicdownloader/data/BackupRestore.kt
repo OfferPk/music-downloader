@@ -82,6 +82,29 @@ data class BackupPreview(
     val smartPlaylistsOverflow: Int = 0,
     /** v4.27 podcast subscriptions over cap on restore. */
     val podcastSubscriptionsOverflow: Int = 0,
+    /**
+     * v4.36: fill-only song/playlist details the import
+     * would restore (duration, quality, album/year/genre,
+     * title/uploader blanks, cover relink, play stats, AI
+     * tag, skip range, boost, earlier date-added, DJ
+     * measurement, favourited-at), counted with the exact
+     * import policies — a restore that only fills details
+     * is not "changes nothing".
+     */
+    val metadataToRestore: Int = 0,
+    /** Missing songs carrying lyrics, waiting for re-import. */
+    val lyricsForMissingSongs: Int = 0,
+    /** Missing songs carrying bookmarks, waiting likewise. */
+    val bookmarksForMissingSongs: Int = 0,
+    /**
+     * v4.36: automatic backup will be ON after this restore
+     * (the backup's frequency, or this phone's when the
+     * backup says nothing). The folder itself never travels
+     * in a backup, so the UI pairs this with the phone's
+     * folder/permission state and says plainly when a folder
+     * still needs choosing on this phone.
+     */
+    val autoBackupOnAfterRestore: Boolean = false,
 ) {
     /** True when confirming would change nothing on this phone. */
     val changesNothing: Boolean
@@ -89,7 +112,8 @@ data class BackupPreview(
             lyricsToRestore == 0 && bookmarksToAdd == 0 &&
             librariesToCreate == 0 && linksToAdd == 0 &&
             settingsThatWillChange == 0 &&
-            podcastSubscriptionsToAdd == 0
+            podcastSubscriptionsToAdd == 0 &&
+            metadataToRestore == 0
 }
 
 /** The song fields a restore can touch, before and after. */
@@ -114,6 +138,22 @@ data class SongRestoreState(
     val boostSpeakerDb: Float? = null,
     val boostHeadphoneDb: Float? = null,
     val boostCarDb: Float? = null,
+    /**
+     * v4.36: the restore also touches the AI-download tag,
+     * the original date-added and the Auto-DJ measurement;
+     * without these in the journal, undo silently left all
+     * three behind. Defaults keep old journals readable:
+     * absent reads as untagged / unknown / unmeasured on
+     * both sides, so no phantom put-back is invented.
+     */
+    val isAiDownload: Boolean = false,
+    val dateAdded: Long = 0L,
+    val djBpm: Float? = null,
+    val djEnergy: Float? = null,
+    val djConfidence: Float? = null,
+    val djAnalyzedAt: Long? = null,
+    val djFileSize: Long? = null,
+    val djFileModifiedAt: Long? = null,
 ) {
     companion object {
         fun of(song: Song): SongRestoreState = SongRestoreState(
@@ -137,6 +177,14 @@ data class SongRestoreState(
             boostSpeakerDb = song.boostSpeakerDb,
             boostHeadphoneDb = song.boostHeadphoneDb,
             boostCarDb = song.boostCarDb,
+            isAiDownload = song.isAiDownload,
+            dateAdded = song.dateAdded,
+            djBpm = song.djBpm,
+            djEnergy = song.djEnergy,
+            djConfidence = song.djConfidence,
+            djAnalyzedAt = song.djAnalyzedAt,
+            djFileSize = song.djFileSize,
+            djFileModifiedAt = song.djFileModifiedAt,
         )
     }
 }
@@ -146,6 +194,83 @@ data class SongUndoEntry(
     val before: SongRestoreState,
     val after: SongRestoreState,
 )
+
+/**
+ * One guarded undo put-back decision (v4.36): apply only
+ * while the row still holds exactly what the restore
+ * applied; when the user changed it since, keep theirs and
+ * count it kept — undo never stomps a newer choice.
+ */
+data class GuardedPutBack(
+    val apply: Boolean,
+    val kept: Boolean,
+)
+
+fun guardedPutBack(
+    changed: Boolean,
+    stillApplied: Boolean,
+): GuardedPutBack = GuardedPutBack(
+    apply = changed && stillApplied,
+    kept = changed && !stillApplied,
+)
+
+/** AI-tag put-back: only the tag the restore itself set. */
+fun aiTagPutBack(
+    before: SongRestoreState,
+    after: SongRestoreState,
+    now: SongRestoreState,
+): GuardedPutBack = guardedPutBack(
+    changed = before.isAiDownload != after.isAiDownload,
+    stillApplied = now.isAiDownload == after.isAiDownload,
+)
+
+/** Date-added put-back: the earlier time the restore set. */
+fun dateAddedPutBack(
+    before: SongRestoreState,
+    after: SongRestoreState,
+    now: SongRestoreState,
+): GuardedPutBack = guardedPutBack(
+    changed = before.dateAdded != after.dateAdded &&
+        before.dateAdded > 0L,
+    stillApplied = now.dateAdded == after.dateAdded,
+)
+
+/**
+ * DJ measurement put-back as one unit (all six columns):
+ * a re-measurement since the restore is the user's newer
+ * truth and stays, counted kept.
+ */
+fun djPutBack(
+    before: SongRestoreState,
+    after: SongRestoreState,
+    now: SongRestoreState,
+): GuardedPutBack {
+    fun dj(state: SongRestoreState) = listOf<Any?>(
+        state.djBpm, state.djEnergy, state.djConfidence,
+        state.djAnalyzedAt, state.djFileSize,
+        state.djFileModifiedAt,
+    )
+    return guardedPutBack(
+        changed = dj(before) != dj(after),
+        stillApplied = dj(now) == dj(after),
+    )
+}
+
+/**
+ * v4.36: automatic backup is on but cannot run on this
+ * phone yet — no folder chosen, or the chosen folder's
+ * permission was lost. The folder never travels in a
+ * backup, so a restored frequency alone must never read
+ * as "automatic backup is working".
+ */
+fun autoBackupFolderPending(
+    frequency: String?,
+    folderUri: String?,
+    permissionLost: Boolean,
+): Boolean =
+    (frequency == AutoBackupFrequency.DAILY.name ||
+        frequency == AutoBackupFrequency.WEEKLY.name) &&
+        (folderUri.isNullOrBlank() || permissionLost)
 
 /** One lyrics row the restore changed (before may be absent). */
 data class LyricsUndoEntry(
@@ -196,6 +321,12 @@ data class UndoResult(
     val settingsRestored: Int,
     /** Changes left alone because the user changed them since. */
     val keptNewerChanges: Int,
+    /**
+     * v4.36: custom covers actually unlinked by the undo
+     * (song covers + playlist covers). Previously this
+     * put-back happened silently and was counted nowhere.
+     */
+    val artworkRestored: Int = 0,
 )
 
 /**
@@ -300,6 +431,14 @@ fun backupSettingsFields(
     // absent (null) never counts and never applies.
     "appLanguage" to settings.appLanguage,
     "librarySortName" to settings.librarySortName,
+    // v4.36: lyrics size/TalkBack, sleep dim and podcast
+    // speed travel too; absent (null) never counts and
+    // never applies, so an older backup leaves this
+    // phone's choices exactly as they are.
+    "lyricsFontSizeSp" to settings.lyricsFontSizeSp,
+    "lyricsTalkBackAnnounce" to settings.lyricsTalkBackAnnounce,
+    "sleepDimEnabled" to settings.sleepDimEnabled,
+    "podcastSpeed" to settings.podcastSpeed,
 )
 
 /** How many fields [backup] carries that differ from [current]. */
@@ -599,6 +738,23 @@ object RestoreUndoJournalCodec {
         state.boostSpeakerDb?.let { obj.put("boostSpeakerDb", it.toDouble()) }
         state.boostHeadphoneDb?.let { obj.put("boostHeadphoneDb", it.toDouble()) }
         state.boostCarDb?.let { obj.put("boostCarDb", it.toDouble()) }
+        // v4.36: AI tag / date-added / DJ unit. Written only
+        // when set, so an old app reading this journal sees
+        // exactly the fields it already knows.
+        if (state.isAiDownload) obj.put("isAiDownload", true)
+        if (state.dateAdded > 0L) {
+            obj.put("dateAdded", state.dateAdded)
+        }
+        state.djBpm?.let { obj.put("djBpm", it.toDouble()) }
+        state.djEnergy?.let { obj.put("djEnergy", it.toDouble()) }
+        state.djConfidence?.let {
+            obj.put("djConfidence", it.toDouble())
+        }
+        state.djAnalyzedAt?.let { obj.put("djAnalyzedAt", it) }
+        state.djFileSize?.let { obj.put("djFileSize", it) }
+        state.djFileModifiedAt?.let {
+            obj.put("djFileModifiedAt", it)
+        }
         return obj
     }
 
@@ -644,6 +800,24 @@ object RestoreUndoJournalCodec {
             boostSpeakerDb = (obj.opt("boostSpeakerDb") as? Number)?.toFloat(),
             boostHeadphoneDb = (obj.opt("boostHeadphoneDb") as? Number)?.toFloat(),
             boostCarDb = (obj.opt("boostCarDb") as? Number)?.toFloat(),
+            // v4.36: absent in older journals = untagged /
+            // unknown / unmeasured on both sides, so undo
+            // invents no put-back for them.
+            isAiDownload = obj.optBoolean("isAiDownload", false),
+            dateAdded = obj.optLong("dateAdded", 0L)
+                .coerceAtLeast(0L),
+            djBpm = (obj.opt("djBpm") as? Number)?.toFloat()
+                ?.takeIf { it.isFinite() },
+            djEnergy = (obj.opt("djEnergy") as? Number)?.toFloat()
+                ?.takeIf { it.isFinite() },
+            djConfidence = (obj.opt("djConfidence") as? Number)
+                ?.toFloat()?.takeIf { it.isFinite() },
+            djAnalyzedAt = (obj.opt("djAnalyzedAt") as? Number)
+                ?.toLong(),
+            djFileSize = (obj.opt("djFileSize") as? Number)
+                ?.toLong(),
+            djFileModifiedAt =
+                (obj.opt("djFileModifiedAt") as? Number)?.toLong(),
         )
     }
 

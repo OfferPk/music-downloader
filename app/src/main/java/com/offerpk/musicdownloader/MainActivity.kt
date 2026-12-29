@@ -527,7 +527,25 @@ private fun MainScreen(
     val currentIndex by playerViewModel.currentIndex.collectAsStateWithLifecycle()
     val repeatAll by playerViewModel.repeatAll.collectAsStateWithLifecycle()
     val repeatMode by playerViewModel.repeatMode.collectAsStateWithLifecycle()
+    val playbackStateNow by playerViewModel.playbackState
+        .collectAsStateWithLifecycle()
+    // v4.36: same AI-tag answer as the Library, for
+    // Now Playing + mini player pills.
+    val aiTaggedKeysNow = remember(songs) {
+        com.offerpk.musicdownloader.ai.AiTagPolicy.taggedKeys(
+            com.offerpk.musicdownloader.ai
+                .AiSongsStore(app).load().entries,
+        )
+    }
     val shuffleEnabled by playerViewModel.shuffleEnabled.collectAsStateWithLifecycle()
+    val transportNow = com.offerpk.musicdownloader.playback
+        .TransportAvailabilityPolicy.availability(
+            queueSize = queue.size,
+            currentIndex = currentIndex,
+            repeatMode = repeatMode,
+            shuffleEnabled = shuffleEnabled,
+            positionMs = positionMs,
+        )
     val surround8dEnabled by playerViewModel.surround8dEnabled.collectAsStateWithLifecycle()
     val sleepTimerMinutes by playerViewModel.sleepTimerMinutes.collectAsStateWithLifecycle()
     val sleepRemainingMs by playerViewModel.sleepRemainingMs.collectAsStateWithLifecycle()
@@ -1213,6 +1231,9 @@ private fun MainScreen(
         onCancelDownload = { updateViewModel.cancelDownload() },
         onRetry = { updateViewModel.retry() },
         onManualInstall = { updateViewModel.manualInstall() },
+        // Exact manual label / duplicate hide (v4.36).
+        manualAction = updateViewModel.currentManualAction(),
+        showManualButton = updateViewModel.showManualButton(),
         onDismiss = { updateViewModel.dismiss() },
     )
 
@@ -1588,6 +1609,8 @@ private fun MainScreen(
                 repeatAll = repeatAll,
                 queue = queue,
                 currentIndex = currentIndex,
+                playbackState = playbackStateNow,
+                aiTaggedKeys = aiTaggedKeysNow,
                 onTogglePlayPause = { playerViewModel.togglePlayPause() },
                 onNext = { playerViewModel.next() },
                 onPrevious = { playerViewModel.previous() },
@@ -2042,6 +2065,27 @@ private fun MainScreen(
                     },
                     onPodcastRetry = { id ->
                         podcastViewModel.queueEpisodeDownload(id)
+                    },
+                    // Cap-held cancel: marker only (v4.36).
+                    onPodcastCancelCapHeld = { id ->
+                        com.offerpk.musicdownloader.download
+                            .PodcastDownloadManager
+                            .clearCapHeld(setOf(id))
+                    },
+                    // Failed dismiss: status returns to
+                    // not-downloaded, partial kept.
+                    onPodcastDismissFailed = { id ->
+                        podcastViewModel.cancelEpisodeDownload(id)
+                    },
+                    onPodcastDismissAllFailed = {
+                        podcastEpisodes.filter {
+                            it.status == com.offerpk
+                                .musicdownloader.download
+                                .PodcastDownloadStatus.FAILED
+                        }.forEach { episode ->
+                            podcastViewModel
+                                .cancelEpisodeDownload(episode.id)
+                        }
                     },
                     subscriptionSummary =
                         PodcastSubscriptionPlanner.checkSummary(
@@ -2571,6 +2615,16 @@ private fun MainScreen(
                 },
                 sleepRemainingMs = sleepRemainingMs,
                 sleepEndOfTrack = sleepEndOfTrack,
+                isBuffering = com.offerpk.musicdownloader
+                    .playback.PlayIntentPolicy
+                    .isBuffering(playbackStateNow),
+                hasNext = transportNow.hasNext,
+                previousEnabled = transportNow.previousEnabled,
+                previousRestarts = transportNow.previousRestarts,
+                isAiDownload = currentSong?.let { song ->
+                    com.offerpk.musicdownloader.ai.AiTagPolicy
+                        .isAiDownload(song, aiTaggedKeysNow)
+                } ?: false,
             )
         },
     ) { padding ->
@@ -2635,6 +2689,24 @@ private fun MainScreen(
                     },
                     // Restore category moves use the safe
                     // mover: file folder + AI sync (v3.85).
+                    podcastSpeedProvider = {
+                        val prefs = app.getSharedPreferences(
+                            "podcast-resume",
+                            android.content.Context.MODE_PRIVATE,
+                        )
+                        if (prefs.contains("speed")) {
+                            prefs.getFloat("speed", 1f)
+                        } else {
+                            null
+                        }
+                    },
+                    podcastSpeedRestorer = { speed ->
+                        app.getSharedPreferences(
+                            "podcast-resume",
+                            android.content.Context.MODE_PRIVATE,
+                        ).edit().putFloat("speed", speed)
+                            .apply()
+                    },
                     categoryMoveHook = { songId, from, to ->
                         libraryViewModel
                             .moveCategoryForRestore(
@@ -2855,6 +2927,17 @@ private fun MainScreen(
                 },
                 onBulkMoveCategory = { selected, cat ->
                     libraryViewModel.bulkMoveCategory(selected, cat)
+                },
+                // Missing re-download (v4.36): own
+                // category, ordinary gates, no override
+                // — same routing as the backup offer.
+                onBulkRedownloadMissing = { items ->
+                    items.map { item ->
+                        app.downloadEngine.download(
+                            item.watchUrl,
+                            category = item.category,
+                        )
+                    }
                 },
                 onAddSongsToLibrary = { libraryId, selected ->
                     libraryViewModel.addSongsToLibrary(libraryId, selected)

@@ -31,6 +31,18 @@ object PodcastQueueJobs {
         WAITING_WIFI,
         WAITING_BUDGET,
         WAITING_SCHEDULE,
+
+        /**
+         * Held only by the auto-download flood cap
+         * (v4.36 card): not queued, not gate-held —
+         * the subscription wanted it, the cap was
+         * full, and it promotes itself when a slot
+         * opens. It is real waiting work, so it gets
+         * a card and a count like every other kind;
+         * before, this screen could say "empty"
+         * while episodes sat cap-held.
+         */
+        CAP_HELD,
         FAILED,
     }
 
@@ -55,7 +67,8 @@ object PodcastQueueJobs {
         val isWaiting: Boolean
             get() = kind == Kind.WAITING_WIFI ||
                 kind == Kind.WAITING_BUDGET ||
-                kind == Kind.WAITING_SCHEDULE
+                kind == Kind.WAITING_SCHEDULE ||
+                kind == Kind.CAP_HELD
 
         /** Scheduler override only; gates still apply. */
         val canDownloadNowAnyway: Boolean
@@ -64,7 +77,21 @@ object PodcastQueueJobs {
         val canCancel: Boolean
             get() = kind != Kind.FAILED
 
+        /**
+         * Cap-held cancel (v4.36) clears only the
+         * cap-held marker: the episode was never
+         * queued, so nothing is dequeued, no download
+         * is stopped and the row stays listed exactly
+         * as before — only the auto promise goes.
+         */
+        val cancelClearsMarkerOnly: Boolean
+            get() = kind == Kind.CAP_HELD
+
         val canRetry: Boolean
+            get() = kind == Kind.FAILED
+
+        /** Failed dismiss (v4.36): card leaves, partial stays. */
+        val canDismissFailed: Boolean
             get() = kind == Kind.FAILED
     }
 
@@ -73,6 +100,8 @@ object PodcastQueueJobs {
         val queued: Int = 0,
         val waiting: Int = 0,
         val failed: Int = 0,
+        /** Of [waiting]: held only by the auto cap. */
+        val capHeld: Int = 0,
     ) {
         val total: Int
             get() = downloading + queued + waiting + failed
@@ -113,9 +142,19 @@ object PodcastQueueJobs {
                 PodcastDownloadStatus.WAITING_SCHEDULE ->
                     Kind.WAITING_SCHEDULE
                 PodcastDownloadStatus.FAILED -> Kind.FAILED
-                PodcastDownloadStatus.NOT_DOWNLOADED,
-                PodcastDownloadStatus.DOWNLOADED,
-                -> return@mapNotNull null
+                // Cap-held (v4.36): marker set and still
+                // not downloaded — the same truth the
+                // podcast tab's cap-held label uses. A
+                // stale marker on any other status never
+                // makes a second card for that episode.
+                PodcastDownloadStatus.NOT_DOWNLOADED ->
+                    if (episode.capHeld) {
+                        Kind.CAP_HELD
+                    } else {
+                        return@mapNotNull null
+                    }
+                PodcastDownloadStatus.DOWNLOADED ->
+                    return@mapNotNull null
             }
             // One card per episode: a duplicate or blank-id
             // saved row must never double-count or offer an
@@ -123,6 +162,10 @@ object PodcastQueueJobs {
             if (episode.id.isBlank() || !seen.add(episode.id)) {
                 return@mapNotNull null
             }
+            // Cap-held gets no position: promotion is
+            // newest-first when a slot opens, so a
+            // saved-order number would promise an order
+            // the promoter does not keep.
             val position = if (
                 kind == Kind.QUEUED || kind == Kind.WAITING_WIFI ||
                 kind == Kind.WAITING_BUDGET ||
@@ -162,5 +205,66 @@ object PodcastQueueJobs {
         queued = jobs.count { it.kind == Kind.QUEUED },
         waiting = jobs.count { it.isWaiting },
         failed = jobs.count { it.kind == Kind.FAILED },
+        capHeld = jobs.count { it.kind == Kind.CAP_HELD },
     )
+
+    /**
+     * Cap-held cancel (v4.36): clear only the marker
+     * on exactly this episode. Status, row, partial
+     * file name and every other episode stay exactly
+     * as they were; a non-cap-held episode is
+     * untouched, so this can never dequeue real work.
+     */
+    fun cancelCapHeld(
+        episodes: List<PodcastEpisode>,
+        id: String,
+    ): List<PodcastEpisode> = episodes.map { episode ->
+        if (episode.id == id && episode.capHeld &&
+            episode.status ==
+            PodcastDownloadStatus.NOT_DOWNLOADED
+        ) {
+            episode.copy(capHeld = false)
+        } else {
+            episode
+        }
+    }
+
+    /**
+     * Failed dismiss (v4.36), one episode ([id] set)
+     * or every failed episode ([id] null): status
+     * returns to NOT_DOWNLOADED so the card leaves
+     * the queue, and nothing is deleted — fileName
+     * and sizeBytes stay, so the kept partial file
+     * still resumes a later download instead of
+     * starting from zero. Only FAILED rows change;
+     * queued / waiting / downloading / downloaded /
+     * cap-held rows are untouched, and a stale
+     * cap-held marker on a failed row clears with
+     * the dismiss so it cannot resurrect as a
+     * cap-held card the user never asked for.
+     */
+    fun dismissFailed(
+        episodes: List<PodcastEpisode>,
+        id: String? = null,
+    ): List<PodcastEpisode> = episodes.map { episode ->
+        if (episode.status ==
+            PodcastDownloadStatus.FAILED &&
+            (id == null || episode.id == id)
+        ) {
+            episode.copy(
+                status =
+                    PodcastDownloadStatus.NOT_DOWNLOADED,
+                progressPercent = -1,
+                scheduleOverride = false,
+                autoQueued = false,
+                capHeld = false,
+            )
+        } else {
+            episode
+        }
+    }
+
+    /** How many failed cards a dismiss-all would clear. */
+    fun failedCount(jobs: List<Job>): Int =
+        jobs.count { it.kind == Kind.FAILED }
 }

@@ -889,6 +889,9 @@ fun DownloadScreen(
                     R.string.settings_app_language,
                 ),
                 style = MaterialTheme.typography.titleSmall,
+                modifier = anchorModifier(
+                    DownloadAnchor.LANGUAGE,
+                ).semantics { heading() },
             )
             Text(
                 text = stringResource(
@@ -958,6 +961,9 @@ fun DownloadScreen(
         // Smart Shuffle (v2.82): artist spread + category balance,
         // with an optional fixed seed for a repeatable order.
         SettingRow(
+            modifier = anchorModifier(
+                DownloadAnchor.SMART_SHUFFLE,
+            ),
             title = stringResource(R.string.settings_smart_shuffle),
             description = stringResource(R.string.settings_smart_shuffle_desc),
             checked = smartShuffle,
@@ -1031,6 +1037,9 @@ fun DownloadScreen(
         )
         if (btAutoplay) CarAutoSettingsSection()
         SettingRow(
+            modifier = anchorModifier(
+                DownloadAnchor.AUTO_RESUME,
+            ),
             title = stringResource(R.string.settings_auto_resume),
             description = stringResource(R.string.settings_auto_resume_desc),
             checked = autoResume,
@@ -1285,6 +1294,19 @@ fun DownloadScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // v4.36: honest last-checked line, only
+                // after a real check this session.
+                val lastCheck by updateViewModel.lastCheck
+                    .collectAsState()
+                updateLastCheckText(lastCheck)?.let { line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
             }
             IconButton(
                 onClick = { updateViewModel.checkManually() },
@@ -1313,9 +1335,10 @@ private fun SettingRow(
     description: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
             .toggleable(
                 value = checked,
                 role = Role.Switch,

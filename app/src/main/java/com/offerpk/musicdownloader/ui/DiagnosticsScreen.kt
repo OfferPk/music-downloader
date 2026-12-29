@@ -109,6 +109,31 @@ fun DiagnosticsScreen(
     val errorHistory by ErrorHistoryStore.entries.collectAsState()
     val ready by engineReady.collectAsState()
     val ytdlp by ytdlpVersion.collectAsState()
+    // Engine checking grace (v4.36): elapsed since this
+    // screen opened, ticking once past the grace window
+    // so a still-unready engine flips to the honest
+    // not-ready (and the score starts counting it).
+    val screenOpenedAtMs = remember {
+        System.currentTimeMillis()
+    }
+    var graceTick by remember { mutableStateOf(0) }
+    LaunchedEffect(ready) {
+        if (!ready) {
+            kotlinx.coroutines.delay(
+                com.offerpk.musicdownloader.diagnostics
+                    .DiagnosticsEnginePolicy.GRACE_MS,
+            )
+            graceTick++
+        }
+    }
+    val engineState = remember(ready, graceTick) {
+        com.offerpk.musicdownloader.diagnostics
+            .DiagnosticsEnginePolicy.state(
+                engineReady = ready,
+                elapsedMs = System.currentTimeMillis() -
+                    screenOpenedAtMs,
+            )
+    }
     val fallbackState = remember {
         kotlinx.coroutines.flow.MutableStateFlow(-1)
     }
@@ -149,6 +174,30 @@ fun DiagnosticsScreen(
     val lastSaveRecord = remember(refresh) {
         runCatching { SettingsStore(context).lastSaveRecord }
             .getOrDefault("")
+    }
+    // Auto-backup status (v4.36): frequency/status/times
+    // and folder-chosen only — the folder name, URI and
+    // path are never read into state here.
+    val autoBackup = remember(refresh) {
+        runCatching {
+            val settings = SettingsStore(context)
+            DiagnosticsReport.AutoBackupLine(
+                frequency = DiagnosticsReport
+                    .autoBackupFrequencyCode(
+                        settings.autoBackupFrequency,
+                    ),
+                status = DiagnosticsReport
+                    .autoBackupStatusCode(
+                        settings.autoBackupLastStatus,
+                    ),
+                folderChosen =
+                settings.autoBackupFolderUri.isNotBlank(),
+                lastSuccessAtMs =
+                settings.autoBackupLastSuccessAt,
+                lastAttemptAtMs =
+                settings.autoBackupLastAttemptAt,
+            )
+        }.getOrDefault(DiagnosticsReport.AutoBackupLine())
     }
 
     var copied by rememberSaveable { mutableStateOf(false) }
@@ -372,7 +421,11 @@ fun DiagnosticsScreen(
     // links or paths can enter the score or the report.
     val health = DownloadHealth.evaluate(
         DownloadHealth.Input(
-            engineReady = ready,
+            // Checking excludes the engine check (v4.36):
+            // no false deduction while init is running.
+            engineReady = com.offerpk.musicdownloader
+                .diagnostics.DiagnosticsEnginePolicy
+                .healthEngineReady(engineState),
             network = networkState,
             deviceFreeBytes = if (currentSummary == null) {
                 null
@@ -432,6 +485,11 @@ fun DiagnosticsScreen(
                 androidRelease = Build.VERSION.RELEASE ?: "",
                 androidSdk = Build.VERSION.SDK_INT,
                 engineReady = ready,
+                engineChecking = engineState ==
+                    com.offerpk.musicdownloader.diagnostics
+                        .DiagnosticsEnginePolicy.State
+                        .CHECKING,
+                autoBackup = autoBackup,
                 ytdlpVersion = ytdlp,
                 librarySongCount = librarySongCount,
                 storage = StorageSafety.Bucket.entries.map { bucket ->
@@ -561,10 +619,83 @@ fun DiagnosticsScreen(
             )
             Text(
                 stringResource(
-                    if (ready) {
-                        R.string.diagnostics_engine_ready
+                    when (engineState) {
+                        com.offerpk.musicdownloader
+                            .diagnostics
+                            .DiagnosticsEnginePolicy
+                            .State.READY ->
+                            R.string.diagnostics_engine_ready
+                        com.offerpk.musicdownloader
+                            .diagnostics
+                            .DiagnosticsEnginePolicy
+                            .State.CHECKING ->
+                            R.string
+                                .diagnostics_engine_checking
+                        com.offerpk.musicdownloader
+                            .diagnostics
+                            .DiagnosticsEnginePolicy
+                            .State.NOT_READY ->
+                            R.string
+                                .diagnostics_engine_not_ready
+                    },
+                ),
+            )
+            // Auto-backup status line (v4.36): frequency,
+            // outcome and last success — never a folder
+            // name, URI or path.
+            Text(
+                text = stringResource(
+                    R.string.diagnostics_auto_backup_line,
+                    stringResource(
+                        when (autoBackup.frequency) {
+                            DiagnosticsReport
+                                .AutoBackupFrequencyCode
+                                .DAILY ->
+                                R.string.auto_backup_daily
+                            DiagnosticsReport
+                                .AutoBackupFrequencyCode
+                                .WEEKLY ->
+                                R.string.auto_backup_weekly
+                            DiagnosticsReport
+                                .AutoBackupFrequencyCode
+                                .OFF -> R.string.auto_backup_off
+                        },
+                    ),
+                    stringResource(
+                        when (autoBackup.status) {
+                            DiagnosticsReport
+                                .AutoBackupStatusCode
+                                .SUCCESS ->
+                                R.string
+                                    .auto_backup_status_success
+                            DiagnosticsReport
+                                .AutoBackupStatusCode
+                                .FAILED ->
+                                R.string
+                                    .auto_backup_status_failed
+                            DiagnosticsReport
+                                .AutoBackupStatusCode
+                                .PERMISSION_LOST ->
+                                R.string
+                                    .auto_backup_permission_lost
+                            DiagnosticsReport
+                                .AutoBackupStatusCode
+                                .NEVER ->
+                                R.string
+                                    .auto_backup_last_never
+                        },
+                    ),
+                    if (autoBackup.lastSuccessAtMs > 0L) {
+                        stringResource(
+                            R.string.auto_backup_last_at,
+                            DiagnosticsReport.formatErrorTime(
+                                autoBackup.lastSuccessAtMs,
+                            ),
+                        )
                     } else {
-                        R.string.diagnostics_engine_not_ready
+                        stringResource(
+                            R.string.auto_backup_last_never,
+                        )
                     },
                 ),
             )

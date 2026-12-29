@@ -1467,6 +1467,29 @@ class PlayerController(
     fun pause() = controller?.pause()
     fun next() = controller?.seekToNextMediaItem()
     fun previous() = controller?.seekToPreviousMediaItem()
+
+    /**
+     * Transport truth for the mini player (v4.36): whether
+     * Next / Previous can really do something on the queue
+     * as shown, repeat- and shuffle-aware. Pure decision in
+     * [TransportAvailabilityPolicy]; this only feeds it the
+     * live queue, index and position.
+     */
+    fun transportAvailability(
+        repeatMode: Int,
+        shuffleEnabled: Boolean,
+    ): TransportAvailabilityPolicy.Availability =
+        TransportAvailabilityPolicy.availability(
+            queueSize = _queue.value.size,
+            currentIndex = _currentIndex.value,
+            repeatMode = repeatMode,
+            shuffleEnabled = shuffleEnabled,
+            positionMs = _positionMs.value,
+        )
+
+    /** True while the player reports STATE_BUFFERING (v4.36). */
+    fun isBuffering(): Boolean =
+        _playbackState.value == Player.STATE_BUFFERING
     fun seekTo(positionMs: Long) {
         // Clamp into the item: a slider/seek past the end (or a
         // negative jump) must not put the player out of range,
@@ -2254,4 +2277,118 @@ object PlayIntentPolicy {
         playbackState: Int,
     ): Boolean = playWhenReady &&
         (playbackState == 2 || playbackState == 3)
+
+    /** STATE_BUFFERING (2) only; idle/ready/ended never spin. */
+    fun isBuffering(playbackState: Int): Boolean =
+        playbackState == 2
+}
+
+/**
+ * Next / Previous truth (v4.36), mirroring what
+ * seekToNextMediaItem / seekToPreviousMediaItem really do
+ * on this app's queue:
+ *  - a next item exists before the last track, and repeat
+ *    ALL wraps from the last track back to the first (a
+ *    one-track repeat-all queue restarts that track);
+ *  - repeat ONE never invents a next item: a manual Next
+ *    at the last track does nothing, so it reads disabled;
+ *  - shuffle only changes the queue's order (the queue is
+ *    built shuffled, the player's own shuffle stays off),
+ *    so it never creates or removes a next/previous item;
+ *  - Previous restart nuance: past
+ *    [RESTART_THRESHOLD_MS] (the player's default
+ *    max-seek-to-previous window) a Previous tap restarts
+ *    the current track instead of going back, and at the
+ *    first track with no wrap it still restarts from any
+ *    position past zero — so Previous is only truly dead
+ *    at the first track, position zero, repeat not ALL.
+ * Repeat modes are the Media3 ints: 0 off, 1 one, 2 all.
+ * An empty queue or an index outside it has neither.
+ */
+object TransportAvailabilityPolicy {
+
+    /** Player default maxSeekToPreviousPosition. */
+    const val RESTART_THRESHOLD_MS: Long = 3_000L
+
+    data class Availability(
+        /** A next item (or repeat-all wrap) really exists. */
+        val hasNext: Boolean,
+        /** A previous item (or repeat-all wrap) exists. */
+        val hasPrevious: Boolean,
+        /**
+         * A Previous tap restarts the current track rather
+         * than landing on a previous one.
+         */
+        val previousRestarts: Boolean,
+    ) {
+        /** Previous does something (go back or restart). */
+        val previousEnabled: Boolean
+            get() = hasPrevious || previousRestarts
+    }
+
+    fun availability(
+        queueSize: Int,
+        currentIndex: Int,
+        repeatMode: Int,
+        shuffleEnabled: Boolean,
+        positionMs: Long,
+    ): Availability {
+        if (queueSize <= 0 ||
+            currentIndex !in 0 until queueSize
+        ) {
+            return Availability(
+                hasNext = false,
+                hasPrevious = false,
+                previousRestarts = false,
+            )
+        }
+        // Shuffle is order-only here (see class doc):
+        // callers pass the real mode, and it deliberately
+        // changes neither answer.
+        val repeatAll = repeatMode == 2
+        val hasNext = currentIndex < queueSize - 1 ||
+            repeatAll
+        val hasPrevious = currentIndex > 0 || repeatAll
+        val previousRestarts =
+            positionMs > RESTART_THRESHOLD_MS ||
+                (!hasPrevious && positionMs > 0L)
+        return Availability(
+            hasNext = hasNext,
+            hasPrevious = hasPrevious,
+            previousRestarts = previousRestarts,
+        )
+    }
+}
+
+/**
+ * Queue move-to-next truth (v4.36): an Up Next row can
+ * move to play next only while it is not already the
+ * next track. The move itself is the existing guarded
+ * relocate (moveQueueItem to currentIndex + 1), so the
+ * playing track, the history and the section never shift.
+ */
+object QueueMoveToNextPolicy {
+
+    fun canMoveToNext(
+        queueIndex: Int,
+        currentIndex: Int,
+        queueSize: Int,
+    ): Boolean =
+        queueSize > 0 &&
+            currentIndex in 0 until queueSize &&
+            queueIndex in (currentIndex + 2) until queueSize
+
+    /** Destination index of a move-to-next, or null. */
+    fun targetIndex(
+        queueIndex: Int,
+        currentIndex: Int,
+        queueSize: Int,
+    ): Int? = if (canMoveToNext(
+            queueIndex, currentIndex, queueSize,
+        )
+    ) {
+        currentIndex + 1
+    } else {
+        null
+    }
 }

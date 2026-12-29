@@ -119,12 +119,60 @@ object DiagnosticsReport {
         val cacheAgeDays: Int = -1,
     )
 
+    /**
+     * Auto-backup status (v4.36), type-level only: enum
+     * names, times and a folder-chosen flag. No folder
+     * name, URI or path field exists, so none can leak
+     * into the screen line or the copied report.
+     */
+    enum class AutoBackupFrequencyCode {
+        OFF, DAILY, WEEKLY,
+    }
+
+    enum class AutoBackupStatusCode {
+        NEVER, SUCCESS, FAILED, PERMISSION_LOST,
+    }
+
+    data class AutoBackupLine(
+        val frequency: AutoBackupFrequencyCode =
+            AutoBackupFrequencyCode.OFF,
+        val status: AutoBackupStatusCode =
+            AutoBackupStatusCode.NEVER,
+        val folderChosen: Boolean = false,
+        val lastSuccessAtMs: Long = 0L,
+        val lastAttemptAtMs: Long = 0L,
+    )
+
+    /** Allowlist parse of the stored frequency name. */
+    fun autoBackupFrequencyCode(
+        raw: String?,
+    ): AutoBackupFrequencyCode =
+        AutoBackupFrequencyCode.entries.firstOrNull {
+            it.name == raw?.trim()?.uppercase(Locale.US)
+        } ?: AutoBackupFrequencyCode.OFF
+
+    /** Allowlist parse of the stored status name. */
+    fun autoBackupStatusCode(
+        raw: String?,
+    ): AutoBackupStatusCode =
+        AutoBackupStatusCode.entries.firstOrNull {
+            it.name == raw?.trim()?.uppercase(Locale.US)
+        } ?: AutoBackupStatusCode.NEVER
+
     data class Input(
         val versionName: String,
         val versionCode: Long,
         val androidRelease: String,
         val androidSdk: Int,
         val engineReady: Boolean,
+        /**
+         * Engine still starting (v4.36): the report says
+         * "checking", never a false "no", while init is
+         * inside its grace window.
+         */
+        val engineChecking: Boolean = false,
+        /** Auto-backup status line; path-free by type. */
+        val autoBackup: AutoBackupLine? = null,
         val ytdlpVersion: String?,
         val librarySongCount: Int,
         val storage: List<StorageLine>,
@@ -540,8 +588,35 @@ object DiagnosticsReport {
         lines += "App: $version (${input.versionCode})"
         val release = safeVersion(input.androidRelease) ?: "unknown"
         lines += "Android: $release (SDK ${input.androidSdk})"
-        lines += "Download engine ready: " +
-            if (input.engineReady) "yes" else "no"
+        lines += "Download engine ready: " + when {
+            input.engineReady -> "yes"
+            input.engineChecking -> "checking"
+            else -> "no"
+        }
+        input.autoBackup?.let { backup ->
+            // Status only (v4.36): frequency, last outcome
+            // and times — never a folder name, URI or path.
+            val lastSuccess = formatErrorTime(
+                backup.lastSuccessAtMs,
+            )
+            val lastAttempt = formatErrorTime(
+                backup.lastAttemptAtMs,
+            )
+            lines += "Auto backup: " +
+                backup.frequency.name.lowercase(Locale.US) +
+                "; folder " +
+                (if (backup.folderChosen) {
+                    "chosen"
+                } else {
+                    "not chosen"
+                }) +
+                "; status " +
+                backup.status.name.lowercase(Locale.US) +
+                "; last success " +
+                lastSuccess.ifBlank { "never" } +
+                "; last attempt " +
+                lastAttempt.ifBlank { "never" }
+        }
         safeVersion(input.ytdlpVersion)?.let { lines += "yt-dlp: $it" }
         input.saveRecord?.takeIf { it.isNotBlank() }?.let {
             lines += "Last save event: " + sanitize(it)
@@ -693,4 +768,43 @@ object DiagnosticsReport {
             "or tokens are included in this report."
         return lines.joinToString("\n")
     }
+}
+
+/**
+ * Engine checking truth (v4.36): engineReady starts
+ * false while Python/yt-dlp unpacks (a few seconds,
+ * bounded retries with 2s/5s backoff after an update).
+ * Calling that "not ready" and deducting the health
+ * score in the first moments is a false verdict, so
+ * inside [GRACE_MS] of the screen opening the engine
+ * reads CHECKING and the health check is excluded
+ * (null), exactly like an unmeasured storage scan.
+ * Past the grace window a still-unready engine is the
+ * honest NOT_READY and the score deducts as before.
+ * A ready engine is READY at any elapsed time.
+ */
+object DiagnosticsEnginePolicy {
+
+    /** Init unpack + bounded retries fit inside this. */
+    const val GRACE_MS: Long = 30_000L
+
+    enum class State { READY, CHECKING, NOT_READY }
+
+    fun state(engineReady: Boolean, elapsedMs: Long): State =
+        when {
+            engineReady -> State.READY
+            elapsedMs in 0 until GRACE_MS -> State.CHECKING
+            else -> State.NOT_READY
+        }
+
+    /**
+     * Health-score input: null while checking (excluded,
+     * never guessed), the real boolean otherwise.
+     */
+    fun healthEngineReady(state: State): Boolean? =
+        when (state) {
+            State.READY -> true
+            State.CHECKING -> null
+            State.NOT_READY -> false
+        }
 }

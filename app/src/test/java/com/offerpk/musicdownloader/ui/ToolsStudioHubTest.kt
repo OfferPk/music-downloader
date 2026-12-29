@@ -133,9 +133,10 @@ class ToolsStudioHubTest {
 
     @Test
     fun catalogCountIsExact() {
-        // v3.76: 41 doors, pinned so a row added or lost
+        // v4.36: 44 doors (41 + language/smart-shuffle/
+        // auto-resume), pinned so a row added or lost
         // silently fails here instead of on the phone.
-        assertEquals(41, ToolsCatalog.entries.size)
+        assertEquals(44, ToolsCatalog.entries.size)
         assertEquals(
             14,
             ToolsCatalog.entries.count {
@@ -149,13 +150,13 @@ class ToolsStudioHubTest {
             },
         )
         assertEquals(
-            12,
+            15,
             ToolsCatalog.entries.count {
                 it.group == ToolsGroup.SETTINGS
             },
         )
         assertEquals(
-            41,
+            44,
             ToolsCatalog.grouped("").sumOf { it.second.size },
         )
     }

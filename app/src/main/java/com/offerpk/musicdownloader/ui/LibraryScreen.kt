@@ -66,6 +66,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -103,7 +104,11 @@ import com.offerpk.musicdownloader.data.SmartPlaylist
 import com.offerpk.musicdownloader.data.SmartPlaylistRules
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackMetadata
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class LibraryFilter {
     ALL, FAVOURITES, BROWSE, SMART, LIBRARIES,
@@ -184,6 +189,21 @@ fun LibraryScreen(
     /** Multi-select bulk actions (v2.53). No bulk delete exists. */
     onBulkSetFavourite: (List<Song>, Boolean) -> Unit = { _, _ -> },
     onBulkMoveCategory: (List<Song>, ContentCategory) -> Unit = { _, _ -> },
+    /**
+     * Missing-file re-download (v4.36): each item goes
+     * to the ordinary download engine in its own
+     * category with normal gates (no override); the
+     * returned outcomes align with [items] by index.
+     */
+    onBulkRedownloadMissing: suspend (
+        List<BulkRedownloadItem>,
+    ) -> List<com.offerpk.musicdownloader.download
+        .ShareDownloadOutcome> = { items ->
+        List(items.size) {
+            com.offerpk.musicdownloader.download
+                .ShareDownloadOutcome.NOT_STARTED
+        }
+    },
     onAddSongsToLibrary: (Long, List<Song>) -> Unit = { _, _ -> },
     onCreateLibraryWithSongs: (String, List<Song>) -> Unit = { _, _ -> },
     /** Custom cover manager apply (null uri = remove custom cover). */
@@ -411,6 +431,25 @@ fun LibraryScreen(
     var showBulkCategoryPicker by remember { mutableStateOf(false) }
     var pendingBulkCategory by remember {
         mutableStateOf<ContentCategory?>(null)
+    }
+    // Missing re-download (v4.36): plan shown for
+    // confirm, then the counted outcome. File checks
+    // run off the main thread; submit re-plans fresh.
+    val bulkScope = rememberCoroutineScope()
+    var redownloadPlan by remember {
+        mutableStateOf<BulkRedownloadPlan?>(null)
+    }
+    var redownloadBusy by remember { mutableStateOf(false) }
+    var redownloadResult by remember {
+        mutableStateOf<Pair<BulkRedownloadPlan,
+            BulkRedownloadOutcomes>?>(null)
+    }
+    suspend fun freshRedownloadPlan(
+        selected: List<Song>,
+    ): BulkRedownloadPlan = withContext(Dispatchers.IO) {
+        LibraryMissingRedownloadPlanner.plan(selected) { path ->
+            File(path).let { it.isFile && it.length() > 0L }
+        }
     }
     // Songs deleted elsewhere leave the selection quietly.
     LaunchedEffect(songs) {
@@ -1348,6 +1387,29 @@ fun LibraryScreen(
                                 ),
                             )
                         }
+                        // Missing re-download (v4.36): fresh
+                        // file check, then a confirm naming
+                        // per-section and skip counts.
+                        OutlinedButton(
+                            onClick = {
+                                val selected = selectedSongs
+                                redownloadBusy = true
+                                bulkScope.launch {
+                                    redownloadPlan =
+                                        freshRedownloadPlan(selected)
+                                    redownloadBusy = false
+                                }
+                            },
+                            enabled = selectedSongs.isNotEmpty() &&
+                                !bulkRunning && !redownloadBusy,
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .bulk_redownload_missing,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -2161,6 +2223,181 @@ fun LibraryScreen(
         )
     }
 
+    // Missing re-download confirm (v4.36): per-section
+    // item counts and every skip bucket named, so the
+    // numbers always add up to the selection. Submit
+    // re-plans fresh — a file that came back (card
+    // remounted, sync finished) is present then and
+    // never re-downloaded over.
+    redownloadPlan?.let { plan ->
+        ResponsiveAlertDialog(
+            onDismissRequest = {
+                if (!redownloadBusy) redownloadPlan = null
+            },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.bulk_redownload_title,
+                        plan.selectedCount,
+                    ),
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (plan.items.isEmpty()) {
+                        Text(
+                            stringResource(
+                                R.string.bulk_redownload_none,
+                            ),
+                        )
+                    } else {
+                        plan.countsByCategory().forEach {
+                            (category, count) ->
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .bulk_redownload_category_count,
+                                    stringResource(category.labelRes),
+                                    count,
+                                ),
+                            )
+                        }
+                        Text(
+                            stringResource(
+                                R.string.bulk_redownload_gates_note,
+                            ),
+                            style = MaterialTheme
+                                .typography.bodyMedium,
+                        )
+                    }
+                    if (plan.presentCount > 0) {
+                        Text(
+                            stringResource(
+                                R.string.bulk_redownload_present_skip,
+                                plan.presentCount,
+                            ),
+                        )
+                    }
+                    if (plan.notDownloadableCount > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .bulk_redownload_not_downloadable_skip,
+                                plan.notDownloadableCount,
+                            ),
+                        )
+                    }
+                    if (plan.unknownCategoryCount > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .bulk_redownload_unknown_skip,
+                                plan.unknownCategoryCount,
+                            ),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val selected = selectedSongs
+                        redownloadBusy = true
+                        bulkScope.launch {
+                            val fresh =
+                                freshRedownloadPlan(selected)
+                            val outcomes = if (
+                                fresh.items.isEmpty()
+                            ) {
+                                emptyList()
+                            } else {
+                                onBulkRedownloadMissing(
+                                    fresh.items,
+                                )
+                            }
+                            val counted =
+                                LibraryMissingRedownloadPlanner
+                                    .countOutcomes(
+                                        fresh.items, outcomes,
+                                    )
+                            // Only accepted rows leave the
+                            // selection; skipped and
+                            // not-started rows stay.
+                            selectedIds =
+                                LibraryMissingRedownloadPlanner
+                                    .remainingSelection(
+                                        selectedIds,
+                                        counted.acceptedSongIds,
+                                    )
+                            if (selectedIds.isEmpty()) {
+                                selectionMode = false
+                            }
+                            redownloadPlan = null
+                            redownloadResult = fresh to counted
+                            redownloadBusy = false
+                        }
+                    },
+                    enabled = plan.items.isNotEmpty() &&
+                        !redownloadBusy,
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.bulk_redownload_confirm,
+                            plan.items.size,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { redownloadPlan = null },
+                    enabled = !redownloadBusy,
+                ) { Text(stringResource(R.string.library_cancel)) }
+            },
+        )
+    }
+
+    // Counted outcome (v4.36): queued / held / already
+    // / not started exactly as the engine answered,
+    // plus the fresh plan's skip count.
+    redownloadResult?.let { (plan, outcomes) ->
+        ResponsiveAlertDialog(
+            onDismissRequest = { redownloadResult = null },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.bulk_redownload_result_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.bulk_redownload_result,
+                        outcomes.queued,
+                        outcomes.held,
+                        outcomes.already,
+                        outcomes.notStarted,
+                        plan.skipCount,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { redownloadResult = null },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.downloads_feedback_dismiss,
+                        ),
+                    )
+                }
+            },
+        )
+    }
+
     if (showAutoSortPreview) {
         // Read-only plan, computed only while the preview is open —
         // not on every library emission (position saves included).
@@ -2925,6 +3162,11 @@ private fun SmartCollectionsSection(
             onCustomArtwork = onCustomArtwork,
             onEditMetadata = onEditMetadata,
             onGoToArtist = onGoToArtist,
+            // v4.36: Smart search also filters inside the
+            // selected smart playlist, badge numbers shared.
+            searchQuery = searchQuery,
+            libraryNumbers = libraryNumbers,
+            onClearSearch = onClearSearch,
         )
         items(
             collections,

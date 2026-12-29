@@ -112,6 +112,158 @@ internal fun aiReasonRes(status: String): Int = when {
     else -> R.string.ai_reason_unknown
 }
 
+/**
+ * Try More status truth (v4.36): every output the batch
+ * can return maps to its own prepared string with its
+ * real counts — waiting/checking/mixed/already/search
+ * failure never collapse into "no song matched" again.
+ * Pure: status in, (string res, count args) out; the
+ * category suffix a forced run appends (_SONGS etc.)
+ * is part of the grammar, never shown raw. An unknown
+ * status says so honestly.
+ */
+internal data class AiMoreStatusText(
+    val res: Int,
+    val args: List<Int> = emptyList(),
+)
+
+internal fun aiMoreStatusText(status: String): AiMoreStatusText {
+    val value = status.trim()
+    fun counted(
+        pattern: Regex,
+        res: Int,
+    ): AiMoreStatusText? =
+        pattern.matchEntire(value)?.let { match ->
+            val counts = match.groupValues.drop(1)
+                .mapNotNull { it.toIntOrNull() }
+            if (counts.size == match.groupValues.size - 1 &&
+                counts.all { it > 0 }
+            ) {
+                AiMoreStatusText(res, counts)
+            } else {
+                null
+            }
+        }
+    return counted(
+        Regex("""added_(\d+)(?:_[A-Z]+)?"""),
+        R.string.ai_more_added_count,
+    ) ?: counted(
+        Regex("""waiting_(\d+)(?:_[A-Z]+)?"""),
+        R.string.ai_more_waiting_count,
+    ) ?: counted(
+        Regex("""checking_(\d+)(?:_[A-Z]+)?"""),
+        R.string.ai_more_checking_count,
+    ) ?: counted(
+        Regex("""mixed_q(\d+)_w(\d+)_c(\d+)(?:_[A-Z]+)?"""),
+        R.string.ai_more_mixed_count,
+    ) ?: when {
+        value == "waiting_wifi" ->
+            AiMoreStatusText(R.string.ai_more_wifi)
+        value == "off" -> AiMoreStatusText(R.string.ai_more_off)
+        value == "low_storage" ->
+            AiMoreStatusText(R.string.ai_more_storage)
+        value.startsWith("already_queued") ->
+            AiMoreStatusText(R.string.ai_more_already_queued)
+        value.startsWith("no_candidates") ->
+            AiMoreStatusText(R.string.ai_more_none)
+        value.startsWith("search_failed") ->
+            AiMoreStatusText(R.string.ai_reason_search)
+        value.startsWith("partial_") ->
+            AiMoreStatusText(R.string.ai_reason_partial)
+        // Every other known gate/status reuses the exact
+        // reason wording Settings already shows.
+        value in setOf(
+            "engine_not_ready", "search_backoff",
+            "waiting_next_batch", "save_failed",
+        ) -> AiMoreStatusText(aiReasonRes(value))
+        else -> AiMoreStatusText(R.string.ai_reason_unknown)
+    }
+}
+
+/**
+ * AI row label truth (v4.36): the label follows the
+ * entry's own status and whether its song is really in
+ * the library — a queued row never claims "Downloading"
+ * (it may be waiting/checking), and a downloaded row
+ * whose song left the library says so instead of
+ * posing as queued.
+ */
+internal enum class AiRowLabel {
+    QUEUED, IN_LIBRARY, MISSING_FROM_LIBRARY, FAILED,
+    REMOVED,
+}
+
+internal fun aiRowLabel(
+    status: AiSongStatus,
+    inLibrary: Boolean,
+): AiRowLabel = when (status) {
+    AiSongStatus.QUEUED -> AiRowLabel.QUEUED
+    AiSongStatus.DOWNLOADED -> if (inLibrary) {
+        AiRowLabel.IN_LIBRARY
+    } else {
+        AiRowLabel.MISSING_FROM_LIBRARY
+    }
+    AiSongStatus.FAILED -> AiRowLabel.FAILED
+    AiSongStatus.REMOVED -> AiRowLabel.REMOVED
+}
+
+/**
+ * FAILED-entry retry truth (v4.36), pure: a failed row
+ * may retry only while the fresh deduped verdict for
+ * its (videoId, category) is still FAILED. A REMOVED
+ * verdict — Chief removed it — never comes back through
+ * retry, and neither does a row another run already
+ * queued or landed. The tombstone/mute gate itself is
+ * AiGeminiIdeasPolicy.gateBlock at tap time, on fresh
+ * state, exactly like Review/Index picks.
+ */
+internal object AiFailedRetryPolicy {
+
+    /** Deduped FAILED rows of one section, newest first. */
+    fun failedEntries(
+        entries: List<AiSongEntry>,
+        section: ContentCategory,
+    ): List<AiSongEntry> =
+        AiSongsPolicy.dedupeEntries(entries)
+            .filter {
+                it.category == section &&
+                    it.status == AiSongStatus.FAILED
+            }
+            .sortedByDescending { it.addedAtMs }
+
+    fun mayRetry(
+        entry: AiSongEntry,
+        freshEntries: List<AiSongEntry>,
+    ): Boolean {
+        if (entry.status != AiSongStatus.FAILED) return false
+        val verdict = AiSongsPolicy
+            .dedupeEntries(freshEntries)
+            .firstOrNull {
+                it.videoId == entry.videoId &&
+                    it.category == entry.category
+            } ?: return false
+        return verdict.status == AiSongStatus.FAILED
+    }
+
+    /**
+     * The fresh queued row a manual retry saves before
+     * any download starts: same song, section, origin
+     * and reason; attempts restart at this try and the
+     * day is today, so the bounded auto-retry/exhaustion
+     * rules treat it as the new attempt it is.
+     */
+    fun retryEntry(
+        entry: AiSongEntry,
+        today: String,
+    ): AiSongEntry = entry.copy(
+        status = AiSongStatus.QUEUED,
+        attempts = 1,
+        day = today,
+        removedReason = "",
+        removedAtMs = 0L,
+    )
+}
+
 /** Saaf wajah + dobara try (v3.82): never silent zero. */
 @Composable
 fun AiStatusReasonRetry() {
@@ -1167,6 +1319,14 @@ fun AiDownloadsSection(
     }
     var cleanupConfirm by remember { mutableStateOf(false) }
     var gateStatusRes by remember { mutableStateOf<Int?>(null) }
+    // FAILED retry (v4.36): one in-flight retry per row,
+    // honest status after the gate + queue outcome.
+    var failedBusy by remember {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+    var failedStatusRes by remember(section) {
+        mutableStateOf<Int?>(null)
+    }
     // Review double-tap guard (v3.83): one in-flight decision
     // per row, so Songs+Naat cannot both be tapped.
     var reviewBusy by remember {
@@ -2375,36 +2535,27 @@ fun AiDownloadsSection(
                     ),
                 )
             }
-            moreStatus?.let { status ->
-                val addedCount = status.removePrefix("added_")
-                    .substringBefore("_").toIntOrNull()
-                Text(
-                    text = if (status.startsWith("added_") &&
-                        addedCount != null
-                    ) {
-                        stringResource(
-                            R.string.ai_more_added_count,
-                            addedCount,
-                        )
-                    } else {
-                        stringResource(
-                            when {
-                                status.startsWith("added_") ->
-                                    R.string.ai_more_added
-                            status == "waiting_wifi" ->
-                                R.string.ai_more_wifi
-                            status == "off" -> R.string.ai_more_off
-                            status == "low_storage" ->
-                                R.string.ai_more_storage
-                                else -> R.string.ai_more_none
-                            },
-                        )
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme
-                        .onSurfaceVariant,
-                )
+            // Every batch output in its own words (v4.36),
+            // always composed so TalkBack announces the
+            // result; empty until the first Try More ends.
+            val moreText = moreStatus?.let {
+                aiMoreStatusText(it)
             }
+            LiveStatusText(
+                text = moreText?.let { mapped ->
+                    when (mapped.args.size) {
+                        1 -> stringResource(
+                            mapped.res, mapped.args[0],
+                        )
+                        3 -> stringResource(
+                            mapped.res, mapped.args[0],
+                            mapped.args[1], mapped.args[2],
+                        )
+                        else -> stringResource(mapped.res)
+                    }
+                }.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+            )
             if (entries.isEmpty()) {
                 Text(
                     text = stringResource(R.string.ai_empty_cta),
@@ -2476,11 +2627,33 @@ fun AiDownloadsSection(
                             Text(
                                 text = listOf(
                                     song?.uploader ?: entry.artist,
-                                    if (song == null) {
-                                        stringResource(R.string.ai_queued)
-                                    } else {
-                                        stringResource(R.string.ai_badge)
-                                    },
+                                    // Status-based label
+                                    // (v4.36): queued never
+                                    // claims Downloading, a
+                                    // landed row whose song
+                                    // left the library says so.
+                                    stringResource(
+                                        when (aiRowLabel(
+                                            entry.status,
+                                            song != null,
+                                        )) {
+                                            AiRowLabel.QUEUED ->
+                                                R.string
+                                                    .ai_row_queued
+                                            AiRowLabel
+                                                .IN_LIBRARY ->
+                                                R.string.ai_badge
+                                            AiRowLabel
+                                                .MISSING_FROM_LIBRARY ->
+                                                R.string
+                                                    .ai_row_missing_library
+                                            AiRowLabel.FAILED ->
+                                                R.string
+                                                    .ai_row_failed
+                                            AiRowLabel.REMOVED ->
+                                                R.string.ai_badge
+                                        },
+                                    ),
                                 ).filter { it.isNotBlank() }
                                     .joinToString(" • "),
                                 style = MaterialTheme.typography.bodySmall,
@@ -2648,6 +2821,208 @@ fun AiDownloadsSection(
                         .heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.ai_show_less))
+                }
+            }
+            // FAILED entries (v4.36): visible with their
+            // reason and attempt count, retryable through
+            // the same tombstone/mute gate as every AI
+            // download. A removed song never returns here:
+            // mayRetry re-reads the fresh verdict, and the
+            // gate re-reads fresh tombstones/mutes.
+            val failedEntries = remember(allEntries, section) {
+                AiFailedRetryPolicy.failedEntries(
+                    allEntries, section,
+                )
+            }
+            LiveStatusText(
+                text = failedStatusRes
+                    ?.let { stringResource(it) }.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (failedEntries.isNotEmpty()) {
+                Text(
+                    text = stringResource(
+                        R.string.ai_failed_title,
+                        failedEntries.size,
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = stringResource(R.string.ai_failed_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+                failedEntries.take(20).forEach { entry ->
+                    val failedKey = entry.videoId + "|" +
+                        entry.category.name
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement =
+                        Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = entry.title,
+                                style = MaterialTheme.typography
+                                    .bodyLarge,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.ai_failed_row,
+                                    entry.artist,
+                                    entry.attempts,
+                                ),
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = entry.reason.ifBlank {
+                                    stringResource(
+                                        R.string
+                                            .ai_failed_reason_unknown,
+                                    )
+                                },
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .error,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        OutlinedButton(
+                            enabled = failedKey !in failedBusy,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp),
+                            onClick = {
+                                if (failedKey in failedBusy) {
+                                    return@OutlinedButton
+                                }
+                                failedBusy = failedBusy + failedKey
+                                scope.launch {
+                                    try {
+                                        val app = context
+                                            .applicationContext
+                                            as? MusicApp
+                                            ?: return@launch
+                                        // Fresh verdict first:
+                                        // removed/queued/landed
+                                        // rows never retry.
+                                        val store =
+                                            AiSongsStore(context)
+                                        if (!AiFailedRetryPolicy
+                                                .mayRetry(
+                                                    entry,
+                                                    store.load()
+                                                        .entries,
+                                                )
+                                        ) {
+                                            failedStatusRes =
+                                                R.string
+                                                    .ai_gate_blocked
+                                            return@launch
+                                        }
+                                        val ideas =
+                                            AiGeminiIdeasStore(
+                                                context,
+                                            ).load()
+                                        val block =
+                                            AiGeminiIdeasPolicy
+                                                .gateBlock(
+                                                    entry.title,
+                                                    entry.artist,
+                                                    entry.durationSec,
+                                                    section,
+                                                    ideas.tombstones,
+                                                    AiGeminiIdeasPolicy
+                                                        .activeMutedKeys(
+                                                            ideas.muted,
+                                                        ),
+                                                    unknownAllowed =
+                                                    true,
+                                                )
+                                        if (block != null) {
+                                            failedStatusRes =
+                                                R.string
+                                                    .ai_gate_blocked
+                                            return@launch
+                                        }
+                                        val saved = store.upsert(
+                                            AiFailedRetryPolicy
+                                                .retryEntry(
+                                                    entry,
+                                                    PodcastAiPolicy
+                                                        .today(),
+                                                ),
+                                        )
+                                        if (!AiSongsPolicy
+                                                .canQueueAfterEntrySave(
+                                                    saved.ok,
+                                                )
+                                        ) {
+                                            failedStatusRes =
+                                                R.string
+                                                    .ai_remove_save_failed
+                                            return@launch
+                                        }
+                                        val outcome = app
+                                            .downloadEngine
+                                            .download(
+                                                "https://www.youtube.com/watch?v=${entry.videoId}",
+                                                category = section,
+                                            )
+                                        when (AiSongsPolicy
+                                            .queueTruth(outcome)
+                                        ) {
+                                            AiSongsPolicy
+                                                .QueueTruth.QUEUED,
+                                            AiSongsPolicy
+                                                .QueueTruth.WAITING,
+                                            AiSongsPolicy
+                                                .QueueTruth.CHECKING,
+                                            AiSongsPolicy
+                                                .QueueTruth.ALREADY,
+                                            -> failedStatusRes =
+                                                R.string
+                                                    .ai_failed_retry_queued
+                                            AiSongsPolicy
+                                                .QueueTruth
+                                                .NOT_ADDED -> {
+                                                store.setStatus(
+                                                    entry.videoId,
+                                                    AiSongStatus
+                                                        .FAILED,
+                                                    section,
+                                                )
+                                                failedStatusRes =
+                                                    R.string
+                                                        .ai_download_failed_stay
+                                            }
+                                        }
+                                    } finally {
+                                        failedBusy =
+                                            failedBusy - failedKey
+                                        refresh++
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.ai_failed_retry,
+                                ),
+                            )
+                        }
+                    }
                 }
             }
             // GitHub AI index (v3.64): metadata only, cached

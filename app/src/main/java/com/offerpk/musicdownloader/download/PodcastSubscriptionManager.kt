@@ -109,14 +109,31 @@ object PodcastSubscriptionManager {
      * false (and changes nothing) when the link is not one.
      */
     fun subscribe(rawUrl: String): Boolean {
-        val url = PodcastSubscriptionPlanner
-            .normalizeSubscriptionUrl(rawUrl) ?: return false
-        save(
-            PodcastSubscriptionPlanner.subscribe(
-                _subscriptions.value, url, System.currentTimeMillis(),
-            ),
-        )
-        return true
+        val outcome = subscribeOutcome(rawUrl)
+        return outcome !=
+            PodcastSubscribeOutcome.INVALID_LINK &&
+            outcome != PodcastSubscribeOutcome.CAP_REACHED
+    }
+
+    /**
+     * Subscribe with the honest outcome (v4.36): at the
+     * 500-show cap a new show is refused and the list is
+     * saved exactly as it was — nothing deleted.
+     */
+    fun subscribeOutcome(
+        rawUrl: String,
+    ): PodcastSubscribeOutcome {
+        val result = PodcastSubscriptionPlanner
+            .subscribeOutcome(
+                _subscriptions.value, rawUrl,
+                System.currentTimeMillis(),
+            )
+        if (result.outcome ==
+            PodcastSubscribeOutcome.ADDED
+        ) {
+            save(result.subscriptions)
+        }
+        return result.outcome
     }
 
     /**

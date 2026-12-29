@@ -92,6 +92,17 @@ internal fun LazyListScope.smartPlaylistItems(
      * they pass their artist landing.
      */
     onGoToArtist: ((Song) -> Unit)? = null,
+    /**
+     * Smart tab search (v4.36), already debounced: filters
+     * inside the selected smart playlist only, exactly as
+     * the smart collections already do. Play All and a tap
+     * on the selected playlist queue the filtered list as
+     * shown; other playlists keep their full preview.
+     */
+    searchQuery: String = "",
+    /** Library badge numbers for search + row badges. */
+    libraryNumbers: Map<Long, Int> = emptyMap(),
+    onClearSearch: () -> Unit = {},
 ) {
     item(key = "smart-playlists-header", contentType = "heading") {
         Column(
@@ -134,6 +145,21 @@ internal fun LazyListScope.smartPlaylistItems(
             )
         }
     }
+    // Selected preview + search filter (v4.36): computed
+    // once here so the selected card's Play All, the
+    // filtered/total line and the rows below all describe
+    // the same list. filterByQuery keeps the playlist's
+    // own order and matches badge numbers section-scoped,
+    // exactly like the smart collections.
+    val selected = playlists.firstOrNull { it.id == selectedId }
+    val selectedPreview = selected?.let {
+        SmartPlaylistRules.preview(songs, it.rules)
+    }
+    val filteredSelected = selectedPreview?.let { preview ->
+        LibraryListLogic.filterByQuery(
+            preview.songs, searchQuery, libraryNumbers,
+        )
+    }.orEmpty()
     items(
         playlists,
         key = { "smart-playlist-${it.id}" },
@@ -142,38 +168,113 @@ internal fun LazyListScope.smartPlaylistItems(
         val preview = remember(songs, playlist) {
             SmartPlaylistRules.preview(songs, playlist.rules)
         }
+        val isSelectedPlaylist = playlist.id == selectedId
+        // Play All queues what is shown (v4.36): the
+        // filtered list for the selected playlist while a
+        // search is active, the full preview otherwise.
+        val playSongs = if (isSelectedPlaylist &&
+            searchQuery.isNotBlank()
+        ) {
+            filteredSelected
+        } else {
+            preview.songs
+        }
         SmartPlaylistCard(
             playlist = playlist,
             section = section,
             trackCount = preview.count,
             totalDurationSec = preview.totalDurationSec,
-            isSelected = playlist.id == selectedId,
+            isSelected = isSelectedPlaylist,
             onSelect = {
                 onSelect(
                     if (playlist.id == selectedId) null else playlist.id,
                 )
             },
-            onPlayAll = { onPlayAll(preview.songs) },
+            onPlayAll = { onPlayAll(playSongs) },
+            playCount = playSongs.size,
             onEdit = { onEdit(playlist) },
             onDelete = { onDelete(playlist) },
         )
     }
-    val selected = playlists.firstOrNull { it.id == selectedId }
-    if (selected != null) {
-        val preview = SmartPlaylistRules.preview(songs, selected.rules)
+    if (selected != null && selectedPreview != null) {
+        val preview = selectedPreview
         item(
             key = "smart-playlist-selected-title",
             contentType = "heading",
         ) {
-            Text(
-                text = selected.name,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier
-                    .padding(start = 16.dp, top = 12.dp, end = 16.dp)
-                    .semantics { heading() },
-            )
+            Column {
+                Text(
+                    text = selected.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier
+                        .padding(
+                            start = 16.dp, top = 12.dp,
+                            end = 16.dp,
+                        )
+                        .semantics { heading() },
+                )
+                if (searchQuery.isNotBlank()) {
+                    // Filtered of total, honestly (v4.36),
+                    // same line the smart collections use.
+                    Text(
+                        text = stringResource(
+                            R.string.playlist_search_count,
+                            filteredSelected.size,
+                            preview.songs.size,
+                            formatTotalDuration(
+                                filteredSelected.sumOf {
+                                    it.durationSec
+                                        .coerceAtLeast(0L)
+                                },
+                            ),
+                        ),
+                        style =
+                        MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        modifier = Modifier.padding(
+                            start = 16.dp, end = 16.dp,
+                            top = 4.dp,
+                        ),
+                    )
+                }
+            }
         }
-        if (preview.songs.isEmpty()) {
+        if (preview.songs.isNotEmpty() &&
+            filteredSelected.isEmpty()
+        ) {
+            // Search matched none (v4.36): not the
+            // playlist's own empty text, and clearing the
+            // search brings the full preview back.
+            item(
+                key = "smart-playlist-search-empty",
+                contentType = "empty",
+            ) {
+                Column(
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp, vertical = 12.dp,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.library_no_match,
+                            searchQuery.trim(),
+                        ),
+                        style =
+                        MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    TextButton(onClick = onClearSearch) {
+                        Text(
+                            stringResource(
+                                R.string.content_clear_search,
+                            ),
+                        )
+                    }
+                }
+            }
+        } else if (preview.songs.isEmpty()) {
             item(
                 key = "smart-playlist-selected-empty",
                 contentType = "empty",
@@ -192,16 +293,20 @@ internal fun LazyListScope.smartPlaylistItems(
             }
         } else {
             items(
-                preview.songs,
+                filteredSelected,
                 key = { "smart-playlist-song-${it.id}" },
                 contentType = { "song" },
             ) { song ->
                 SongRow(
                     song = song,
                     isCurrent = song.id == currentSongId,
-                    // Intentional list: queue this smart playlist
-                    // only, from this track — one section, always.
-                    onTap = { onSongTap(song, preview.songs, true) },
+                    // Intentional list: queue this smart
+                    // playlist only, from this track — one
+                    // section, always; while searching, the
+                    // filtered list exactly as shown (v4.36).
+                    onTap = {
+                        onSongTap(song, filteredSelected, true)
+                    },
                     onToggleFavourite = { onToggleFavourite(song) },
                     onDelete = { onDeleteSong(song) },
                     onAddToLibrary = onAddToLibrary,
@@ -217,6 +322,10 @@ internal fun LazyListScope.smartPlaylistItems(
                         song, aiTaggedKeys,
                     ),
                     onGoToArtist = onGoToArtist,
+                    // Same badge number + match highlight
+                    // as every other Library list (v4.36).
+                    libraryNumber = libraryNumbers[song.id],
+                    searchQuery = searchQuery,
                 )
             }
         }
@@ -236,6 +345,12 @@ private fun SmartPlaylistCard(
     onPlayAll: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    /**
+     * Songs Play All would really queue (v4.36): the
+     * filtered count for the selected playlist while
+     * searching, else the full count. Null = trackCount.
+     */
+    playCount: Int? = null,
 ) {
     val playAllDescription = stringResource(
         R.string.smart_play_all_desc,
@@ -282,7 +397,7 @@ private fun SmartPlaylistCard(
             ) {
                 Button(
                     onClick = onPlayAll,
-                    enabled = trackCount > 0,
+                    enabled = (playCount ?: trackCount) > 0,
                     modifier = Modifier.semantics {
                         contentDescription = playAllDescription
                     },

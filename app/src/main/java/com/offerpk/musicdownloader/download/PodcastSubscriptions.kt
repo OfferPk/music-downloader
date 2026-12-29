@@ -62,6 +62,25 @@ data class PodcastSubscription(
     val consecutiveFailures: Int = 0,
 )
 
+/**
+ * Honest subscribe outcome (v4.36): the UI must be able to
+ * say "the 500 limit is reached" instead of silently
+ * clearing the field as if the show was added. Existing
+ * subscriptions are never deleted to make room.
+ */
+enum class PodcastSubscribeOutcome {
+    ADDED,
+    ALREADY_SUBSCRIBED,
+    CAP_REACHED,
+    INVALID_LINK,
+}
+
+/** Result of one subscribe attempt; list unchanged unless added. */
+data class PodcastSubscribeResult(
+    val subscriptions: List<PodcastSubscription>,
+    val outcome: PodcastSubscribeOutcome,
+)
+
 /** One entry a subscription check found on the channel/playlist. */
 data class PodcastFeedEntry(
     val id: String,
@@ -95,6 +114,16 @@ object PodcastSubscriptionPlanner {
 
     /** Seen-id memory cap per subscription. */
     const val SEEN_CAP = 100
+
+    /**
+     * Subscription cap (v4.36): the same 500 a backup may
+     * carry, so a list the app accepts can always be backed
+     * up whole. Reaching it refuses only the NEW show —
+     * existing subscriptions are never deleted, trimmed or
+     * reordered to make room, including a legacy list that
+     * is already over the cap.
+     */
+    const val MAX_SUBSCRIPTIONS = 500
 
     /** A failed check may retry in the background after this. */
     const val FAILURE_RETRY_HOURS = 1L
@@ -233,24 +262,53 @@ object PodcastSubscriptionPlanner {
         }
     }
 
+    /**
+     * Subscribe with an honest outcome (v4.36). A duplicate
+     * is reported as already-subscribed (never a cap
+     * refusal, even at the cap), an invalid link changes
+     * nothing, and at [MAX_SUBSCRIPTIONS] distinct shows a
+     * new one is refused with the list returned exactly as
+     * it was — nothing existing is ever deleted.
+     */
+    fun subscribeOutcome(
+        subscriptions: List<PodcastSubscription>,
+        url: String,
+        nowMs: Long,
+    ): PodcastSubscribeResult {
+        val canonical = normalizeSubscriptionUrl(url)
+            ?: return PodcastSubscribeResult(
+                subscriptions,
+                PodcastSubscribeOutcome.INVALID_LINK,
+            )
+        val existing = subscriptions.map {
+            normalizeSubscriptionUrl(it.url) ?: it.url
+        }.toSet()
+        return when {
+            canonical in existing -> PodcastSubscribeResult(
+                subscriptions,
+                PodcastSubscribeOutcome.ALREADY_SUBSCRIBED,
+            )
+            existing.size >= MAX_SUBSCRIPTIONS ->
+                PodcastSubscribeResult(
+                    subscriptions,
+                    PodcastSubscribeOutcome.CAP_REACHED,
+                )
+            else -> PodcastSubscribeResult(
+                subscriptions + PodcastSubscription(
+                    url = canonical, addedAtMs = nowMs,
+                ),
+                PodcastSubscribeOutcome.ADDED,
+            )
+        }
+    }
+
     /** Add a subscription; subscribing twice keeps the first. */
     fun subscribe(
         subscriptions: List<PodcastSubscription>,
         url: String,
         nowMs: Long,
-    ): List<PodcastSubscription> {
-        val canonical = normalizeSubscriptionUrl(url) ?: url
-        val existing = subscriptions.map {
-            normalizeSubscriptionUrl(it.url) ?: it.url
-        }.toSet()
-        return if (canonical in existing) {
-            subscriptions
-        } else {
-            subscriptions + PodcastSubscription(
-                url = canonical, addedAtMs = nowMs,
-            )
-        }
-    }
+    ): List<PodcastSubscription> =
+        subscribeOutcome(subscriptions, url, nowMs).subscriptions
 
     fun unsubscribe(
         subscriptions: List<PodcastSubscription>,

@@ -54,6 +54,8 @@ import com.offerpk.musicdownloader.data.AutoBackupFrequency
 import com.offerpk.musicdownloader.data.AutoBackupPlan
 import com.offerpk.musicdownloader.data.AutoBackupScheduler
 import com.offerpk.musicdownloader.data.AutoBackupStatus
+import com.offerpk.musicdownloader.data.BackupException
+import com.offerpk.musicdownloader.data.autoBackupFolderPending
 import com.offerpk.musicdownloader.data.BackupImportPolicy
 import com.offerpk.musicdownloader.data.BackupExportReadBackPolicy
 import com.offerpk.musicdownloader.data.BackupFormat
@@ -433,6 +435,12 @@ fun NetworkBackupSection(
                 R.string.backup_summary_bookmarks,
                 result.bookmarksRestored,
             ),
+            // v4.36: filled-in song details were restored
+            // but counted in no summary line at all.
+            context.getString(
+                R.string.backup_summary_metadata,
+                result.metadataRestored,
+            ),
             context.getString(
                 R.string.backup_summary_podcast_subscriptions,
                 result.podcastSubscriptionsRestored,
@@ -451,8 +459,37 @@ fun NetworkBackupSection(
                 )
             } else {
                 ""
+            } + if (result.bookmarksForMissingSongs > 0) {
+                context.getString(
+                    R.string.backup_summary_missing_bookmarks,
+                    result.bookmarksForMissingSongs,
+                )
+            } else {
+                ""
             },
-        ).joinToString("\n")
+        ).joinToString("\n") + if (
+            // v4.36: a restored frequency with no folder
+            // (or a lost folder permission) on THIS phone
+            // means automatic backup cannot run yet — say
+            // so in the summary, not only further down.
+            autoBackupFolderPending(
+                frequency = settings.autoBackupFrequency,
+                folderUri = settings.autoBackupFolderUri,
+                permissionLost =
+                    settings.autoBackupFolderUri.isNotBlank() &&
+                        !AutoBackupScheduler
+                            .hasPersistedWritePermission(
+                                context,
+                                settings.autoBackupFolderUri,
+                            ),
+            )
+        ) {
+            "\n" + context.getString(
+                R.string.backup_auto_backup_folder_pending,
+            )
+        } else {
+            ""
+        }
         summary = summaryText
         // v4.34 offer plan: eligibility is pure, the
         // tombstone read is not. Category-scoped check
@@ -2097,7 +2134,15 @@ fun NetworkBackupSection(
                                         result.linksRemoved,
                                         result.settingsRestored,
                                         result.keptNewerChanges,
-                                    )
+                                    ) + if (result.artworkRestored > 0) {
+                                        "\n" + context.getString(
+                                            R.string
+                                                .backup_undo_summary_artwork,
+                                            result.artworkRestored,
+                                        )
+                                    } else {
+                                        ""
+                                    }
                                 } catch (e: Exception) {
                                     summary = backupErrorText(context, e)
                                 }
@@ -2423,6 +2468,33 @@ fun NetworkBackupSection(
                             preview.bookmarksToAdd,
                         ),
                     )
+                    // v4.36: fill-only details are a real
+                    // change; the preview counts them with
+                    // the import's own policies.
+                    Text(
+                        stringResource(
+                            R.string.backup_preview_metadata,
+                            preview.metadataToRestore,
+                        ),
+                    )
+                    if (preview.lyricsForMissingSongs > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_preview_missing_lyrics,
+                                preview.lyricsForMissingSongs,
+                            ),
+                        )
+                    }
+                    if (preview.bookmarksForMissingSongs > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_preview_missing_bookmarks,
+                                preview.bookmarksForMissingSongs,
+                            ),
+                        )
+                    }
                     Text(
                         stringResource(
                             R.string
@@ -2507,6 +2579,28 @@ fun NetworkBackupSection(
                             preview.settingsThatWillChange,
                         ),
                     )
+                    // v4.36: frequency travels, the folder
+                    // never does — if automatic backup will
+                    // be on but this phone has no folder (or
+                    // lost its permission), say a folder
+                    // still needs choosing before confirming.
+                    if (preview.autoBackupOnAfterRestore &&
+                        (autoFolderUri.isBlank() ||
+                            autoPermissionLost)
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_auto_backup_folder_pending,
+                            ),
+                            color = MaterialTheme.colorScheme
+                                .error,
+                            modifier = Modifier.semantics {
+                                liveRegion =
+                                    LiveRegionMode.Polite
+                            },
+                        )
+                    }
                     if (preview.changesNothing) {
                         Text(
                             stringResource(
@@ -2589,7 +2683,15 @@ fun NetworkBackupSection(
                                         result.linksRemoved,
                                         result.settingsRestored,
                                         result.keptNewerChanges,
-                                    )
+                                    ) + if (result.artworkRestored > 0) {
+                                        "\n" + context.getString(
+                                            R.string
+                                                .backup_undo_summary_artwork,
+                                            result.artworkRestored,
+                                        )
+                                    } else {
+                                        ""
+                                    }
                                 } else {
                                     undoAvailable = false
                                 }
@@ -2676,6 +2778,13 @@ private fun backupErrorText(
         context.getString(R.string.backup_corrupt_toast)
     BackupErrorCode.VERIFICATION_FAILED ->
         context.getString(R.string.backup_verification_failed)
+    // v4.36: the exact over-cap count, never a generic
+    // failure — and nothing was deleted to make room.
+    BackupErrorCode.PODCAST_SUBSCRIPTIONS_OVER_CAP ->
+        context.getString(
+            R.string.backup_podcast_subscriptions_over_cap,
+            (e as? BackupException)?.detailCount ?: 500,
+        )
     BackupErrorCode.GENERIC ->
         context.getString(R.string.backup_failed_plain)
 }
@@ -2689,6 +2798,11 @@ private fun backupExportErrorText(
         context.getString(R.string.backup_export_too_large)
     BackupErrorCode.VERIFICATION_FAILED ->
         context.getString(R.string.backup_verification_failed)
+    BackupErrorCode.PODCAST_SUBSCRIPTIONS_OVER_CAP ->
+        context.getString(
+            R.string.backup_podcast_subscriptions_over_cap,
+            (e as? BackupException)?.detailCount ?: 500,
+        )
     else -> context.getString(R.string.backup_export_failed_plain)
 }
 

@@ -634,7 +634,7 @@ context.getString(R.string.err_not_tiktok_link),
                     // holds the waiting slot or is running.
                     downloadEngine.saveHeldLink(
                         OWNER, url, category, encodedOptions,
-                    )
+                        heldGate = DownloadQueueUx.HeldGate.SCHEDULE)
                 }
                 watchForBudgetRelease()
                 runCatching {
@@ -668,7 +668,7 @@ context.getString(R.string.err_not_tiktok_link),
             } else {
                 downloadEngine.saveHeldLink(
                     OWNER, url, category, encodedOptions,
-                )
+                    heldGate = DownloadQueueUx.HeldGate.WIFI)
             }
             watchForBudgetRelease()
             return if (held) {
@@ -694,7 +694,7 @@ context.getString(R.string.err_not_tiktok_link),
             } else {
                 downloadEngine.saveHeldLink(
                     OWNER, url, category, encodedOptions,
-                )
+                    heldGate = DownloadQueueUx.HeldGate.BUDGET)
             }
             watchForBudgetRelease()
             return if (held) {

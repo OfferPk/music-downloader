@@ -113,6 +113,16 @@ class AutoBackupWorker(
                 com.offerpk.musicdownloader.download
                     .PodcastSubscriptionManager.backupSnapshot()
             },
+            podcastSpeedProvider = {
+                val prefs = context.getSharedPreferences(
+                    "podcast-resume", Context.MODE_PRIVATE,
+                )
+                if (prefs.contains("speed")) {
+                    prefs.getFloat("speed", 1f)
+                } else {
+                    null
+                }
+            },
         ).exportJson()
         val now = System.currentTimeMillis()
         val file = tree.createFile(
