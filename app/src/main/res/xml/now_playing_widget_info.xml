@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- updatePeriodMillis=0 on purpose: the widget is event-driven
+<!-- v4.47 Enh3: vertical resize too (max 180dp), so a
+     large system font can be given height instead of
+     cutting text; the provider also drops the pill at a
+     large font while the TalkBack summary stays whole.
+     updatePeriodMillis=0 on purpose: the widget is event-driven
      (track change / play-pause / queue change / service destroy),
      so it costs no periodic wakeups or battery. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
@@ -9,8 +13,10 @@
     android:minHeight="72dp"
     android:minResizeWidth="250dp"
     android:minResizeHeight="72dp"
+    android:maxResizeWidth="520dp"
+    android:maxResizeHeight="180dp"
     android:previewLayout="@layout/widget_now_playing"
-    android:resizeMode="horizontal"
+    android:resizeMode="horizontal|vertical"
     android:targetCellWidth="4"
     android:targetCellHeight="1"
     android:updatePeriodMillis="0"

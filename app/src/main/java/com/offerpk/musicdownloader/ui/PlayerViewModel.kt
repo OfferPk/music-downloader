@@ -966,8 +966,13 @@ class PlayerViewModel(
     fun stopPreview() = controller.stopPreview()
 
     /** Stream a podcast (long YouTube audio) in the background. */
-    fun playPodcast(track: PreviewTrack, startPositionMs: Long = 0L) =
-        controller.playPodcast(track, startPositionMs)
+    fun playPodcast(
+        track: PreviewTrack,
+        startPositionMs: Long = 0L,
+        podcastCategory: String? = null,
+    ) = controller.playPodcast(
+        track, startPositionMs, podcastCategory,
+    )
 
     /** Stop a podcast — nothing is left behind. */
     fun stopPodcast() = controller.stopPodcast()

@@ -48,6 +48,8 @@ import com.offerpk.musicdownloader.data.ListeningGoals
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.download.PodcastDownloadManager
+import com.offerpk.musicdownloader.download.PodcastInterestAccrualSession
+import com.offerpk.musicdownloader.download.PodcastInterestLedgerStore
 import com.offerpk.musicdownloader.download.PodcastPeriodicSavePolicy
 import com.offerpk.musicdownloader.download.SavedPodcast
 import com.offerpk.musicdownloader.download.SavedPodcastStore
@@ -2941,6 +2943,8 @@ class PlaybackService : MediaLibraryService() {
                 categoryExtra = metadata?.extras
                     ?.getString(EXTRA_CATEGORY)
                     ?: currentCategory?.name,
+                podcastCategoryExtra = metadata?.extras
+                    ?.getString(EXTRA_PODCAST_CATEGORY),
                 // Play intent, not sounding state (v4.45):
                 // buffering shows Pause and taps to pause.
                 isPlaying = PlayIntentPolicy.showsPause(
@@ -2983,6 +2987,8 @@ class PlaybackService : MediaLibraryService() {
             artist = item?.mediaMetadata?.artist?.toString(),
             categoryExtra = item?.mediaMetadata?.extras
                 ?.getString(EXTRA_CATEGORY),
+            podcastCategoryExtra = item?.mediaMetadata
+                ?.extras?.getString(EXTRA_PODCAST_CATEGORY),
             // Same intent truth for the tap (v4.45): a
             // buffering track pauses, it does not "play".
             isPlaying = PlayIntentPolicy.showsPause(
@@ -3464,12 +3470,94 @@ class PlaybackService : MediaLibraryService() {
      * "podcast:" item saves, and only when its id is a known
      * episode; library songs, previews and radio are untouched.
      */
+    // v4.47 Core 1/2: interest accrues only from
+    // really-played small steps observed here (the
+    // service tick runs screen-off too). Seek jumps,
+    // paused scrubs and mark-played count nothing;
+    // leaving an episode early records the small
+    // quick-skip. Ledger is phone-only no-backup.
+    private val podcastInterestSession =
+        PodcastInterestAccrualSession()
+    private var podcastInterestEpisodeId: String? = null
+    private var podcastInterestLastPositionMs: Long = 0L
+    private var podcastInterestLastDurationMs: Long = 0L
+
+    private fun observePodcastInterest(
+        episodeId: String,
+        positionMs: Long,
+        durationMs: Long,
+        isPlaying: Boolean,
+    ) {
+        val episodes = PodcastDownloadManager.episodes.value
+        val episode = episodes.firstOrNull {
+            it.id == episodeId
+        } ?: return
+        val now = System.currentTimeMillis()
+        val previousId = podcastInterestEpisodeId
+        if (previousId != null && previousId != episodeId) {
+            finishPodcastInterest(now)
+        }
+        podcastInterestEpisodeId = episodeId
+        podcastInterestLastPositionMs = positionMs
+        podcastInterestLastDurationMs = durationMs
+        val accrual = podcastInterestSession.observe(
+            episode, positionMs, durationMs, isPlaying, now,
+        ) ?: return
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching {
+                PodcastInterestLedgerStore(this@PlaybackService)
+                    .recordAccrual(
+                        accrual,
+                        episodes.map { it.id }.toSet(),
+                    )
+            }
+        }
+    }
+
+    private fun finishPodcastInterest(nowMs: Long) {
+        val episodeId = podcastInterestEpisodeId ?: return
+        podcastInterestEpisodeId = null
+        val episodes = PodcastDownloadManager.episodes.value
+        val episode = episodes.firstOrNull {
+            it.id == episodeId
+        } ?: run {
+            podcastInterestSession.resetAnchor()
+            return
+        }
+        val skip = podcastInterestSession.finish(
+            episode,
+            podcastInterestLastPositionMs,
+            podcastInterestLastDurationMs,
+            nowMs,
+        ) ?: return
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching {
+                PodcastInterestLedgerStore(this@PlaybackService)
+                    .recordQuickSkip(
+                        skip,
+                        episodes.map { it.id }.toSet(),
+                    )
+            }
+        }
+    }
+
     private fun forceSavePodcastPosition() {
         if (!::player.isInitialized) return
-        val mediaId = player.currentMediaItem?.mediaId ?: return
-        if (!mediaId.startsWith(PODCAST_PREFIX)) return
+        val mediaId = player.currentMediaItem?.mediaId
+        if (mediaId == null ||
+            !mediaId.startsWith(PODCAST_PREFIX)
+        ) {
+            finishPodcastInterest(System.currentTimeMillis())
+            return
+        }
         val episodeId = mediaId.removePrefix(PODCAST_PREFIX)
         if (episodeId.isBlank()) return
+        observePodcastInterest(
+            episodeId,
+            player.currentPosition.coerceAtLeast(0L),
+            player.duration.takeIf { it > 0L } ?: 0L,
+            player.isPlaying,
+        )
         PodcastDownloadManager.updateEpisodePosition(
             id = episodeId,
             positionMs = player.currentPosition.coerceAtLeast(0L),
@@ -3506,6 +3594,10 @@ class PlaybackService : MediaLibraryService() {
             .coerceAtLeast(0L)
         val durationMs = player.duration
             .takeIf { it > 0L } ?: 0L
+        observePodcastInterest(
+            episodeId, positionMs, durationMs,
+            isPlaying = true,
+        )
         val known = PodcastDownloadManager
             .isKnownEpisode(episodeId)
         when (

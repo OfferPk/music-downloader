@@ -957,7 +957,11 @@ class PlayerController(
      * a download. [startPositionMs] resumes a re-resolved stream
      * after its URL expired mid-play.
      */
-    fun playPodcast(track: PreviewTrack, startPositionMs: Long = 0L) {
+    fun playPodcast(
+        track: PreviewTrack,
+        startPositionMs: Long = 0L,
+        podcastCategory: String? = null,
+    ) {
         val c = controller ?: return
         _podcast.value = track
         _preview.value = null
@@ -981,7 +985,9 @@ class PlayerController(
         desiredRepeatTarget = null
         c.repeatMode = Player.REPEAT_MODE_OFF
         c.setMediaItem(
-            track.toPodcastMediaItem(),
+            track.toPodcastMediaItem(
+                podcastCategory = podcastCategory,
+            ),
             StreamRecoveryPolicy.clampSeek(
                 startPositionMs, track.durationSec * 1000L,
             ),

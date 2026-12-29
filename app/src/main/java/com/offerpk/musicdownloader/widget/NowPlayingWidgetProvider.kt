@@ -136,6 +136,9 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 buildViews(
                     context, state,
                     compact = isCompact(appWidgetManager, id),
+                    minHeightDp = minHeightDp(
+                        appWidgetManager, id,
+                    ),
                 ),
             )
         }
@@ -156,6 +159,9 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 context,
                 NowPlayingWidgetBridge.currentState(),
                 compact = isCompact(appWidgetManager, appWidgetId),
+                minHeightDp = minHeightDp(
+                    appWidgetManager, appWidgetId,
+                ),
             ),
         )
     }
@@ -168,6 +174,13 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             ?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
             ?: 0,
     )
+
+    private fun minHeightDp(
+        manager: AppWidgetManager,
+        appWidgetId: Int,
+    ): Int = manager.getAppWidgetOptions(appWidgetId)
+        ?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+        ?: 0
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = when (intent.action) {
@@ -206,15 +219,22 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             )
             if (ids.isEmpty()) return
             for (id in ids) {
+                val options = manager.getAppWidgetOptions(id)
                 val compact = NowPlayingWidgetPolicy.isCompactWidth(
-                    manager.getAppWidgetOptions(id)
-                        ?.getInt(
-                            AppWidgetManager
-                                .OPTION_APPWIDGET_MIN_WIDTH,
-                        ) ?: 0,
+                    options?.getInt(
+                        AppWidgetManager
+                            .OPTION_APPWIDGET_MIN_WIDTH,
+                    ) ?: 0,
                 )
+                val minHeightDp = options?.getInt(
+                    AppWidgetManager
+                        .OPTION_APPWIDGET_MIN_HEIGHT,
+                ) ?: 0
                 manager.updateAppWidget(
-                    id, buildViews(context, state, compact),
+                    id,
+                    buildViews(
+                        context, state, compact, minHeightDp,
+                    ),
                 )
             }
         }
@@ -223,6 +243,7 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             context: Context,
             state: NowPlayingWidgetState?,
             compact: Boolean = false,
+            minHeightDp: Int = 0,
         ): RemoteViews {
             // v4.39: the receiver context follows the
             // phone; every widget string follows the app
@@ -313,15 +334,45 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                     localized.getString(R.string.widget_unknown_title)
                 },
             )
+            // Large-font face (v4.47 Enh3): pill drops
+            // first, artist only at a very large font, so
+            // no text is cut in the fixed height. The
+            // TalkBack summary below still speaks title,
+            // artist and section in full either way.
+            val fontScale = localized.resources
+                .configuration.fontScale
             views.setTextViewText(R.id.widget_artist, state.artist)
             views.setViewVisibility(
                 R.id.widget_artist,
-                if (state.artist.isBlank()) View.GONE else View.VISIBLE,
+                if (state.artist.isBlank() ||
+                    !NowPlayingWidgetPolicy.showArtist(fontScale)
+                ) {
+                    View.GONE
+                } else {
+                    View.VISIBLE
+                },
             )
-            views.setViewVisibility(R.id.widget_category, View.VISIBLE)
+            views.setViewVisibility(
+                R.id.widget_category,
+                if (NowPlayingWidgetPolicy
+                        .showCategoryPill(fontScale)
+                ) {
+                    View.VISIBLE
+                } else {
+                    View.GONE
+                },
+            )
             views.setTextViewText(
                 R.id.widget_category,
-                localized.getString(categoryLabelRes(state.category)),
+                categoryLabel(localized, state),
+            )
+            // Vertically resized widget (v4.47 Enh3): a
+            // taller face earns a second title line
+            // instead of cutting a long title short.
+            views.setInt(
+                R.id.widget_title, "setMaxLines",
+                NowPlayingWidgetPolicy
+                    .titleMaxLines(minHeightDp),
             )
 
             val artwork = decodeArtwork(context, state.artworkUri)
@@ -376,9 +427,7 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             val summaryTitle = state.title.ifBlank {
                 localized.getString(R.string.widget_unknown_title)
             }
-            val summaryCategory = localized.getString(
-                categoryLabelRes(state.category),
-            )
+            val summaryCategory = categoryLabel(localized, state)
             // Three truthful summaries (v4.45): playing,
             // paused and buffering each say what is really
             // happening; blank artist omitted, no empty gap.
@@ -473,6 +522,42 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 WidgetCategory.UNKNOWN ->
                     R.string.v445c_widget_category_unknown
             }
+
+        /**
+         * Pill / summary section label (v4.47 Core 8): a
+         * podcast with a known field reads "Podcast •
+         * ISP" (field name in the app language); a
+         * podcast without one reads plain Podcast, and
+         * every other section reads exactly as before.
+         * The field can never turn the label into Songs.
+         */
+        private fun categoryLabel(
+            localized: Context,
+            state: NowPlayingWidgetState,
+        ): String {
+            val field = state.podcastCategory
+            if (state.category != WidgetCategory.PODCAST ||
+                field == null
+            ) {
+                return localized.getString(
+                    categoryLabelRes(state.category),
+                )
+            }
+            val fieldLabel = localized.getString(
+                when (field) {
+                    "MUSIC" -> R.string.v446c_cat_music
+                    "PODCAST" -> R.string.v446c_cat_podcast
+                    "ISP" -> R.string.v446c_cat_isp
+                    "BUSINESS" -> R.string.v446c_cat_business
+                    "NEWS" -> R.string.v446c_cat_news
+                    else -> R.string.v446c_cat_others
+                },
+            )
+            return localized.getString(
+                R.string.v447c_podcast_category_label,
+                fieldLabel,
+            )
+        }
 
         private fun actionIntent(
             context: Context,

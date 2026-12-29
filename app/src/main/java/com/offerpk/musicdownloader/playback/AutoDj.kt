@@ -162,6 +162,20 @@ object AutoDjPolicy {
      * Build the mix. [pool] is whatever the chosen source holds;
      * [seedId] is the currently playing track for MATCH_CURRENT
      * (and the preferred opener when it is in the pool).
+     *
+     * Seed outside the pool (v4.47 Enh5): the current
+     * track is often not in the chosen pool (a Naat
+     * playing, Favourites chosen). [seedCategory],
+     * [seedBpm] and [seedEnergy] carry what is honestly
+     * known about it, strictly parsed by the caller —
+     * an unknown-category seed passes nulls, never a
+     * guessed Songs. Category precedence is strict:
+     * a section source (Songs/Naat/Qawwali chip) always
+     * wins, then the seed (in-pool first, then
+     * [seedCategory]), then the pool's dominant
+     * category. MATCH_CURRENT remembers the seed tempo
+     * even when the seed itself cannot open the mix:
+     * the opener is the pool track closest to it.
      */
     fun plan(
         pool: List<AutoDjTrack>,
@@ -170,6 +184,9 @@ object AutoDjPolicy {
         seedId: Long? = null,
         limit: Int = MAX_MIX_TRACKS,
         history: Map<ContentCategory, AutoDjHistory> = emptyMap(),
+        seedCategory: ContentCategory? = null,
+        seedBpm: Float? = null,
+        seedEnergy: Float? = null,
     ): AutoDjPlan {
         val distinct = pool.map { sanitizeTrack(it) }
             .distinctBy { it.id }
@@ -183,11 +200,14 @@ object AutoDjPolicy {
         // v3.97: a seed track in the pool names the
         // section; dominant only decides without a seed,
         // so a Naat seed never opens a Songs mix.
-        val seedCategory = seedId?.let { id ->
+        val inPoolSeedCategory = seedId?.let { id ->
             distinct.firstOrNull { it.id == id }?.category
         }
-        val category = source.category ?: seedCategory
-            ?: dominantCategory(distinct)
+        // Section source on top (v4.47 Enh5): an explicit
+        // Songs/Naat/Qawwali source is never overridden
+        // by whatever happens to be playing.
+        val category = source.category ?: inPoolSeedCategory
+            ?: seedCategory ?: dominantCategory(distinct)
         val inCategory = distinct.filter { it.category == category }
         val excluded = distinct.size - inCategory.size
         val known = inCategory.filter { it.known }
@@ -196,7 +216,9 @@ object AutoDjPolicy {
                 compareByDescending<AutoDjTrack> { it.tasteScore }
                     .thenBy { it.id },
             )
-        val orderedKnown = orderKnown(known, mode, seedId)
+        val orderedKnown = orderKnown(
+            known, mode, seedId, seedBpm, seedEnergy,
+        )
         // Artist diversity (v3.72): no artist more than
         // twice in a row while another artist is still
         // waiting in the same segment. The limit takes
@@ -336,6 +358,8 @@ object AutoDjPolicy {
         known: List<AutoDjTrack>,
         mode: AutoDjMode,
         seedId: Long?,
+        seedBpm: Float? = null,
+        seedEnergy: Float? = null,
     ): List<AutoDjTrack> {
         if (known.size <= 1) return known
         val seed = known.firstOrNull { it.id == seedId }
@@ -355,7 +379,15 @@ object AutoDjPolicy {
             }
             AutoDjMode.MATCH_CURRENT -> greedy(
                 known,
-                start = seed ?: known.minByOrNull { it.id },
+                // Seed tempo remembered (v4.47 Enh5): a
+                // seed outside the pool still chooses the
+                // opener closest to its measured tempo
+                // and energy. An unmeasured seed tempo
+                // (null / out of range) is never guessed:
+                // the old deterministic opener stands.
+                start = seed ?: closestToSeed(
+                    known, seedBpm, seedEnergy,
+                ) ?: known.minByOrNull { it.id },
             ) { from, candidate ->
                 abs((candidate.bpm ?: 0f) - (from.bpm ?: 0f)) / 60f +
                     abs(
@@ -364,6 +396,38 @@ object AutoDjPolicy {
                     )
             }
         }
+    }
+
+    /**
+     * Pool track closest to an outside-pool seed's
+     * measured tempo/energy (v4.47 Enh5), same cost
+     * shape as the MATCH_CURRENT chain. Null when the
+     * seed tempo is unknown or out of range — unknown
+     * is never guessed, and ties break by id so the
+     * plan stays deterministic.
+     */
+    fun closestToSeed(
+        known: List<AutoDjTrack>,
+        seedBpm: Float?,
+        seedEnergy: Float?,
+    ): AutoDjTrack? {
+        val bpm = seedBpm?.takeIf {
+            it.isFinite() && it in MIN_BPM..MAX_BPM
+        } ?: return null
+        val energy = seedEnergy?.takeIf { it.isFinite() }
+            ?.coerceIn(0f, 1f)
+        return known.filter { it.known }.minWithOrNull(
+            compareBy<AutoDjTrack> { candidate ->
+                abs((candidate.bpm ?: 0f) - bpm) / 60f +
+                    if (energy == null) {
+                        0f
+                    } else {
+                        abs(
+                            (candidate.energy ?: 0.5f) - energy,
+                        )
+                    } - candidate.tasteScore * 0.05f
+            }.thenBy { it.id },
+        )
     }
 
     /** Energy score for ordering; unknown energy counts medium. */

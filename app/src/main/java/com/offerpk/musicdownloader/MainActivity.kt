@@ -1333,7 +1333,10 @@ private fun MainScreen(
     LaunchedEffect(podcastPlayRequest, isConnected) {
         val request = podcastPlayRequest ?: return@LaunchedEffect
         if (!isConnected) return@LaunchedEffect
-        playerViewModel.playPodcast(request.track, request.startPositionMs)
+        playerViewModel.playPodcast(
+            request.track, request.startPositionMs,
+            request.podcastCategory,
+        )
         podcastViewModel.clearPlayRequest()
     }
 

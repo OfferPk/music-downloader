@@ -514,6 +514,26 @@ object PodcastSubscriptionManager {
     }
 
     /**
+     * Interest weights for auto-queue ordering
+     * (v4.47 Core 9), read from the phone-only
+     * no-backup ledger. Read-only here: seeding,
+     * accrual and legacy migration belong to the
+     * playback/ViewModel wiring, so until that runs
+     * there is no ledger and ordering is age-only.
+     * The weights never leave this ordering decision.
+     */
+    private fun interestWeights(
+        episodes: List<PodcastEpisode>,
+        nowMs: Long,
+    ): Map<PodcastCategory, Double> {
+        val context = appContext ?: return emptyMap()
+        return runCatching {
+            PodcastInterestLedgerStore(context)
+                .weightsIfPresent(episodes, nowMs)
+        }.getOrNull() ?: emptyMap()
+    }
+
+    /**
      * Backlog prefetch (v4.37): opt-in, default off.
      * Queues each followed show's oldest unplayed,
      * not-yet-downloaded episode — one per show, flood
@@ -533,13 +553,21 @@ object PodcastSubscriptionManager {
         // episodes are never cancelled or deleted.
         if (!prefetchBatteryAllows()) return
         val episodes = PodcastDownloadManager.episodes.value
+        val nowMs = System.currentTimeMillis()
+        val enabled = backlogPrefetchEnabled()
         val ids = PodcastSubscriptionPlanner
             .backlogPrefetchIds(
                 episodes = episodes,
                 subscriptions = _subscriptions.value,
-                enabled = backlogPrefetchEnabled(),
+                enabled = enabled,
                 existingAutoActive = PodcastSubscriptionPlanner
                     .autoActiveCount(episodes),
+                interestWeights = if (enabled) {
+                    interestWeights(episodes, nowMs)
+                } else {
+                    emptyMap()
+                },
+                nowMs = nowMs,
             )
         for (id in ids) {
             PodcastDownloadManager.queueEpisodeDownload(
@@ -576,12 +604,18 @@ object PodcastSubscriptionManager {
         if (stale.isNotEmpty()) {
             PodcastDownloadManager.clearCapHeld(stale)
         }
+        val currentEpisodes =
+            PodcastDownloadManager.episodes.value
+        val nowMs = System.currentTimeMillis()
         val ids = PodcastSubscriptionPlanner
             .capHeldPromotionIds(
-                PodcastDownloadManager.episodes.value,
+                currentEpisodes,
                 PodcastSubscriptionPlanner.autoActiveCount(
-                    PodcastDownloadManager.episodes.value,
+                    currentEpisodes,
                 ),
+                interestWeights =
+                interestWeights(currentEpisodes, nowMs),
+                nowMs = nowMs,
             )
         for (id in ids) {
             val episode = PodcastDownloadManager.episodes.value

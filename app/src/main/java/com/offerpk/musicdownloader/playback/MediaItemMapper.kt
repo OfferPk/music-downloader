@@ -130,13 +130,58 @@ fun PreviewTrack.toPreviewMediaItem(): MediaItem {
 }
 
 /**
+ * MediaMetadata extras key carrying the podcast-INTERNAL
+ * category (v4.47 Core 8): MUSIC / PODCAST / ISP /
+ * BUSINESS / NEWS / OTHERS, the field an episode was
+ * sorted into. This is deliberately a SEPARATE key from
+ * [EXTRA_CATEGORY]: the playback category stays PODCAST
+ * whatever the field is, so a podcast sorted as ISP can
+ * never be read as a library section, and Songs / Naat /
+ * Qawwali isolation never depends on this label. Read by
+ * the widget for its "Podcast • field" pill; absent or
+ * unknown reads as plain Podcast, never as Songs.
+ */
+const val EXTRA_PODCAST_CATEGORY = "podcast_category"
+
+/**
+ * Strict guard for [EXTRA_PODCAST_CATEGORY] values
+ * (v4.47 Core 8), pure so it is unit-testable: only the
+ * six known podcast fields pass, trimmed and upper-cased.
+ * Anything else — blank, a library section name like
+ * SONGS, a corrupt or future value — reads null, so an
+ * unknown podcast is labelled plain Podcast and can
+ * never surface as Songs.
+ */
+object PodcastCategoryExtra {
+    val KNOWN: Set<String> = setOf(
+        "MUSIC", "PODCAST", "ISP", "BUSINESS", "NEWS",
+        "OTHERS",
+    )
+
+    fun sanitize(raw: String?): String? =
+        raw?.trim()?.uppercase()?.takeIf { it in KNOWN }
+}
+
+/**
  * A podcast as a Media3 item. Same shape as a preview (remote stream
  * URL, never a file), but the media id is prefixed "podcast:" so the
  * service can tell it apart — it puts a Stop button in the
  * notification for podcasts, and the resume logic ignores it like any
  * non-numeric id.
+ *
+ * [podcastCategory] is the episode's podcast-internal
+ * field name (v4.47 Core 8), stamped under
+ * [EXTRA_PODCAST_CATEGORY] only when [PodcastCategoryExtra]
+ * accepts it. Null (a pasted link with no episode row)
+ * stamps nothing: the widget then says plain Podcast.
+ * PlayerController.playPodcast passes
+ * the playing episode's category name here (slice B owns
+ * that call site); until then the extra is simply absent
+ * and every reader falls back truthfully.
  */
-fun PreviewTrack.toPodcastMediaItem(): MediaItem {
+fun PreviewTrack.toPodcastMediaItem(
+    podcastCategory: String? = null,
+): MediaItem {
     val artwork = thumbnailUrl?.let { Uri.parse(it) }
     return MediaItem.Builder()
         .setMediaId("${StreamRecoveryPolicy.PODCAST_PREFIX}$videoId")
@@ -149,6 +194,10 @@ fun PreviewTrack.toPodcastMediaItem(): MediaItem {
                 .setIsPlayable(true)
                 .setExtras(Bundle().apply {
                     putString(EXTRA_CATEGORY, MediaContentKind.PODCAST.name)
+                    PodcastCategoryExtra.sanitize(podcastCategory)
+                        ?.let { field ->
+                            putString(EXTRA_PODCAST_CATEGORY, field)
+                        }
                 })
                 .build(),
         )

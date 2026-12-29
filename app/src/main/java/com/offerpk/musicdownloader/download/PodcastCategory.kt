@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.download
 
 import java.util.Locale
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.ln
 
@@ -66,27 +67,81 @@ enum class PodcastCategorySource {
 }
 
 /**
- * Local keyword classifier (v4.46 Core 3): English,
- * Roman Urdu and Urdu script, fully offline. Field
- * precedence is deliberate — ISP first (Chief's own
- * field, strong signals), then Business, News,
- * Music, generic Podcast talk, else OTHERS.
+ * Local keyword classifier (v4.46 Core 3, v4.47
+ * Core 10a): English, Roman Urdu and Urdu script,
+ * fully offline.
  *
- * Matching is word-boundary aware: a keyword inside
- * a longer word never fires ("song" in "songwriter"
- * style substrings, "net" inside other words), so
- * titles are not mislabelled by accident.
+ * Title-first, scored: the title decides whenever
+ * it carries a field signal (ISP / Business / News /
+ * Music), scored by distinct keyword hits so three
+ * Business words beat one stray ISP word; the old
+ * field precedence (ISP, then Business, News,
+ * Music) only breaks ties. The show name is the
+ * fallback when the title has no field signal — a
+ * generic title ("Episode 12") of an ISP show is
+ * ISP, while a Business title on an ISP show stays
+ * Business. Generic talk words (podcast, episode,
+ * guest, گفتگو) are format, not field: they only
+ * label PODCAST when neither title nor show names
+ * a field, else OTHERS.
+ *
+ * Matching is whole-token: a keyword inside a
+ * longer word never fires ("bill" in "billboard",
+ * "بل" in "بلدیہ", "earning" in "learnings"), so
+ * titles are not mislabelled by accident. This
+ * classifier only ever fills an unset category;
+ * MANUAL and GEMINI rows are never overwritten
+ * (see [withLocalCategory]).
  */
 object PodcastCategoryClassifier {
 
     fun classify(title: String, show: String): PodcastCategory {
-        val text = normalize("$title $show")
-        if (text.isBlank()) return PodcastCategory.OTHERS
-        for ((category, pattern) in PATTERNS) {
-            if (pattern.containsMatchIn(text)) return category
+        val titleScores = scoresFor(title)
+        bestField(titleScores)?.let { return it }
+        val showScores = scoresFor(show)
+        bestField(showScores)?.let { return it }
+        val talk = (titleScores[PodcastCategory.PODCAST] ?: 0) +
+            (showScores[PodcastCategory.PODCAST] ?: 0)
+        return if (talk > 0) {
+            PodcastCategory.PODCAST
+        } else {
+            PodcastCategory.OTHERS
         }
-        return PodcastCategory.OTHERS
     }
+
+    /**
+     * Distinct keyword hits per category in [text]
+     * (all six keys, OTHERS always 0 — it is the
+     * no-signal fallback, never a keyword). Exposed
+     * so the scoring is testable and explainable.
+     */
+    fun scoresFor(text: String): Map<PodcastCategory, Int> {
+        val cleaned = clean(text)
+        if (cleaned.isBlank()) {
+            return PodcastCategory.entries.associateWith { 0 }
+        }
+        val tokens = cleaned.split(' ').toSet()
+        val padded = " $cleaned "
+        return PodcastCategory.entries.associateWith { category ->
+            KEYWORDS[category].orEmpty().count { keyword ->
+                if (' ' in keyword) {
+                    " $keyword " in padded
+                } else {
+                    keyword in tokens
+                }
+            }
+        }
+    }
+
+    /** Highest-scoring field category, tie by precedence. */
+    private fun bestField(
+        scores: Map<PodcastCategory, Int>,
+    ): PodcastCategory? = FIELD_PRECEDENCE
+        .filter { (scores[it] ?: 0) > 0 }
+        .maxWithOrNull(
+            compareBy<PodcastCategory> { scores[it] ?: 0 }
+                .thenBy { -FIELD_PRECEDENCE.indexOf(it) },
+        )
 
     /**
      * [episode] with a local category filled in, only
@@ -124,111 +179,124 @@ object PodcastCategoryClassifier {
         )
     }
 
-    private fun normalize(raw: String): String =
+    /**
+     * Lowercase, Urdu keyboard variants folded, vowel
+     * marks dropped, punctuation to spaces — so token
+     * equality is the word-boundary test. Hyphens stay
+     * inside a token ("wi-fi", "e-commerce").
+     */
+    private fun clean(raw: String): String =
         raw.lowercase(Locale.ROOT)
-            // Urdu letter variants typed on different
-            // keyboards mean the same word.
             .replace('ي', 'ی')
+            .replace('ى', 'ی')
             .replace('ك', 'ک')
             .replace('ـ', ' ')
+            .replace('\u200C', ' ')
+            .replace(DIACRITICS, "")
+            .replace(NON_TOKEN, " ")
+            .replace(WHITESPACE, " ")
             .trim()
 
-    private fun patternOf(keywords: List<String>): Regex =
-        Regex(
-            keywords.joinToString("|") {
-                Regex.escape(it)
-            }.let { body ->
-                "(?<![\\p{L}\\p{N}])(?:$body)" +
-                    "(?![\\p{L}\\p{N}])"
-            },
-        )
+    private val DIACRITICS = Regex("[\u064B-\u0652\u0670]")
+    private val NON_TOKEN = Regex("[^\\p{L}\\p{N}-]+")
+    private val WHITESPACE = Regex("\\s+")
 
-    // Order IS the precedence: ISP, Business, News,
-    // Music, Podcast. OTHERS is the fallback.
-    private val PATTERNS: List<Pair<PodcastCategory, Regex>> =
-        listOf(
-            PodcastCategory.ISP to patternOf(
-                listOf(
-                    "internet", "fiber", "fibre", "router",
-                    "billing", "olt", "mikrotik", "broadband",
-                    "wifi", "wi-fi", "net package", "isp",
-                    "ftth", "fttx", "gpon", "epon", "onu",
-                    "ont", "splitter", "splitters",
-                    "splicing", "bandwidth", "mbps",
-                    "backhaul", "uplink", "ethernet",
-                    "cat6", "nayatel", "ptcl", "stormfiber",
-                    "transworld", "fiber net", "net band",
-                    "net slow", "wifi masla",
-                    "internet package",
-                    "انٹرنیٹ", "فائبر", "راؤٹر", "بلنگ",
-                    "براڈبینڈ", "وائی فائی", "وائیفائی",
-                    "نیٹ پیکج", "نیٹ", "اسپلٹر",
-                    "بینڈوتھ", "مائیکروٹک",
-                ),
+    // Tie-break precedence only; score decides first.
+    private val FIELD_PRECEDENCE = listOf(
+        PodcastCategory.ISP,
+        PodcastCategory.BUSINESS,
+        PodcastCategory.NEWS,
+        PodcastCategory.MUSIC,
+    )
+
+    private val KEYWORDS: Map<PodcastCategory, List<String>> =
+        mapOf(
+            PodcastCategory.ISP to listOf(
+                "internet", "fiber", "fibre", "router",
+                "bill", "bills", "billing", "connection",
+                "connections", "package", "packages",
+                "olt", "mikrotik", "broadband",
+                "wifi", "wi-fi", "net package", "isp",
+                "ftth", "fttx", "gpon", "epon", "onu",
+                "ont", "splitter", "splitters",
+                "splicing", "bandwidth", "mbps",
+                "backhaul", "uplink", "ethernet",
+                "cat6", "nayatel", "ptcl", "stormfiber",
+                "transworld", "fiber net", "net band",
+                "net slow", "wifi masla", "modem",
+                "cable", "speed test", "ping", "latency",
+                "data package", "monthly bill",
+                "internet package", "fiber connection",
+                "انٹرنیٹ", "فائبر", "راؤٹر", "بل",
+                "بلنگ", "کنکشن", "پیکیج", "پیکج",
+                "براڈبینڈ", "وائی فائی", "وائیفائی",
+                "نیٹ پیکج", "نیٹ", "اسپلٹر", "کیبل",
+                "بینڈوتھ", "مائیکروٹک", "اسپیڈ",
             ),
-            PodcastCategory.BUSINESS to patternOf(
-                listOf(
-                    "business", "karobar", "kaarobar",
-                    "market", "markets", "startup",
-                    "startups", "paisa", "paisay", "paise",
-                    "entrepreneur", "entrepreneurship",
-                    "trade", "trading", "stock market",
-                    "share market", "investment",
-                    "investments", "invest", "profit",
-                    "munafa", "dukaan", "dukan", "company",
-                    "companies", "brand", "branding",
-                    "marketing", "sales", "ecommerce",
-                    "e-commerce", "freelancing",
-                    "freelancer", "rozgar", "kamai",
-                    "amdani", "economy", "economic",
-                    "maeeshat", "sarmaya",
-                    "کاروبار", "بازار", "منافع", "پیسہ",
-                    "پیسے", "دکان", "تجارت", "مارکیٹ",
-                    "بزنس", "کمائی", "روزگار", "کمپنی",
-                    "معیشت", "سرمایہ", "اسٹارٹاپ",
-                    "اسٹارٹ اپ",
-                ),
+            PodcastCategory.BUSINESS to listOf(
+                "business", "karobar", "kaarobar",
+                "market", "markets", "startup",
+                "startups", "paisa", "paisay", "paise",
+                "entrepreneur", "entrepreneurship",
+                "trade", "trading", "stock market",
+                "share market", "stock", "shares",
+                "investment", "investments", "invest",
+                "profit", "munafa", "dukaan", "dukan",
+                "company", "companies", "brand",
+                "branding", "marketing", "sales",
+                "ecommerce", "e-commerce", "freelancing",
+                "freelancer", "rozgar", "kamai",
+                "earning", "earnings", "online earning",
+                "income", "revenue", "salary",
+                "tankhwah", "nokri", "dollar", "crypto",
+                "amdani", "economy", "economic",
+                "maeeshat", "sarmaya",
+                "کاروبار", "کاروباری", "بازار", "منڈی",
+                "منافع", "پیسہ", "پیسے", "دکان",
+                "تجارت", "تاجر", "مارکیٹ", "بزنس",
+                "کمائی", "آمدنی", "تنخواہ", "ڈالر",
+                "روزگار", "کمپنی", "معیشت", "سرمایہ",
+                "اسٹاک", "شیئر", "اسٹارٹاپ",
+                "اسٹارٹ اپ",
             ),
-            PodcastCategory.NEWS to patternOf(
-                listOf(
-                    "news", "khabar", "khabren", "khabrein",
-                    "headline", "headlines",
-                    "breaking news", "news anchor",
-                    "bulletin", "akhbar", "sahafat",
-                    "reporter", "reporting",
-                    "current affairs", "siyasat",
-                    "politics", "political", "election",
-                    "elections", "hukumat",
-                    "خبریں", "خبر", "سرخی", "سرخیاں",
-                    "اخبار", "صحافت", "حکومت", "سیاست",
-                    "انتخاب", "انتخابات", "وزیر",
-                    "بریکنگ نیوز", "تازہ خبریں",
-                ),
+            PodcastCategory.NEWS to listOf(
+                "news", "khabar", "khabren", "khabrein",
+                "headline", "headlines", "anchor",
+                "breaking news", "news anchor",
+                "bulletin", "akhbar", "sahafat",
+                "sahafi", "tajzia", "tajziya",
+                "reporter", "reporting",
+                "current affairs", "siyasat",
+                "politics", "political", "election",
+                "elections", "hukumat",
+                "خبریں", "خبر", "سرخی", "سرخیاں",
+                "اخبار", "صحافت", "صحافی", "اینکر",
+                "تجزیہ", "تجزیاتی", "حکومت", "سیاست",
+                "سیاسی", "انتخاب", "انتخابات", "وزیر",
+                "بریکنگ نیوز", "تازہ خبریں",
             ),
-            PodcastCategory.MUSIC to patternOf(
-                listOf(
-                    "music", "gaana", "gana", "gaanay",
-                    "ganay", "song", "songs", "singer",
-                    "singers", "singing", "album",
-                    "albums", "concert", "melody", "dhun",
-                    "naghma", "naghmay", "vocalist",
-                    "remix",
-                    "موسیقی", "گانا", "گانے", "گلوکار",
-                    "گلوکارہ", "نغمہ", "نغمے", "دھن",
-                    "گیت",
-                ),
+            PodcastCategory.MUSIC to listOf(
+                "music", "gaana", "gana", "gaanay",
+                "ganay", "song", "songs", "singer",
+                "singers", "singing", "album",
+                "albums", "concert", "melody", "dhun",
+                "naghma", "naghmay", "vocalist",
+                "remix", "lyrics", "guitar", "piano",
+                "raag", "saz",
+                "موسیقی", "گانا", "گانے", "گلوکار",
+                "گلوکارہ", "نغمہ", "نغمے", "دھن",
+                "گیت", "راگ", "ساز",
             ),
-            PodcastCategory.PODCAST to patternOf(
-                listOf(
-                    "podcast", "podcasts", "interview",
-                    "interviews", "guftagu", "episode",
-                    "episodes", "talk show",
-                    "conversation", "conversations",
-                    "baat cheet", "baatcheet", "mehmaan",
-                    "guest",
-                    "گفتگو", "انٹرویو", "پوڈکاسٹ",
-                    "قسط", "اقساط", "مہمان", "بات چیت",
-                ),
+            PodcastCategory.PODCAST to listOf(
+                "podcast", "podcasts", "interview",
+                "interviews", "guftagu", "episode",
+                "episodes", "talk show", "host",
+                "conversation", "conversations",
+                "baat cheet", "baatcheet", "mehmaan",
+                "guest",
+                "گفتگو", "انٹرویو", "پوڈکاسٹ",
+                "میزبان", "قسط", "اقساط", "مہمان",
+                "بات چیت",
             ),
         )
 }
@@ -642,4 +710,67 @@ object PodcastCategoryPlanner {
             }.thenBy { it.index },
         )
         .map { it.value }
+}
+
+/**
+ * Auto-queue ordering score (v4.47 Core 9): backlog
+ * prefetch and cap-held promotion order their
+ * already-eligible candidates by a BOUNDED interest
+ * boost plus a BOUNDED age (anti-starve) boost.
+ *
+ * Interest can lift a fresh episode of a much-heard
+ * field ahead of a moderately old one, but it can
+ * never starve the old one forever: the age boost
+ * ceiling is above the interest ceiling, so a
+ * long-waiting episode of any field eventually
+ * outranks a fresh top-interest one. A field with
+ * no listening gets boost 0 — it sinks, it is
+ * never excluded. This only orders auto work the
+ * existing caps already allowed; manual downloads,
+ * Wi-Fi / budget / scheduler / storage gates and
+ * the flood caps are untouched by it.
+ */
+object PodcastInterestQueueRanking {
+
+    /** Interest boost ceiling (log rank boost 0..1). */
+    const val MAX_INTEREST_BOOST = 1.0
+
+    /** Age boost ceiling — above interest, on purpose. */
+    const val MAX_AGE_BOOST = 1.5
+
+    /** Days of waiting for ~63% of the age ceiling. */
+    const val AGE_TIME_CONSTANT_DAYS = 14.0
+
+    private const val DAY_MS = 86_400_000.0
+
+    /** Bounded interest boost of [category], 0..1. */
+    fun interestBoost(
+        category: PodcastCategory,
+        weights: Map<PodcastCategory, Double>,
+    ): Double = PodcastCategoryInterest
+        .rankBoost(category, weights)
+        .coerceIn(0.0, MAX_INTEREST_BOOST)
+
+    /**
+     * Bounded anti-starve boost for waiting since
+     * [addedAtMs]: 0 when fresh (or added in the
+     * future / unknown), rising with age towards
+     * [MAX_AGE_BOOST] but never past it.
+     */
+    fun ageBoost(addedAtMs: Long, nowMs: Long): Double {
+        if (addedAtMs <= 0L || nowMs <= addedAtMs) return 0.0
+        val ageDays = (nowMs - addedAtMs) / DAY_MS
+        return MAX_AGE_BOOST *
+            (1.0 - exp(-ageDays / AGE_TIME_CONSTANT_DAYS))
+    }
+
+    /** Combined ordering score; higher queues sooner. */
+    fun score(
+        episode: PodcastEpisode,
+        weights: Map<PodcastCategory, Double>,
+        nowMs: Long,
+    ): Double = interestBoost(
+        PodcastCategoryPlanner.displayCategory(episode),
+        weights,
+    ) + ageBoost(episode.addedAtMs, nowMs)
 }
