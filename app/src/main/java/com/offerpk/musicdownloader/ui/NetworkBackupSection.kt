@@ -335,6 +335,12 @@ fun NetworkBackupSection(
     // Export busy guard (v3.87): picker launch through
     // serialization/write, a second export cannot start.
     var exportBusy by remember { mutableStateOf(false) }
+    // Import/undo busy (v4.42): one restore or undo at
+    // a time in the UI; the process-wide backup mutex
+    // is the backstop (auto-backup worker included),
+    // this state is what the user sees and what stops
+    // a double tap queueing a second import/undo.
+    var restoreBusy by remember { mutableStateOf(false) }
     var pendingExportPassword by remember {
         mutableStateOf<CharArray?>(null)
     }
@@ -455,7 +461,15 @@ fun NetworkBackupSection(
             context.getString(
                 R.string.backup_summary_podcast_subscriptions,
                 result.podcastSubscriptionsRestored,
-            ),
+            ) + if (result.podcastSubscriptionsRestricted > 0) {
+                "\n" + context.getString(
+                    R.string
+                        .backup_summary_podcast_restricted,
+                    result.podcastSubscriptionsRestricted,
+                )
+            } else {
+                ""
+            },
             context.getString(
                 R.string.backup_summary_settings,
                 result.settingsRestored,
@@ -514,10 +528,17 @@ fun NetworkBackupSection(
         ) {
             scope.launch {
                 val plan = withContext(Dispatchers.IO) {
+                    // Fail closed (v4.42): loadChecked
+                    // keeps unreadable apart from empty.
+                    // A record that cannot be read (or a
+                    // load that throws) holds the whole
+                    // bulk offer — a removed AI song must
+                    // never come back because its removal
+                    // record was unreadable.
                     val ideas = runCatching {
                         AiGeminiIdeasStore(
                             context.applicationContext,
-                        ).load()
+                        ).loadChecked()
                     }.getOrNull()
                     val tombstones =
                         ideas?.tombstones ?: emptyList()
@@ -529,10 +550,13 @@ fun NetworkBackupSection(
                     // (cleanup-removed never counts) and
                     // dismissed Review rows. A removed
                     // song is never offered back in bulk.
-                    val removedUserKeys = runCatching {
+                    val songsState = runCatching {
                         AiSongsStore(
                             context.applicationContext,
-                        ).load().entries
+                        ).loadChecked()
+                    }.getOrNull()
+                    val removedUserKeys = runCatching {
+                        songsState?.entries.orEmpty()
                             .filter {
                                 it.status ==
                                     AiSongStatus.REMOVED &&
@@ -544,12 +568,16 @@ fun NetworkBackupSection(
                                     it.category
                             }.toSet()
                     }.getOrDefault(emptySet())
+                    val removalRecordReadable =
+                        ideas != null && songsState != null
                     val dismissed =
                         ideas?.dismissedReviewIds
                             ?: emptyList()
                     val planned =
                         BackupMissingDownloadPlanner.plan(
                             missing,
+                            removalRecordReadable =
+                                removalRecordReadable,
                         ) { song, category ->
                             AiGeminiIdeasPolicy
                                 .isTombstoned(
@@ -1400,7 +1428,8 @@ fun NetworkBackupSection(
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
-                enabled = backupManager != null && !exportBusy,
+                enabled = backupManager != null && !exportBusy &&
+                    !restoreBusy,
                 onClick = { showExportDialog = true },
                 modifier = anchorModifier(
                     DownloadAnchor.ENCRYPTED_BACKUP,
@@ -1418,11 +1447,21 @@ fun NetworkBackupSection(
                 )
             }
             OutlinedButton(
-                enabled = backupManager != null,
+                enabled = backupManager != null && !restoreBusy,
                 onClick = {
                     importLauncher.launch(arrayOf("application/json", "*/*"))
                 },
             ) { Text(stringResource(R.string.backup_import)) }
+        }
+        if (restoreBusy) {
+            Text(
+                stringResource(R.string.backup_restore_working),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
         }
         if (interruptedExport != null && backupManager != null) {
             // Interrupted export (v3.89): honest "may not
@@ -1567,7 +1606,10 @@ fun NetworkBackupSection(
             }
         }
         if (undoAvailable && backupManager != null) {
-            OutlinedButton(onClick = { showUndoConfirm = true }) {
+            OutlinedButton(
+                enabled = !restoreBusy,
+                onClick = { showUndoConfirm = true },
+            ) {
                 Text(stringResource(R.string.backup_undo_last))
             }
         }
@@ -2146,13 +2188,16 @@ fun NetworkBackupSection(
                     TextButton(
                         // v4.34: no undo mid-batch while the
                         // missing downloads are being handed
-                        // to the engine.
-                        enabled = !missingDownloadBusy,
+                        // to the engine. v4.42: nor while an
+                        // import/undo is already running.
+                        enabled = !missingDownloadBusy &&
+                            !restoreBusy,
                         onClick = {
                             val manager = backupManager
                             summary = null
                             summaryUndoJournal = null
                             summaryMissingPlan = null
+                            restoreBusy = true
                             scope.launch {
                                 try {
                                     val result =
@@ -2183,6 +2228,8 @@ fun NetworkBackupSection(
                                     throw e
                                 } catch (e: Exception) {
                                     summary = backupErrorText(context, e)
+                                } finally {
+                                    restoreBusy = false
                                 }
                             }
                         },
@@ -2580,6 +2627,20 @@ fun NetworkBackupSection(
                             ),
                         )
                     }
+                    if (preview.podcastSubscriptionsToRestrict > 0) {
+                        // Restrictive merge truth (v4.42):
+                        // existing subscriptions tightened,
+                        // queued auto episodes dequeued —
+                        // said before confirming, not after.
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_preview_podcast_restricted,
+                                preview
+                                    .podcastSubscriptionsToRestrict,
+                            ),
+                        )
+                    }
                     if (preview.duplicateSongRowsMerged > 0 ||
                         preview.duplicateLibraryRowsMerged > 0
                     ) {
@@ -2662,11 +2723,14 @@ fun NetworkBackupSection(
             },
             confirmButton = {
                 TextButton(
-                    enabled = backupManager != null,
+                    enabled = backupManager != null &&
+                        !restoreBusy,
                     onClick = {
                         val manager = backupManager
                             ?: return@TextButton
+                        if (restoreBusy) return@TextButton
                         pendingRestore = null
+                        restoreBusy = true
                         scope.launch {
                             try {
                                 val result = withContext(
@@ -2682,6 +2746,8 @@ fun NetworkBackupSection(
                                 throw e
                             } catch (e: Exception) {
                                 summary = backupErrorText(context, e)
+                            } finally {
+                                restoreBusy = false
                             }
                         }
                     },
@@ -2713,11 +2779,14 @@ fun NetworkBackupSection(
             },
             confirmButton = {
                 TextButton(
-                    enabled = backupManager != null,
+                    enabled = backupManager != null &&
+                        !restoreBusy,
                     onClick = {
                         val manager = backupManager
                             ?: return@TextButton
+                        if (restoreBusy) return@TextButton
                         showUndoConfirm = false
+                        restoreBusy = true
                         scope.launch {
                             try {
                                 val journal = manager.pendingUndoJournal()
@@ -2754,6 +2823,8 @@ fun NetworkBackupSection(
                                 throw e
                             } catch (e: Exception) {
                                 summary = backupErrorText(context, e)
+                            } finally {
+                                restoreBusy = false
                             }
                         }
                     },
@@ -2799,6 +2870,18 @@ private fun MissingExclusionLines(
             stringResource(
                 R.string.backup_missing_download_tombstoned,
                 plan.tombstonedCount,
+            ),
+        )
+    }
+    if (plan.heldUnreadableCount > 0) {
+        // Fail-closed reason (v4.42): the removed-AI
+        // record could not be read, so these are held,
+        // never offered on a guess.
+        Text(
+            stringResource(
+                R.string
+                    .backup_missing_download_held_unreadable,
+                plan.heldUnreadableCount,
             ),
         )
     }

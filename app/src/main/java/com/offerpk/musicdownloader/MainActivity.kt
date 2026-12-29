@@ -1503,6 +1503,15 @@ private fun MainScreen(
                 },
                 onNext = { playerViewModel.next() },
                 onPrevious = { playerViewModel.previous() },
+                // Transport truth (v4.42): the same
+                // availability + buffering state the
+                // Mini Player below already reads.
+                hasNext = transportNow.hasNext,
+                previousEnabled = transportNow.previousEnabled,
+                previousRestarts = transportNow.previousRestarts,
+                isBuffering = com.offerpk.musicdownloader
+                    .playback.PlayIntentPolicy
+                    .isBuffering(playbackStateNow),
                 onExit = {
                     showCarMode = false
                     returnToHubIfNeeded()

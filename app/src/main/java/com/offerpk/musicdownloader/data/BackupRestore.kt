@@ -68,6 +68,14 @@ data class BackupPreview(
     val podcastSubscriptionsToAdd: Int = 0,
     /** Of those, how many carry auto-download on (v3.74). */
     val podcastAutoDownloadToAdd: Int = 0,
+    /**
+     * v4.42: subscriptions already on this phone whose
+     * toggles the restrictive merge would tighten
+     * (auto-download off and/or Wi-Fi-only on, queued
+     * auto episodes dequeued). A restore that only
+     * restricts is a real change, never "nothing".
+     */
+    val podcastSubscriptionsToRestrict: Int = 0,
     /** v3.96: checksum verified, or legacy without one. */
     val integrityVerified: Boolean = false,
     val droppedUnknownCategorySongs: Int = 0,
@@ -113,6 +121,7 @@ data class BackupPreview(
             librariesToCreate == 0 && linksToAdd == 0 &&
             settingsThatWillChange == 0 &&
             podcastSubscriptionsToAdd == 0 &&
+            podcastSubscriptionsToRestrict == 0 &&
             metadataToRestore == 0
 }
 
@@ -255,6 +264,32 @@ fun djPutBack(
         stillApplied = dj(now) == dj(after),
     )
 }
+
+/**
+ * Undo may delete a playlist the restore itself created
+ * (v4.42) only while it is still exactly what the
+ * restore left: same name, no songs beyond the links
+ * undo already removed, and its cover is either the
+ * relinked cover the restore set ([artworkAfter]) or
+ * the pre-restore cover the artwork put-back already
+ * restored ([artworkBefore]) — the put-back runs first,
+ * so accepting only [artworkAfter] kept every created
+ * playlist with a relinked cover forever. A cover the
+ * user chose since (any third value), a rename, or a
+ * song the user added keeps the playlist. Without a
+ * journal artwork entry both values are null, so a
+ * user-added cover still keeps it.
+ */
+fun undoCreatedLibraryDeletable(
+    nameMatches: Boolean,
+    songsEmpty: Boolean,
+    currentArtworkPath: String?,
+    artworkBefore: String?,
+    artworkAfter: String?,
+): Boolean =
+    nameMatches && songsEmpty &&
+        (currentArtworkPath == artworkAfter ||
+            currentArtworkPath == artworkBefore)
 
 /**
  * v4.36: automatic backup is on but cannot run on this

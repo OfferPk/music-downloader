@@ -534,6 +534,24 @@ class PlayerViewModel(
         viewModelScope.launch {
             controller.repeatState.collect { _repeatBadge.value = it.badge }
         }
+        // Radio heal Recent truth (v4.42): a service-side
+        // heal rewrites the stored Recent URL and then
+        // publishes the healed extra, which lands here
+        // as a radio change. Re-read Recent from storage
+        // on every radio emission so the Recent section
+        // shows the live URL, never the dead one this
+        // heal already spent its one attempt on. Read
+        // only — playRadio stays the one writer here.
+        viewModelScope.launch {
+            controller.radio.collect {
+                val stored = RadioBrowser.decodeRecent(
+                    settings.radioRecentRaw,
+                )
+                if (stored != _radioRecent.value) {
+                    _radioRecent.value = stored
+                }
+            }
+        }
         // Follow the playing track's bookmarks; a track change also
         // drops any A-B loop, so a loop can never seek inside a
         // different track or section.

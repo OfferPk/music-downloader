@@ -97,12 +97,10 @@ object BatchLinkIntake {
             "/[^\\s<>\"'()\\[\\]{}]*)",
     )
 
-    private val CREDENTIALS = Regex("(?i)^https?://[^/\\s@]+@")
-    private val SENSITIVE_PARAM = Regex(
-        "(?i)[?&#;](access_token|auth_token|password|passwd|secret|" +
-            "api_key|apikey|session|sessionid|token|refresh_token|" +
-            "id_token|authtoken|sig|signature)=",
-    )
+    // v4.42: one sensitive-link policy for share,
+    // batch, engines and persistence — no second list
+    // here to drift (fragment/key/auth/jwt/code and
+    // signed-URL signatures included).
     private val PRIVATE_PLAYLIST = Regex("[?&]list=(WL|LL)(?=&|$|#)")
 
     /** Hosts that need a login or are not downloadable media at all. */
@@ -185,7 +183,9 @@ object BatchLinkIntake {
 
         // Private-looking first: these are marked, never queued and
         // never opened, whatever platform they claim to be.
-        if (CREDENTIALS.containsMatchIn(raw)) {
+        if (Regex("(?i)^https?://[^/\\s@]+@")
+                .containsMatchIn(raw)
+        ) {
             return item(
                 null, platform, BatchLinkStatus.PRIVATE_LOOKING,
                 BatchLinkReason.CREDENTIALS_IN_LINK,
@@ -197,7 +197,9 @@ object BatchLinkIntake {
                 BatchLinkReason.LOCAL_OR_PRIVATE_HOST,
             )
         }
-        if (SENSITIVE_PARAM.containsMatchIn(raw)) {
+        if (SensitiveLinkPolicy
+                .hasCredentialsOrSensitiveParams(raw)
+        ) {
             return item(
                 null, platform, BatchLinkStatus.PRIVATE_LOOKING,
                 BatchLinkReason.PRIVATE_OR_LOGIN_LINK,

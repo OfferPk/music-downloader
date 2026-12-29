@@ -1582,9 +1582,26 @@ class AiGeminiIdeasStore(context: Context) {
         val dismissedReviewIds: List<String> = emptyList(),
     )
 
-    fun load(): State {
-        val text = AiVault.read(file, ::isValidSchema)
-            ?: return State()
+    fun load(): State = loadChecked() ?: State()
+
+    /**
+     * Like [load], but null when the store exists and
+     * cannot be read (v4.42) — distinct from a
+     * genuinely absent/empty store, which reads as an
+     * empty [State]. Fail-closed callers (the backup
+     * missing-download offer) must use this: tombstones
+     * that cannot be read are not "no tombstones".
+     */
+    fun loadChecked(): State? {
+        val text = when (
+            val outcome = AiVault.readOutcome(
+                file, ::isValidSchema,
+            )
+        ) {
+            is AiVault.ReadOutcome.Absent -> return State()
+            is AiVault.ReadOutcome.Unreadable -> return null
+            is AiVault.ReadOutcome.Text -> outcome.text
+        }
         return runCatching {
             val root = JSONObject(text)
             fun <T> list(
@@ -1614,7 +1631,7 @@ class AiGeminiIdeasStore(context: Context) {
                     }
                 },
             )
-        }.getOrDefault(State())
+        }.getOrNull()
     }
 
     fun save(state: State): AiVault.WriteResult {

@@ -219,14 +219,33 @@ internal object PlaylistPolish {
      * given. File paths and other on-phone details never leave the
      * phone in this text.
      */
-    fun exportText(playlistName: String, songs: List<Song>): String {
-        val name = playlistName.trim().ifBlank { "Playlist" }
+    /** Localized export wording, passed in by the UI. */
+    data class ExportLabels(
+        val defaultName: String,
+        val songsWord: String,
+        val unknownTitle: String,
+    )
+
+    fun exportText(
+        playlistName: String,
+        songs: List<Song>,
+        labels: ExportLabels = ExportLabels(
+            defaultName = "Playlist",
+            songsWord = "songs",
+            unknownTitle = "Unknown title",
+        ),
+    ): String {
+        val name = playlistName.trim()
+            .ifBlank { labels.defaultName }
         val total = formatTotalDuration(totalDurationSec(songs))
         return buildString {
             appendLine(name)
-            appendLine("${songs.size} songs • $total")
+            appendLine(
+                "${songs.size} ${labels.songsWord} • $total",
+            )
             songs.forEachIndexed { index, song ->
-                val title = song.title.trim().ifBlank { "Unknown title" }
+                val title = song.title.trim()
+                    .ifBlank { labels.unknownTitle }
                 val artist = song.uploader.trim()
                 append("${index + 1}. $title")
                 if (artist.isNotEmpty()) append(" — $artist")

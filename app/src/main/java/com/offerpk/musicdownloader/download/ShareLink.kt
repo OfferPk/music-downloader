@@ -39,6 +39,40 @@ private val FB_WATCH_SHORT = Regex("fb\\.watch/([A-Za-z0-9_-]+)")
  * video.php?v=, /reel/, /<page>/videos/, /<page>/posts/,
  * /share/r|v/ and fb.watch forms, plus m.facebook.com variants.
  */
+/**
+ * The ONE sensitive-link policy (v4.42), shared by the
+ * share fallback, batch intake, every engine entry and
+ * the persistence encoders. Before this, share and
+ * batch each kept their own list and both missed real
+ * credential shapes: a token in the fragment
+ * (#access_token=…), key=/auth=/jwt=/code= parameters
+ * and signed-URL signatures (X-Amz-Signature=…). A link
+ * matching here must never queue, and never persist in
+ * the pending mirror, the held store or failed
+ * history — a saved token outlives the share that
+ * carried it. Delimiters cover query (?/&), fragment
+ * (#/&) and matrix (;) parameters alike.
+ */
+object SensitiveLinkPolicy {
+
+    private val CREDENTIALS =
+        Regex("(?i)^https?://[^/\\s@]+@")
+
+    private val SENSITIVE_PARAM = Regex(
+        "(?i)[?&#;](access_token|refresh_token|id_token|" +
+            "auth_token|authtoken|auth|jwt|code|key|" +
+            "password|passwd|secret|api_key|apikey|" +
+            "session|sessionid|token|sig|signature|" +
+            "x-amz-signature|x-amz-credential|" +
+            "x-goog-signature|awsaccesskeyid)=",
+    )
+
+    /** True when [url] carries credentials or a token. */
+    fun hasCredentialsOrSensitiveParams(url: String): Boolean =
+        CREDENTIALS.containsMatchIn(url) ||
+            SENSITIVE_PARAM.containsMatchIn(url)
+}
+
 /** Exact host match (v3.98): look-alike hosts that merely
  *  contain a brand name (notyoutube.com, evil.com/youtube.com)
  *  never count — the TikTok path already worked this way. */
@@ -150,15 +184,9 @@ internal object PrivateHostGuard {
             a in 224..239 || // multicast (v4.11)
             a >= 240
 
-    /** Credentials / token params never queue or persist (v4.02). */
+    /** Credentials / token params never queue or persist. */
     fun hasCredentialsOrSensitiveParams(url: String): Boolean =
-        Regex("(?i)^https?://[^/\\s@]+@").containsMatchIn(url) ||
-            Regex(
-                "(?i)[?&](access_token|refresh_token|id_token|" +
-                    "auth_token|authtoken|password|passwd|secret|" +
-                    "api_key|apikey|session|sessionid|token|sig|" +
-                    "signature)=",
-            ).containsMatchIn(url)
+        SensitiveLinkPolicy.hasCredentialsOrSensitiveParams(url)
 
     /** Host of a URL token, or null. */
     fun hostOfUrl(url: String): String? {

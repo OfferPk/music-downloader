@@ -172,12 +172,38 @@ object AiVault {
      * to empty, exactly as before — never a crash, never a
      * silent wipe of the quarantined copy).
      */
+    /**
+     * Read outcome that keeps "no store yet" apart from
+     * "a store exists but cannot be read" (v4.42).
+     * Callers that must fail closed — the backup
+     * missing-download offer, which may never bring
+     * back a removed AI song — need that distinction:
+     * [Absent] is a genuinely empty record, [Unreadable]
+     * is a record whose contents are unknown.
+     */
+    sealed interface ReadOutcome {
+        /** Neither main nor .bak exists: empty record. */
+        data object Absent : ReadOutcome
+
+        /** Main, or the last-good .bak after recovery. */
+        data class Text(val text: String) : ReadOutcome
+
+        /** Something existed; none of it could be read. */
+        data object Unreadable : ReadOutcome
+    }
+
     fun read(file: File, valid: (String) -> Boolean): String? =
+        (readOutcome(file, valid) as? ReadOutcome.Text)?.text
+
+    fun readOutcome(
+        file: File,
+        valid: (String) -> Boolean,
+    ): ReadOutcome =
         locked {
             sweepStrayTmp(file)
             val main = readTextOrNull(file)
             if (main != null && isValid(valid, main)) {
-                return@locked main
+                return@locked ReadOutcome.Text(main)
             }
             var quarantineName: String? = null
             if (main != null || file.isFile) {
@@ -193,7 +219,7 @@ object AiVault {
                         quarantineName,
                     )
                 }
-                return@locked bakText
+                return@locked ReadOutcome.Text(bakText)
             }
             if (bakText != null || bak.isFile) {
                 val bakQuarantine = quarantine(bak)
@@ -213,7 +239,21 @@ object AiVault {
                     quarantineName,
                 )
             }
-            null
+            // Nothing readable survived. Absent only when
+            // neither file ever existed and no recovery
+            // note says one was lost: after a quarantine
+            // the main/.bak slots are empty, but the
+            // record is lost, not empty — a later read
+            // must stay Unreadable until the store is
+            // rebuilt or reset (v4.42).
+            if (quarantineName == null && main == null &&
+                bakText == null && !file.isFile && !bak.isFile &&
+                !recoveryFile(file).isFile
+            ) {
+                ReadOutcome.Absent
+            } else {
+                ReadOutcome.Unreadable
+            }
         }
 
     private fun isValid(

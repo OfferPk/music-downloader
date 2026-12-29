@@ -220,6 +220,7 @@ class AsalGapsV400Test {
                 StorageOverviewKind.SONGS,
                 StorageOverviewKind.NAAT,
                 StorageOverviewKind.QAWWALI,
+                StorageOverviewKind.UNKNOWN,
                 StorageOverviewKind.PODCAST,
                 StorageOverviewKind.CACHE,
             ),

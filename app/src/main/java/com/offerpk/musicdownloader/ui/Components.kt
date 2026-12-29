@@ -1503,6 +1503,43 @@ fun MiniPlayer(
             )
         }
         val openLabel = stringResource(R.string.mini_player_open, LibrarySearchText.bidiIsolate(song.title))
+        // One merged TalkBack stop for the main area
+        // (v4.42): title, artist, section (unknown named
+        // unknown, never Songs), AI tag and sleep state
+        // in a single name; transport buttons stay their
+        // own stops outside this area.
+        val miniArtist = displayArtist(
+            song.uploader,
+            stringResource(R.string.library_unknown_artist),
+        )
+        val miniCategoryLabel = stringResource(
+            ContentCategory.labelResOrUnknown(song.category),
+        )
+        val miniAiLabel = if (isAiDownload) {
+            stringResource(R.string.ai_download_tag)
+        } else {
+            null
+        }
+        val miniSleepLabel = when {
+            sleepRemainingMs != null -> stringResource(
+                if (sleepFinishTrack) {
+                    R.string.sleep_combined_label
+                } else {
+                    R.string.sleep_in
+                },
+                formatDurationMillis(sleepRemainingMs),
+            )
+            sleepEndOfTrack ->
+                stringResource(R.string.sleep_end_of_track)
+            else -> null
+        }
+        val miniMergedLabel = listOfNotNull(
+            openLabel,
+            miniArtist,
+            miniCategoryLabel,
+            miniAiLabel,
+            miniSleepLabel,
+        ).joinToString(", ")
         // Swipe direction follows the app's reading
         // direction (v4.35), read here before MediaLtr
         // forces the bar's layout LTR below.
@@ -1589,6 +1626,9 @@ fun MiniPlayer(
                                 totalDy = 0f
                             },
                         )
+                    }
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = miniMergedLabel
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1617,9 +1657,8 @@ fun MiniPlayer(
                 fun CategoryAiPills() {
                     CategoryPill(song.category)
                     if (isAiDownload) {
-                        val aiLabel = stringResource(
-                            R.string.ai_download_tag,
-                        )
+                        // Spoken in the merged main-area
+                        // label (v4.42), not its own stop.
                         Text(
                             text = stringResource(
                                 R.string.ai_badge,
@@ -1641,11 +1680,7 @@ fun MiniPlayer(
                                 .padding(
                                     horizontal = 7.dp,
                                     vertical = 1.dp,
-                                )
-                                .semantics {
-                                    contentDescription =
-                                        aiLabel
-                                },
+                                ),
                         )
                     }
                 }
@@ -1686,18 +1721,9 @@ fun MiniPlayer(
                 // Display-only — no click of its own; TalkBack
                 // reuses the sleep_in wording.
                 if (sleepRemainingMs != null || sleepEndOfTrack) {
-                    val pillLabel = if (sleepRemainingMs != null) {
-                        stringResource(
-                            if (sleepFinishTrack) {
-                                R.string.sleep_combined_label
-                            } else {
-                                R.string.sleep_in
-                            },
-                            formatDurationMillis(sleepRemainingMs),
-                        )
-                    } else {
-                        stringResource(R.string.sleep_end_of_track)
-                    }
+                    // Spoken inside the merged main-area
+                    // label above (v4.42), not a separate
+                    // TalkBack stop.
                     Row(
                         verticalAlignment =
                             Alignment.CenterVertically,
@@ -1712,10 +1738,7 @@ fun MiniPlayer(
                             )
                             .padding(
                                 horizontal = 8.dp, vertical = 2.dp,
-                            )
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = pillLabel
-                            },
+                            ),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Bedtime,
@@ -1833,20 +1856,26 @@ fun MiniPlayer(
             val bufferingLabel = stringResource(
                 R.string.playback_buffering,
             )
+            val playPauseLabel = stringResource(
+                if (isPlaying) {
+                    R.string.content_pause
+                } else {
+                    R.string.content_resume
+                },
+            )
             FilledIconButton(
                 onClick = onTogglePlayPause,
                 modifier = Modifier
                     .size(48.dp)
-                    .then(
+                    .semantics {
+                        // Action name survives buffering
+                        // (v4.42): Pause/Resume is the
+                        // name, buffering only the state.
+                        contentDescription = playPauseLabel
                         if (isBuffering) {
-                            Modifier.semantics {
-                                stateDescription =
-                                    bufferingLabel
-                            }
-                        } else {
-                            Modifier
-                        },
-                    ),
+                            stateDescription = bufferingLabel
+                        }
+                    },
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -1862,9 +1891,7 @@ fun MiniPlayer(
                 } else {
                     Icon(
                         imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = stringResource(
-                            if (isPlaying) R.string.content_pause else R.string.content_play,
-                        ),
+                        contentDescription = null,
                         modifier = Modifier.size(28.dp),
                     )
                 }
@@ -2337,7 +2364,17 @@ fun LiveStatusText(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        modifier = modifier.semantics {
+        // Empty host collapses to 1dp (v4.42, the Search
+        // pattern) while the live-region semantics node
+        // stays composed, so TalkBack still hears the
+        // change and the layout does not jump.
+        modifier = (
+            if (text.isEmpty()) {
+                Modifier.heightIn(max = 1.dp).then(modifier)
+            } else {
+                modifier
+            }
+            ).semantics {
             liveRegion = if (assertive) {
                 LiveRegionMode.Assertive
             } else {

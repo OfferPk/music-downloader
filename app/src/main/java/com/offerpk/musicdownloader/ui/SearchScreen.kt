@@ -32,6 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -296,7 +297,11 @@ fun SearchScreen(
                 },
                 modifier = Modifier.weight(1f),
             )
-            Button(
+            // FilledIconButton (v4.42): a regular Button's
+            // content padding clipped the icon at 56dp;
+            // the icon button centres it whole. Same
+            // localized name, same disabled-while-loading.
+            FilledIconButton(
                 onClick = { runSearch() },
                 enabled = normalizedQuery.isNotEmpty() &&
                     state !is SearchUiState.Loading,

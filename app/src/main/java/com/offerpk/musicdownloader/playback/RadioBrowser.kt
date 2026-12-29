@@ -803,6 +803,49 @@ object RadioBrowser {
         shown.none { isSameStation(it, station) }
     }
 
+    /**
+     * Refresh the Recent row(s) a heal just revived
+     * (v4.42): same uuid as [healed], or still carrying
+     * the exact dead stream URL the heal replaced (a
+     * recent row saved under another uuid for the same
+     * stream). Stream facts refresh exactly like
+     * [refreshFavourites]; order and count never
+     * change, membership never changes, and a row that
+     * matches nothing stays byte-identical — without
+     * this, Recent kept the dead URL while the one
+     * heal attempt for it was already spent.
+     */
+    fun refreshRecent(
+        recent: List<RadioStation>,
+        healed: RadioStation,
+        deadStreamUrl: String? = null,
+    ): List<RadioStation> {
+        if (healed.streamUrl.isBlank()) return recent
+        return recent.map { station ->
+            val matches =
+                (healed.uuid.isNotBlank() &&
+                    station.uuid == healed.uuid) ||
+                    (!deadStreamUrl.isNullOrBlank() &&
+                        station.streamUrl == deadStreamUrl)
+            if (!matches) {
+                station
+            } else {
+                station.copy(
+                    streamUrl = healed.streamUrl,
+                    favicon = healed.favicon ?: station.favicon,
+                    bitrate = if (healed.bitrate > 0) {
+                        healed.bitrate
+                    } else {
+                        station.bitrate
+                    },
+                    codec = healed.codec.ifBlank {
+                        station.codec
+                    },
+                )
+            }
+        }
+    }
+
     /** Encode recent stations, trimmed before encode. */
     fun encodeRecent(stations: List<RadioStation>): String =
         encodeStations(trimRecent(stations))

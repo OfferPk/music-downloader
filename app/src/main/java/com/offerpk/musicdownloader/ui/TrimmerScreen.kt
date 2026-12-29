@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,6 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -130,8 +133,14 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
         }
     }
 
+    // Scrollable (v4.42): large fonts / landscape keep
+    // every action reachable instead of clipped off
+    // the bottom. The RangeSlider stays LTR below.
     Column(
-        modifier = modifier.fillMaxSize().padding(16.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(
@@ -139,7 +148,12 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.semantics { heading() },
         )
-        Text(song.title, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            song.title,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
         Text(
             stringResource(R.string.trim_range, AudioTrimmer.formatTimestamp(range.start.toLong()), AudioTrimmer.formatTimestamp(range.endInclusive.toLong()), AudioTrimmer.formatTimestamp((range.endInclusive - range.start).toLong())),
         )

@@ -74,7 +74,6 @@ import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SharedFileGuard
 import com.offerpk.musicdownloader.playback.parseSmartShuffleSeed
 import com.offerpk.musicdownloader.download.DownloadState
-import com.offerpk.musicdownloader.download.ScheduleWaitReason
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.download.BatchIntakeResult
 import com.offerpk.musicdownloader.download.BatchLinkIntake
@@ -812,7 +811,7 @@ fun DownloadScreen(
                 },
                 text = stringResource(R.string.queued_wifi_title),
                 actionLabel = stringResource(R.string.library_cancel),
-                onAction = { viewModel.clearState() },
+                onAction = { viewModel.cancelWaiting() },
             )
             is DownloadState.QueuedForBudget -> StatusCard(
                 icon = {
@@ -824,7 +823,7 @@ fun DownloadScreen(
                 },
                 text = stringResource(R.string.queued_budget_title),
                 actionLabel = stringResource(R.string.library_cancel),
-                onAction = { viewModel.clearState() },
+                onAction = { viewModel.cancelWaiting() },
             )
             is DownloadState.QueuedForSchedule -> StatusCard(
                 icon = {
@@ -836,7 +835,7 @@ fun DownloadScreen(
                 },
                 text = stringResource(R.string.queued_schedule_title),
                 actionLabel = stringResource(R.string.library_cancel),
-                onAction = { viewModel.clearState() },
+                onAction = { viewModel.cancelWaiting() },
             )
             DownloadState.Idle -> {
                 Text(
@@ -1408,94 +1407,18 @@ fun DownloadScreen(
             )
         }
 
-        (state as? DownloadState.QueuedForWifi)?.let { queued ->
-            ResponsiveAlertDialog(
-                onDismissRequest = { viewModel.clearState() },
-                title = { Text(stringResource(R.string.queued_wifi_title)) },
-                text = {
-                    Text(stringResource(R.string.queued_wifi_body))
-                },
-                confirmButton = {
-                    androidx.compose.material3.TextButton(
-                        onClick = {
-                            viewModel.downloadNowAnyway(
-                                queued.url, queued.category,
-                                wifiOnly = queued.wifiOnly,
-                            )
-                        },
-                    ) { Text(stringResource(R.string.download_now_anyway)) }
-                },
-                dismissButton = {
-                    androidx.compose.material3.TextButton(
-                        onClick = { viewModel.clearState() },
-                    ) { Text(stringResource(R.string.library_cancel)) }
-                },
-            )
-        }
-
-        (state as? DownloadState.QueuedForBudget)?.let { queued ->
-            ResponsiveAlertDialog(
-                onDismissRequest = { viewModel.clearState() },
-                title = { Text(stringResource(R.string.queued_budget_title)) },
-                text = {
-                    Text(stringResource(R.string.queued_budget_body))
-                },
-                confirmButton = {
-                    androidx.compose.material3.TextButton(
-                        onClick = {
-                            viewModel.downloadNowAnyway(
-                                queued.url, queued.category,
-                                wifiOnly = queued.wifiOnly,
-                            )
-                        },
-                    ) { Text(stringResource(R.string.download_now_anyway)) }
-                },
-                dismissButton = {
-                    androidx.compose.material3.TextButton(
-                        onClick = { viewModel.clearState() },
-                    ) { Text(stringResource(R.string.library_cancel)) }
-                },
-            )
-        }
-
-        (state as? DownloadState.QueuedForSchedule)?.let { queued ->
-            ResponsiveAlertDialog(
-                onDismissRequest = { viewModel.clearState() },
-                title = {
-                    Text(stringResource(R.string.queued_schedule_title))
-                },
-                text = {
-                    Text(
-                        stringResource(
-                            if (queued.reason ==
-                                ScheduleWaitReason
-                                    .NEVER_ALLOWED
-                            ) {
-                                R.string
-                                    .queued_schedule_reason_never
-                            } else {
-                                R.string.queued_schedule_body
-                            },
-                        ),
-                    )
-                },
-                confirmButton = {
-                    androidx.compose.material3.TextButton(
-                        onClick = {
-                            viewModel.downloadNowAnyway(
-                                queued.url, queued.category,
-                                wifiOnly = queued.wifiOnly,
-                            )
-                        },
-                    ) { Text(stringResource(R.string.download_now_anyway)) }
-                },
-                dismissButton = {
-                    androidx.compose.material3.TextButton(
-                        onClick = { viewModel.clearState() },
-                    ) { Text(stringResource(R.string.library_cancel)) }
-                },
-            )
-        }
+        // Gate-held dialog (v4.42): dismiss/Later hides
+        // only, job stays waiting; Cancel goes through
+        // cancelWaiting() with its overflow drain.
+        GateWaitingDialog(
+            state = state,
+            onDownloadNowAnyway = { url, category, wifiOnly ->
+                viewModel.downloadNowAnyway(
+                    url, category, wifiOnly = wifiOnly,
+                )
+            },
+            onCancelWaiting = { viewModel.cancelWaiting() },
+        )
 
         val preview by viewModel.playlistPreview.collectAsState()
         preview?.let { entries ->

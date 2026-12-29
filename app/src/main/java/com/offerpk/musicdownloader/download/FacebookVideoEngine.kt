@@ -484,6 +484,7 @@ class FacebookVideoEngine(
     private fun parkActiveDownloadForWifi(
         task: DownloadQueue.Task,
     ): Boolean {
+        val observed: DownloadState
         synchronized(this) {
             if (activeTaskRef !== task) return false
             val state = _state.value
@@ -493,6 +494,7 @@ class FacebookVideoEngine(
             ) {
                 return false
             }
+            observed = state
             activeTaskRef = null
         }
         val (job, attempt) = gate.invalidateAndTake {
@@ -505,10 +507,21 @@ class FacebookVideoEngine(
         activeDownloadStartedAtMs = 0L
         // Terminal usage flush (v4.39).
         downloadEngine.flushUsageAccumulator()
-        _state.value = DownloadState.QueuedForWifi(
+        // v4.42 CAS over the exact running state; a
+        // newer waiting job is never overwritten —
+        // this job overflows to the held store.
+        val parked = DownloadState.QueuedForWifi(
             task.url, task.category, task.options,
             task.wifiOnly,
         )
+        if (!_state.compareAndSet(observed, parked)) {
+            downloadEngine.saveHeldLink(
+                OWNER, task.url, task.category,
+                task.options,
+                heldGate = DownloadQueueUx.HeldGate.WIFI,
+                wifiOnly = task.wifiOnly,
+            )
+        }
         watchForBudgetRelease()
         return true
     }
@@ -519,27 +532,6 @@ class FacebookVideoEngine(
      * Movies/MusicDownloader/<Category> publicly. Null keeps the
      * legacy folder/root.
      */
-    /** True while this engine already holds a different link. */
-    private fun holdsOtherLink(
-        url: String,
-        category: ContentCategory? = null,
-        options: String? = null,
-    ): Boolean =
-        when (val state = _state.value) {
-            // Pair identity (v3.99): same link, other
-            // category/snapshot = other job, never overwrite.
-            is DownloadState.QueuedForWifi ->
-                state.url != url || state.category != category ||
-                    state.options != options
-            is DownloadState.QueuedForBudget ->
-                state.url != url || state.category != category ||
-                    state.options != options
-            is DownloadState.QueuedForSchedule ->
-                state.url != url || state.category != category ||
-                    state.options != options
-            else -> false
-        }
-
     fun download(
         rawUrl: String,
         category: ContentCategory? = null,
@@ -587,6 +579,19 @@ context.getString(R.string.err_not_facebook_link),
             }
             return ShareDownloadOutcome.NOT_STARTED
         }
+        // v4.42 sensitive-link policy (normalised URL
+        // is already clean; belt-and-braces so a token
+        // can never queue or persist from here either).
+        if (SensitiveLinkPolicy
+                .hasCredentialsOrSensitiveParams(url)
+        ) {
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.Error(
+                    context.getString(R.string.err_sensitive_link),
+                )
+            }
+            return ShareDownloadOutcome.NOT_STARTED
+        }
         if (DownloadQueue.isQueued(OWNER, url, category, encodedOptions)) {
             if (explicitGateOverride) {
                 DownloadQueue.upgradeGateOverride(
@@ -608,18 +613,25 @@ context.getString(R.string.err_not_facebook_link),
             val schedule =
                 downloadEngine.scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
-                val held = !DownloadQueue.isBusy(OWNER) &&
-                    !holdsOtherLink(url, category, encodedOptions)
-                var heldOutcome =
-                    ShareDownloadOutcome.HELD_SAVED
-                if (held) {
-                    _state.value = DownloadState.QueuedForSchedule(
+                // v4.42 atomic waiting-slot claim: check +
+                // publish in one locked CAS step; the loser
+                // overflows to the held store, never dropped.
+                val held = WaitingSlot.claim(
+                    _state,
+                    DownloadState.QueuedForSchedule(
                         url, category,
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                         encodedOptions, wifiOnly,
-                    )
-                } else {
+                    ),
+                    busy = { DownloadQueue.isBusy(OWNER) },
+                    url = url,
+                    category = category,
+                    options = encodedOptions,
+                )
+                var heldOutcome =
+                    ShareDownloadOutcome.HELD_SAVED
+                if (!held) {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
                     heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly).outcome
@@ -648,15 +660,22 @@ context.getString(R.string.err_not_facebook_link),
                     explicitGateOverride,
             )
         ) {
-            val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url, category, encodedOptions)
+            // v4.42 atomic waiting-slot claim: check +
+            // publish in one locked CAS step; the loser
+            // overflows to the held store, never dropped.
+            val held = WaitingSlot.claim(
+                _state,
+                DownloadState.QueuedForWifi(
+                    url, category, encodedOptions, wifiOnly,
+                ),
+                busy = { DownloadQueue.isBusy(OWNER) },
+                url = url,
+                category = category,
+                options = encodedOptions,
+            )
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
-            if (held) {
-                _state.value = DownloadState.QueuedForWifi(
-                    url, category, encodedOptions, wifiOnly,
-                )
-            } else {
+            if (!held) {
                 heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly).outcome
             }
             watchForBudgetRelease()
@@ -674,15 +693,22 @@ context.getString(R.string.err_not_facebook_link),
             downloadEngine.budgetDecisionOrWarn() ==
             BudgetDecision.PAUSE
         ) {
-            val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url, category, encodedOptions)
+            // v4.42 atomic waiting-slot claim: check +
+            // publish in one locked CAS step; the loser
+            // overflows to the held store, never dropped.
+            val held = WaitingSlot.claim(
+                _state,
+                DownloadState.QueuedForBudget(
+                    url, category, encodedOptions, wifiOnly,
+                ),
+                busy = { DownloadQueue.isBusy(OWNER) },
+                url = url,
+                category = category,
+                options = encodedOptions,
+            )
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
-            if (held) {
-                _state.value = DownloadState.QueuedForBudget(
-                    url, category, encodedOptions, wifiOnly,
-                )
-            } else {
+            if (!held) {
                 heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly).outcome
             }
             watchForBudgetRelease()
@@ -728,13 +754,7 @@ context.getString(R.string.err_not_facebook_link),
                 onGateBlocked = { task, block ->
                     downloadEngine.parkGateBlocked(
                         task, block, OWNER,
-                        holdsOther = {
-                            holdsOtherLink(
-                                task.url, task.category,
-                                task.options,
-                            )
-                        },
-                        setWaiting = { _state.value = it },
+                        flow = _state,
                         watch = { watchForBudgetRelease() },
                     )
                 },
@@ -785,8 +805,13 @@ context.getString(R.string.err_not_facebook_link),
         // warned tap's grant exempts it while live.
         wifiOnly: Boolean = false,
     ) {
-        synchronized(this) {
-            val waitingUrl = when (val s = _state.value) {
+        // v4.42 exact-state claim: the tap acts only
+        // on the waiting job it saw; if that job was
+        // cancelled/replaced/auto-started first, the
+        // CAS fails and nothing is Idled or started.
+        run {
+            val captured = _state.value
+            val waitingUrl = when (val s = captured) {
                 is DownloadState.QueuedForWifi -> s.url
                 is DownloadState.QueuedForBudget -> s.url
                 is DownloadState.QueuedForSchedule -> s.url
@@ -795,7 +820,7 @@ context.getString(R.string.err_not_facebook_link),
             // The held job's own snapshot wins (v3.38); the
             // caller may also pass one explicitly.
             val waitingOptions = options ?: when (
-                val s = _state.value
+                val s = captured
             ) {
                 is DownloadState.QueuedForWifi -> s.options
                 is DownloadState.QueuedForBudget -> s.options
@@ -804,7 +829,7 @@ context.getString(R.string.err_not_facebook_link),
             }
             // Stricter copy wins: caller or held state.
             val waitingWifiOnly = wifiOnly || when (
-                val s = _state.value
+                val s = captured
             ) {
                 is DownloadState.QueuedForWifi -> s.wifiOnly
                 is DownloadState.QueuedForBudget -> s.wifiOnly
@@ -813,7 +838,9 @@ context.getString(R.string.err_not_facebook_link),
             }
             if (waitingUrl != null && waitingUrl != url) return
             if (waitingUrl == null && DownloadQueue.isBusy(OWNER)) return
-            if (waitingUrl != null) _state.value = DownloadState.Idle
+            if (waitingUrl != null &&
+                !WaitingSlot.claimForStart(_state, captured)
+            ) return
             download(
                 url, category,
                 ignoreBudgetGate = true,
@@ -857,11 +884,13 @@ context.getString(R.string.err_not_facebook_link),
 
     /** Cancel the gate-held job, then re-check overflow. */
     fun cancelWaiting() {
-        val held = _state.value is DownloadState.QueuedForWifi ||
-            _state.value is DownloadState.QueuedForBudget ||
-            _state.value is DownloadState.QueuedForSchedule
-        reset()
-        if (held) drainHeldLinks()
+        // v4.42: clear only the exact waiting job
+        // observed; overflow drains only when this
+        // call really freed the slot.
+        val waiting = _state.value
+        if (WaitingSlot.cancelExact(_state, waiting)) {
+            drainHeldLinks()
+        }
     }
 
     /** Cancel only the running download; queued stay. */
@@ -884,11 +913,16 @@ context.getString(R.string.err_not_facebook_link),
     }
 
     private fun maybeStartBudgetWaiting() {
+        // v4.42 exact-state CAS (see DownloadEngine):
+        // transitions and the start claim act only on
+        // THIS captured waiting job; a cancel or a
+        // newer waiting job wins over a stale caller.
+        val captured = _state.value
         val waitingUrl: String
         val waitingCategory: ContentCategory?
         val waitingOptions: String?
         val waitingWifiOnly: Boolean
-        when (val s = _state.value) {
+        when (val s = captured) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
@@ -917,11 +951,14 @@ context.getString(R.string.err_not_facebook_link),
         val schedule =
             downloadEngine.scheduleStatus(ScheduleKind.SONG)
         if (schedule.decision == ScheduleDecision.WAIT) {
-            _state.value = DownloadState.QueuedForSchedule(
-                waitingUrl, waitingCategory,
-                schedule.reason
-                    ?: ScheduleWaitReason.OUTSIDE_WINDOW,
-                waitingOptions, waitingWifiOnly,
+            WaitingSlot.transition(
+                _state, captured,
+                DownloadState.QueuedForSchedule(
+                    waitingUrl, waitingCategory,
+                    schedule.reason
+                        ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                    waitingOptions, waitingWifiOnly,
+                ),
             )
             runCatching { DownloadScheduleWork.sync(context) }
             return
@@ -936,20 +973,25 @@ context.getString(R.string.err_not_facebook_link),
         if (downloadEngine.budgetStatus().decision ==
             BudgetDecision.PAUSE
         ) {
-            if (_state.value is DownloadState.QueuedForSchedule ||
-                _state.value is DownloadState.QueuedForWifi
+            if (captured is DownloadState.QueuedForSchedule ||
+                captured is DownloadState.QueuedForWifi
             ) {
-                _state.value = DownloadState.QueuedForBudget(
-                    waitingUrl, waitingCategory, waitingOptions,
-                    waitingWifiOnly,
+                WaitingSlot.transition(
+                    _state, captured,
+                    DownloadState.QueuedForBudget(
+                        waitingUrl, waitingCategory,
+                        waitingOptions, waitingWifiOnly,
+                    ),
                 )
             }
             return
         }
-        val waiting = _state.value
-        synchronized(this) {
-            if (_state.value != waiting) return
-            _state.value = DownloadState.Idle
+        // Claim the exact captured job; a cancelled or
+        // replaced job fails the CAS and nothing starts.
+        if (!WaitingSlot.claimForStart(_state, captured)) {
+            return
+        }
+        run {
             download(
                 waitingUrl, waitingCategory,
                 ignoreBudgetGate = true,

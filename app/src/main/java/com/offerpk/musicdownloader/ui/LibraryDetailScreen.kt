@@ -176,6 +176,19 @@ fun LibraryDetailScreen(
         )
     }
     val shareLabel = stringResource(R.string.playlist_share_list)
+    // Localized export wording (v4.42): the shared text
+    // speaks the app language, EN or Urdu script.
+    val exportLabels = PlaylistPolish.ExportLabels(
+        defaultName = stringResource(
+            R.string.playlist_export_default_name,
+        ),
+        songsWord = stringResource(
+            R.string.playlist_export_songs_word,
+        ),
+        unknownTitle = stringResource(
+            R.string.playlist_export_unknown_title,
+        ),
+    )
     val scope = rememberCoroutineScope()
     // M3U busy guard (v3.87): export/share double-tap
     // cannot start a second write or chooser.
@@ -371,6 +384,7 @@ fun LibraryDetailScreen(
                                     PlaylistPolish.exportText(
                                         library.name,
                                         sortedSongs,
+                                        exportLabels,
                                     ),
                                 )
                             }
@@ -1021,11 +1035,14 @@ private fun AddSongsPicker(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
+                                // Unknown section reads as
+                                // unknown (v4.42), never Songs.
                                 text = stringResource(
                                     com.offerpk.musicdownloader
                                         .data.ContentCategory
-                                        .fromName(song.category)
-                                        .labelRes,
+                                        .labelResOrUnknown(
+                                            song.category,
+                                        ),
                                 ),
                                 style = MaterialTheme.typography
                                     .labelMedium,
