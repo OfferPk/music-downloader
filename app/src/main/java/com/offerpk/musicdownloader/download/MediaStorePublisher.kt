@@ -510,41 +510,54 @@ object MediaStorePublisher {
             return fail(resolver, uri)
         }
 
-        // The library stores a filesystem path (playback uses
-        // Uri.fromFile), so hand back the real public path. DATA is
-        // readable for media this app owns; fall back to the standard
-        // public-folder path if the query comes back empty.
-        val path = queryDataPath(context, uri)
-            ?: File(
-                Environment.getExternalStoragePublicDirectory(
-                    if (isVideo) Environment.DIRECTORY_MOVIES
-                    else Environment.DIRECTORY_MUSIC,
-                ),
-                FOLDER +
-                    (subfolder?.takeIf { it.isNotBlank() }?.let { "/$it" } ?: "") +
-                    "/$displayName",
-            ).absolutePath
-        val published = File(path)
-        // Published but path does not check out: report failure so the
-        // caller keeps the private file. The public copy still exists
-        // for other players; nothing is lost either way.
-        if (!PendingPublish.publishProven(
-                published.isFile, published.length(), source.length(),
-            )
-        ) {
-            return null
-        }
-        // Read-back proof (R1, v3.52): the MediaStore row
-        // itself must report the source size under a real
-        // display name. A mismatch means the public copy is
-        // not proven — report failure so the caller keeps
-        // the private file and records a pending publish;
-        // the half-proven copy is never Done's proof and
-        // nothing is deleted either way.
-        if (!readBackProven(context, uri, source.length())) {
-            return null
-        }
-        return published
+        // Identity proof (v4.43, Core 1): ONE query reads
+        // the row's actual DISPLAY_NAME / RELATIVE_PATH /
+        // DATA / SIZE. MediaStore may have renamed the
+        // row ("name (1).mp3") while DATA reads empty —
+        // the old fallback guessed the requested-name
+        // path, which can be an older same-size file,
+        // and size alone called it proven, so the caller
+        // deleted the private copy behind the old file.
+        // Now a DATA-less candidate is built from the
+        // ACTUAL name and needs a hash identity proof;
+        // anything unproven returns null, the caller
+        // keeps the private copy and records a pending
+        // publish, and nothing is deleted.
+        val publicDir = File(
+            Environment.getExternalStoragePublicDirectory(
+                if (isVideo) Environment.DIRECTORY_MOVIES
+                else Environment.DIRECTORY_MUSIC,
+            ),
+            FOLDER +
+                (subfolder?.takeIf { it.isNotBlank() }
+                    ?.let { "/$it" } ?: ""),
+        )
+        val provenPath = PendingPublish.provenPublishedPath(
+            row = queryRowReadBack(context, uri),
+            requestedName = displayName,
+            expectedRelativePath = relativePath,
+            sourceLength = source.length(),
+            candidateFor = { actualName ->
+                File(publicDir, actualName).absolutePath
+            },
+            probe = { path ->
+                val candidate = File(path)
+                PendingPublish.CandidateProbe(
+                    exists = candidate.isFile,
+                    length = if (candidate.isFile) {
+                        candidate.length()
+                    } else {
+                        -1L
+                    },
+                    // Hash only a same-size candidate:
+                    // the guessed-path proof.
+                    hashIdentical = candidate.isFile &&
+                        candidate.length() == source.length() &&
+                        filesIdentical(candidate, source),
+                )
+            },
+        ) ?: return null
+        return File(provenPath)
     }
 
     /**
@@ -1858,35 +1871,42 @@ object MediaStorePublisher {
     }
 
     /**
-     * True when the published row reads back with exactly
-     * [sourceLength] bytes and a non-blank display name.
-     * Any query failure is "not proven", never a guess.
+     * The inserted row's actual identity in ONE query
+     * (v4.43): DISPLAY_NAME, RELATIVE_PATH, DATA and
+     * SIZE together, so a renamed row with empty DATA
+     * can never be mistaken for the older file under
+     * the requested name. Any query failure is null —
+     * "not proven", never a guess.
      */
-    private fun readBackProven(
+    private fun queryRowReadBack(
         context: Context,
         uri: Uri,
-        sourceLength: Long,
-    ): Boolean = try {
+    ): PendingPublish.RowReadBack? = try {
         context.applicationContext.contentResolver.query(
             uri,
             arrayOf(
-                MediaStore.MediaColumns.SIZE,
                 MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.SIZE,
             ),
             null,
             null,
             null,
         )?.use { cursor ->
-            cursor.moveToFirst() &&
-                PendingPublish.publishProven(
-                    publishedExists = true,
-                    publishedLength = cursor.getLong(0),
-                    sourceLength = sourceLength,
-                ) &&
-                !cursor.getString(1).isNullOrBlank()
-        } ?: false
+            if (!cursor.moveToFirst()) {
+                null
+            } else {
+                PendingPublish.RowReadBack(
+                    displayName = cursor.getString(0),
+                    relativePath = cursor.getString(1),
+                    dataPath = cursor.getString(2),
+                    sizeBytes = cursor.getLong(3),
+                )
+            }
+        }
     } catch (_: Exception) {
-        false
+        null
     }
 
     private fun queryDataPath(context: Context, uri: Uri): String? = try {

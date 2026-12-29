@@ -91,10 +91,9 @@ class TrackBookmarksTest {
             7L, "NAAT", 60_000L, 90_000L, 180_000L,
         )
         assertEquals(AbLoop(7L, "NAAT", 60_000L, 90_000L), loop)
-        // Unknown section names normalise to Songs, never crash.
-        assertEquals(
-            "SONGS",
-            BookmarkPolicy.makeLoop(7L, "???", 0L, 5_000L, 180_000L)?.category,
+        // v4.43 strict: unknown section refuses, never Songs.
+        assertNull(
+            BookmarkPolicy.makeLoop(7L, "???", 0L, 5_000L, 180_000L),
         )
     }
 

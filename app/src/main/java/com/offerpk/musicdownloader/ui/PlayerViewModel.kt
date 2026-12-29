@@ -1236,6 +1236,13 @@ class PlayerViewModel(
         controller.moveQueueItem(from, to)
     fun removeQueueItem(index: Int): Boolean =
         controller.removeQueueItem(index)
+
+    /** Undo one Up Next removal at its exact index (v4.43). */
+    fun restoreQueueItem(
+        song: Song,
+        snapshot: com.offerpk.musicdownloader.playback
+            .QueueRemoveUndoPolicy.Snapshot,
+    ): Boolean = controller.restoreQueueItem(song, snapshot)
     /** Later Up Next duplicates removed; true count (v4.35). */
     fun pruneUpcomingDuplicates(): Int =
         controller.pruneUpcomingDuplicates()

@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.playback
 
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.ui.LibrarySearchText
 import java.text.Normalizer
 
 /**
@@ -221,57 +222,126 @@ fun parseCarQuery(query: String): CarSearchQuery {
 }
 
 /**
- * Voice-robust local search. Every remaining token must appear
- * in the title or artist (any order, so a misheard word order
- * still matches); a spoken section restricts to that section.
- * Ranking: exact phrase in title, then title-prefix, then
- * all-tokens-in-title, then artist matches; favourites and
- * newer tracks break ties. A filler-only query ("play music")
- * returns nothing instead of dumping the whole library on the
- * car screen — unless a section was spoken ("play naat",
- * "play songs", "gaane chalao"), which lists that section's
- * recent tracks.
+ * One section's slice of a car search (v4.43): results are
+ * grouped under their own section label, never interleaved
+ * Songs/Naat/Qawwali in one mixed ranking.
+ */
+data class CarSearchSectionGroup(
+    val category: ContentCategory,
+    val songs: List<Song>,
+)
+
+/**
+ * Voice-robust local search, section-grouped (v4.43).
+ *
+ * Matching is the library search's own ([LibrarySearchText]):
+ * Roman-Urdu aliases cross scripts ("dil" finds دل, "دل"
+ * finds Dilbar), Urdu/Arabic digits and letter folds match,
+ * and every token must match title or artist in any order
+ * (a misheard word order still lands). A spoken section
+ * restricts to that section; with no hint the matches come
+ * back as one group per section — the group holding the
+ * best match first (so a voice "play X" top hit is still
+ * the global best), sections never interleaved, and an
+ * unknown-category row is excluded entirely, never read
+ * as Songs. Within a group: relevance, then favourites,
+ * then newer tracks. A filler-only query ("play music")
+ * returns nothing instead of dumping the whole library on
+ * the car screen — unless a section was spoken ("play
+ * naat", "play songs", "gaane chalao"), which lists that
+ * section's recent tracks as its single group.
+ */
+fun searchCarSongGroups(
+    songs: List<Song>,
+    query: String,
+    limit: Int = CAR_SEARCH_LIMIT,
+): List<CarSearchSectionGroup> {
+    val parsed = parseCarQuery(query)
+    // Re-fold the surviving tokens with the library
+    // search's normaliser (Urdu digits, script variants)
+    // so matching below is exactly its matching.
+    val tokens = parsed.tokens
+        .map { LibrarySearchText.normalize(it) }
+        .filter { it.isNotEmpty() }
+    val scoped = songs.filter { song ->
+        val section = ContentCategory.parseStrict(song.category)
+        section != null &&
+            (parsed.category == null || section == parsed.category)
+    }
+    if (tokens.isEmpty()) {
+        val category = parsed.category ?: return emptyList()
+        val recent = recentSectionSongs(
+            scoped, category.name, limit,
+        )
+        return if (recent.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(CarSearchSectionGroup(category, recent))
+        }
+    }
+    fun score(song: Song): Int? {
+        val indexed = LibrarySearchText.indexSong(song)
+        val words = indexed.titleWords +
+            indexed.normalizedArtist.split(' ')
+                .filter { it.isNotEmpty() }
+        val matched = tokens.all { token ->
+            LibrarySearchText.matchesToken(token, words)
+        } || LibrarySearchText.compactMatches(tokens, words)
+        if (!matched) return null
+        var points = LibrarySearchText.relevance(indexed, tokens) * 20
+        if (song.isFavourite) points += 5
+        return points
+    }
+    val scored = scoped.mapNotNull { song ->
+        val section = ContentCategory.parseStrict(song.category)
+            ?: return@mapNotNull null
+        score(song)?.let { Triple(section, song, it) }
+    }
+    val groups = scored
+        .groupBy { it.first }
+        .map { (category, rows) ->
+            val ordered = rows.sortedWith(
+                compareByDescending<Triple<ContentCategory, Song, Int>> {
+                    it.third
+                }
+                    .thenByDescending { it.second.dateAdded }
+                    .thenByDescending { it.second.id },
+            )
+            Triple(
+                category,
+                ordered.map { it.second },
+                ordered.first().third,
+            )
+        }
+        .sortedWith(
+            compareByDescending<Triple<ContentCategory, List<Song>, Int>> {
+                it.third
+            }.thenBy { it.first.ordinal },
+        )
+    // The limit caps the whole result; later groups are
+    // trimmed first so the best section stays complete.
+    var remaining = limit.coerceAtLeast(0)
+    val capped = mutableListOf<CarSearchSectionGroup>()
+    for ((category, groupSongs, _) in groups) {
+        if (remaining <= 0) break
+        val kept = groupSongs.take(remaining)
+        remaining -= kept.size
+        if (kept.isNotEmpty()) {
+            capped += CarSearchSectionGroup(category, kept)
+        }
+    }
+    return capped
+}
+
+/**
+ * Flat car search results: the section groups of
+ * [searchCarSongGroups] in group order. Contiguous per
+ * section, unknown excluded; the first item is the global
+ * best match for voice "play X".
  */
 fun searchCarSongs(
     songs: List<Song>,
     query: String,
     limit: Int = CAR_SEARCH_LIMIT,
-): List<Song> {
-    val parsed = parseCarQuery(query)
-    val scoped = parsed.category?.let {
-        sectionSongs(songs, it.name)
-    } ?: songs
-    if (parsed.tokens.isEmpty()) {
-        return if (parsed.category != null) {
-            recentSectionSongs(scoped, parsed.category.name, limit)
-        } else {
-            emptyList()
-        }
-    }
-    val phrase = parsed.phrase
-    fun score(song: Song): Int? {
-        val title = normalizeCarText(song.title)
-        val artist = normalizeCarText(song.uploader)
-        if (!parsed.tokens.all { it in title || it in artist }) {
-            return null
-        }
-        var points = when {
-            title == phrase -> 100
-            title.startsWith(phrase) -> 80
-            phrase in title -> 60
-            parsed.tokens.all { it in title } -> 40
-            else -> 20
-        }
-        if (song.isFavourite) points += 5
-        return points
-    }
-    return scoped
-        .mapNotNull { song -> score(song)?.let { song to it } }
-        .sortedWith(
-            compareByDescending<Pair<Song, Int>> { it.second }
-                .thenByDescending { it.first.dateAdded }
-                .thenByDescending { it.first.id },
-        )
-        .take(limit.coerceAtLeast(0))
-        .map { it.first }
-}
+): List<Song> = searchCarSongGroups(songs, query, limit)
+    .flatMap { it.songs }

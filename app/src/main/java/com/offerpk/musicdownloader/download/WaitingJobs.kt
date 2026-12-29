@@ -30,6 +30,9 @@ object WaitingJobs {
         val scheduleReason: ScheduleWaitReason? = null,
         /** v4.41: the waiting job's own Wi-Fi flag. */
         val wifiOnly: Boolean = false,
+        /** v4.43: AI origin + manual ask of this job. */
+        val aiOrigin: AiJobOrigin? = null,
+        val manualAsk: Boolean = false,
     )
 
     /**
@@ -48,23 +51,33 @@ object WaitingJobs {
         jobOf("tiktok", tiktok),
     )
 
+    /** The held job [state] describes for [owner], or null. */
+    fun jobFor(owner: String, state: DownloadState): Job? =
+        jobOf(owner, state)
+
     private fun jobOf(owner: String, state: DownloadState): Job? =
         when (state) {
             is DownloadState.QueuedForWifi -> Job(
                 owner, Gate.WIFI, state.url,
                 state.category, state.options,
                 wifiOnly = state.wifiOnly,
+                aiOrigin = state.aiOrigin,
+                manualAsk = state.manualAsk,
             )
             is DownloadState.QueuedForBudget -> Job(
                 owner, Gate.BUDGET, state.url,
                 state.category, state.options,
                 wifiOnly = state.wifiOnly,
+                aiOrigin = state.aiOrigin,
+                manualAsk = state.manualAsk,
             )
             is DownloadState.QueuedForSchedule -> Job(
                 owner, Gate.SCHEDULE, state.url,
                 state.category, state.options,
                 scheduleReason = state.reason,
                 wifiOnly = state.wifiOnly,
+                aiOrigin = state.aiOrigin,
+                manualAsk = state.manualAsk,
             )
             else -> null
         }?.takeIf { it.url.isNotBlank() }
@@ -210,5 +223,86 @@ object WaitingSlot {
             "schedule|${state.reason}|${state.category?.name}|" +
                 "${state.options}|${state.url}"
         else -> null
+    }
+
+    /**
+     * Cancel identity (v4.43, Core 4): a queue-card
+     * Cancel tap names ONE waiting job — owner + URL +
+     * category + options + gate (+ its Wi-Fi flag).
+     * The slot must still hold exactly that job; a
+     * stale or double tap after the next job took the
+     * slot is a no-op, never a cancel of the next job.
+     */
+    fun matchesJob(
+        state: DownloadState,
+        owner: String,
+        job: WaitingJobs.Job,
+    ): Boolean = job.owner == owner &&
+        WaitingJobs.jobFor(owner, state) == job
+
+    /**
+     * Cancel only the waiting job [job] names, CAS on
+     * the exact captured state. False = mismatch or
+     * already gone; nothing else is touched.
+     */
+    fun cancelJob(
+        flow: kotlinx.coroutines.flow.MutableStateFlow<DownloadState>,
+        owner: String,
+        job: WaitingJobs.Job,
+    ): Boolean {
+        val current = flow.value
+        return matchesJob(current, owner, job) &&
+            cancelExact(flow, current)
+    }
+}
+
+/**
+ * Preview update-engine-retry decision (v4.43,
+ * Core 3). The retry used to write its Downloading
+ * state straight over whatever the slot held: a
+ * gate-held waiting job vanished, and the retry
+ * itself downloaded with no intended category. Now:
+ * - a DIFFERENT waiting job holds the slot: the
+ *   retry job is held-saved behind it (kept, with
+ *   its intended category/options), never an
+ *   overwrite;
+ * - the SAME job already waits: refuse — it is
+ *   already held truthfully and gates are never
+ *   bypassed by a retry tap;
+ * - update running / extractor busy: refuse
+ *   (double-tap safe, as before);
+ * - otherwise start, via a CAS transition from the
+ *   exact state observed.
+ */
+object PreviewRetryPolicy {
+
+    enum class Decision { START, REFUSE, HELD_SAVE }
+
+    fun decide(
+        state: DownloadState,
+        url: String,
+        category: ContentCategory?,
+        options: String?,
+        updateRunning: Boolean,
+        extractorBusy: Boolean,
+    ): Decision = when {
+        // Waiting truth first: another job held means
+        // this retry is kept behind it even while the
+        // extractor is busy elsewhere.
+        WaitingSlot.isWaiting(state) ->
+            if (WaitingSlot.holdsOther(
+                    state, url, category, options,
+                )
+            ) {
+                Decision.HELD_SAVE
+            } else {
+                Decision.REFUSE
+            }
+        updateRunning || extractorBusy -> Decision.REFUSE
+        state is DownloadState.Downloading ||
+            state is DownloadState.FetchingInfo ||
+            state is DownloadState.Preparing ->
+            Decision.REFUSE
+        else -> Decision.START
     }
 }

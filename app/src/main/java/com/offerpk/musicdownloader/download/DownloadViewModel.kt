@@ -23,8 +23,11 @@ class DownloadViewModel(
     fun updateYtdlpNow() = engine.updateYtdlpNow()
 
     /** Preview 403 recovery: update engine, retry song. */
-    fun updateEngineAndRetry(url: String) =
-        engine.updateEngineAndRetry(url)
+    fun updateEngineAndRetry(
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ) = engine.updateEngineAndRetry(url, category, options)
 
     /** Imported login cookies summary — counts only (v3.31). */
     val cookieSummary: StateFlow<CookieSummary> =
@@ -45,7 +48,11 @@ class DownloadViewModel(
     val audioFormat: StateFlow<String> = _audioFormat.asStateFlow()
 
     fun download(url: String, category: ContentCategory? = null) =
-        engine.download(url, category = category)
+        // Manual submit (v4.43): protected from AI
+        // remove/off/Wi-Fi tightening.
+        engine.download(
+            url, category = category, manualAsk = true,
+        )
     fun downloadAnyway(
         url: String,
         category: ContentCategory? = null,
@@ -55,11 +62,15 @@ class DownloadViewModel(
         gateOverride: Boolean = false,
         gateOverrideAtMs: Long = 0L,
         wifiOnly: Boolean = false,
+        aiOrigin: AiJobOrigin? = null,
+        manualAsk: Boolean = true,
     ) = engine.downloadAnyway(
         url, category, options,
         gateOverride = gateOverride,
         gateOverrideAtMs = gateOverrideAtMs,
         wifiOnly = wifiOnly,
+        aiOrigin = aiOrigin,
+        manualAsk = manualAsk,
     )
 
     fun downloadNowAnyway(
@@ -85,9 +96,12 @@ class DownloadViewModel(
     fun cancelAllHeldLinks(): Int =
         engine.cancelAllHeldLinks()
 
-    fun cancelWaiting() = engine.cancelWaiting()
+    fun cancelWaiting(job: WaitingJobs.Job? = null) =
+        engine.cancelWaiting(job)
 
-    fun cancelActiveOnly() = engine.cancelActiveOnly()
+    fun cancelActiveOnly(
+        identity: DownloadQueue.ActiveIdentity? = null,
+    ) = engine.cancelActiveOnly(identity)
 
     private val _playlistPreview =
         MutableStateFlow<List<DownloadEngine.PlaylistEntry>?>(null)

@@ -138,6 +138,7 @@ import com.offerpk.musicdownloader.playback.QueueHistorySummary
 import com.offerpk.musicdownloader.playback.QueueDropTickPolicy
 import com.offerpk.musicdownloader.playback.QueueSearchPolicy
 import com.offerpk.musicdownloader.playback.QueueSyncPolicy
+import com.offerpk.musicdownloader.playback.QueueRemoveUndoPolicy
 import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
 import kotlinx.coroutines.delay
@@ -206,6 +207,18 @@ private data class QueueMovedAnnouncement(
     val title: String,
     val position: Int,
     val total: Int,
+)
+
+/**
+ * One Up Next removal awaiting possible Undo (v4.43):
+ * the removed track, its exact snapshot, and whether it
+ * has already been put back (restored line replaces the
+ * removed line; a second Undo is never offered).
+ */
+private data class QueueRemovedAnnouncement(
+    val song: Song,
+    val snapshot: QueueRemoveUndoPolicy.Snapshot,
+    val restored: Boolean = false,
 )
 
 /**
@@ -344,6 +357,10 @@ fun NowPlayingScreen(
     onShowLyrics: () -> Unit = {},
     onMoveQueueItem: (Int, Int) -> Boolean = { _, _ -> false },
     onRemoveQueueItem: (Int) -> Boolean = { false },
+    // Undo one Up Next removal at its exact index (v4.43).
+    onRestoreQueueItem: (
+        Song, QueueRemoveUndoPolicy.Snapshot,
+    ) -> Boolean = { _, _ -> false },
     onClearUpcoming: () -> Boolean = { false },
     // Up Next duplicate prune (v4.35): returns true count.
     onPruneQueueDuplicates: () -> Int = { 0 },
@@ -748,6 +765,14 @@ fun NowPlayingScreen(
         // instead); QueueSyncPolicy decides.
         var queueMovedAnnouncement by remember(song.id) {
             mutableStateOf<QueueMovedAnnouncement?>(null)
+        }
+        // Queue Remove announcement + Undo (v4.43): polite
+        // live region naming what left and how many remain,
+        // with an Undo that restores the exact occurrence.
+        // Keyed by song like the move announcement, so it
+        // never lingers over the next track.
+        var queueRemovedAnnouncement by remember(song.id) {
+            mutableStateOf<QueueRemovedAnnouncement?>(null)
         }
         // Up Next search (v3.78): display filter only, keyed
         // by song so a new track's queue never opens hidden
@@ -1605,7 +1630,12 @@ fun NowPlayingScreen(
         // nothing is upcoming yet, so the updating line is
         // never hidden behind an empty list (v3.76).
         val upcoming = queue.drop(currentIndex + 1)
-        if (upcoming.isNotEmpty() || queueUpdating) {
+        // v4.43: also shown when the last upcoming row was
+        // just removed, so its announcement + Undo never
+        // vanish with the empty list.
+        if (upcoming.isNotEmpty() || queueUpdating ||
+            queueRemovedAnnouncement != null
+        ) {
             Text(
                 text = stringResource(R.string.now_playing_up_next),
                 style = MaterialTheme.typography.titleMedium,
@@ -1986,6 +2016,87 @@ fun NowPlayingScreen(
                             liveRegion = LiveRegionMode.Polite
                         },
                 )
+            }
+            queueRemovedAnnouncement?.let { announcement ->
+                // v4.43: "X removed, N left" in a polite live
+                // region, Undo beside it (48dp, wraps under
+                // the text at 360dp instead of squeezing).
+                // After a successful undo the restored line
+                // replaces it and Undo is gone; a refused
+                // undo shows the refused line and clears
+                // this, never a false "back" claim.
+                FlowRow(
+                    horizontalArrangement =
+                    Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(bottom = 8.dp),
+                ) {
+                    Text(
+                        text = if (announcement.restored) {
+                            stringResource(
+                                R.string
+                                    .queue_restored_announcement,
+                                LibrarySearchText.bidiIsolate(
+                                    announcement.song.title,
+                                ),
+                            )
+                        } else {
+                            stringResource(
+                                R.string
+                                    .queue_removed_announcement,
+                                LibrarySearchText.bidiIsolate(
+                                    announcement.song.title,
+                                ),
+                                announcement.snapshot
+                                    .remainingUpcoming,
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .align(Alignment.CenterVertically)
+                            .semantics {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                    )
+                    if (!announcement.restored) {
+                        val undoLabel = stringResource(
+                            R.string.queue_remove_undo_named,
+                            LibrarySearchText.bidiIsolate(
+                                announcement.song.title,
+                            ),
+                        )
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                val restored =
+                                    onRestoreQueueItem(
+                                        announcement.song,
+                                        announcement.snapshot,
+                                    )
+                                queueEditRefused = !restored
+                                queueRemovedAnnouncement =
+                                    if (restored) {
+                                        announcement.copy(
+                                            restored = true,
+                                        )
+                                    } else {
+                                        null
+                                    }
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = undoLabel
+                                },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.queue_remove_undo,
+                                ),
+                            )
+                        }
+                    }
+                }
             }
             if (showSaveQueue) {
                 // The songs that would be saved: current plus
@@ -2625,6 +2736,20 @@ fun NowPlayingScreen(
                                             removeLabel
                                     },
                                     onClick = {
+                                        // Snapshot before removal
+                                        // (v4.43) so Undo restores
+                                        // this exact occurrence at
+                                        // this exact index.
+                                        val snapshot =
+                                            QueueRemoveUndoPolicy
+                                                .snapshot(
+                                                    queueIds = queue
+                                                        .map { it.id },
+                                                    currentIndex =
+                                                    currentIndex,
+                                                    removedIndex =
+                                                    queueIndex,
+                                                )
                                         val removed =
                                             onRemoveQueueItem(queueIndex)
                                         queueEditRefused = !removed
@@ -2633,6 +2758,13 @@ fun NowPlayingScreen(
                                         // now state a wrong total.
                                         if (removed) {
                                             queueMovedAnnouncement = null
+                                            queueRemovedAnnouncement =
+                                                snapshot?.let {
+                                                    QueueRemovedAnnouncement(
+                                                        song = nextSong,
+                                                        snapshot = it,
+                                                    )
+                                                }
                                         }
                                     },
                                 ) { Text(stringResource(R.string.queue_remove)) }

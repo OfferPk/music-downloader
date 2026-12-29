@@ -77,6 +77,9 @@ sealed interface DownloadState {
         val options: String? = null,
         /** v4.40: per-job Wi-Fi-only (automatic AI). */
         val wifiOnly: Boolean = false,
+        /** v4.43: AI origin + manual ask of this job. */
+        val aiOrigin: AiJobOrigin? = null,
+        val manualAsk: Boolean = false,
     ) : DownloadState
 
     /**
@@ -93,6 +96,9 @@ sealed interface DownloadState {
         val options: String? = null,
         /** v4.40: per-job Wi-Fi-only (automatic AI). */
         val wifiOnly: Boolean = false,
+        /** v4.43: AI origin + manual ask of this job. */
+        val aiOrigin: AiJobOrigin? = null,
+        val manualAsk: Boolean = false,
     ) : DownloadState
 
     /**
@@ -112,6 +118,9 @@ sealed interface DownloadState {
         val options: String? = null,
         /** v4.40: per-job Wi-Fi-only (automatic AI). */
         val wifiOnly: Boolean = false,
+        /** v4.43: AI origin + manual ask of this job. */
+        val aiOrigin: AiJobOrigin? = null,
+        val manualAsk: Boolean = false,
     ) : DownloadState
 
     data class Duplicate(
@@ -132,6 +141,9 @@ sealed interface DownloadState {
         val wifiOnly: Boolean = false,
         val gateOverride: Boolean = false,
         val gateOverrideAtMs: Long = 0L,
+        /** v4.43: AI origin + manual ask ride along. */
+        val aiOrigin: AiJobOrigin? = null,
+        val manualAsk: Boolean = false,
     ) : DownloadState
     /**
      * Short plain-language [message] for the user; the raw yt-dlp log
@@ -411,21 +423,25 @@ class DownloadEngine(
         category: ContentCategory?,
         options: String?,
         wifiOnly: Boolean = false,
+        aiOrigin: AiJobOrigin? = null,
+        manualAsk: Boolean = false,
     ): DownloadState = when (block) {
         DownloadGatePolicy.Block.SCHEDULE ->
             DownloadState.QueuedForSchedule(
                 url, category,
                 scheduleStatus(ScheduleKind.SONG).reason
                     ?: ScheduleWaitReason.OUTSIDE_WINDOW,
-                options, wifiOnly,
+                options, wifiOnly, aiOrigin, manualAsk,
             )
         DownloadGatePolicy.Block.WIFI ->
             DownloadState.QueuedForWifi(
                 url, category, options, wifiOnly,
+                aiOrigin, manualAsk,
             )
         DownloadGatePolicy.Block.BUDGET ->
             DownloadState.QueuedForBudget(
                 url, category, options, wifiOnly,
+                aiOrigin, manualAsk,
             )
     }
 
@@ -557,7 +573,8 @@ class DownloadEngine(
             // overwriting it (zero deletion).
             val parked = DownloadState.QueuedForWifi(
                 task.url, task.category, task.options,
-                task.wifiOnly,
+                task.wifiOnly, task.aiOrigin,
+                task.manualAsk,
             )
             if (!_state.compareAndSet(state, parked)) {
                 saveHeldLink(
@@ -565,6 +582,8 @@ class DownloadEngine(
                     task.options,
                     heldGate = DownloadQueueUx.HeldGate.WIFI,
                     wifiOnly = task.wifiOnly,
+                    aiOrigin = task.aiOrigin,
+                    manualAsk = task.manualAsk,
                 )
             }
         }
@@ -1454,6 +1473,9 @@ class DownloadEngine(
         heldGate: DownloadQueueUx.HeldGate? = null,
         // v4.40: per-job Wi-Fi-only rides held too.
         wifiOnly: Boolean = false,
+        // v4.43: AI origin + manual ask ride held too.
+        aiOrigin: AiJobOrigin? = null,
+        manualAsk: Boolean = false,
     ): DownloadQueueUx.HeldSaveResult = saveHeldLinks(
         listOf(
             DownloadQueueUx.PendingJob(
@@ -1461,6 +1483,8 @@ class DownloadEngine(
                 gateOverride, gateOverrideAtMs,
                 heldGate = heldGate,
                 wifiOnly = wifiOnly,
+                aiOrigin = aiOrigin,
+                manualAsk = manualAsk,
             ),
         ),
     )
@@ -1501,12 +1525,38 @@ class DownloadEngine(
      * library. Returns how many saved links were
      * removed.
      */
-    fun cancelAllHeldLinks(): Int = synchronized(this) {
-        val count = DownloadQueueUx
-            .decodePending(settings.heldDownloads).size
-        if (count > 0) settings.heldDownloads = ""
-        refreshHeldJobs()
-        count
+    fun cancelAllHeldLinks(): Int {
+        val jobs = synchronized(this) {
+            val decoded = DownloadQueueUx
+                .decodePending(settings.heldDownloads)
+            if (decoded.isNotEmpty()) {
+                settings.heldDownloads = ""
+            }
+            refreshHeldJobs()
+            decoded
+        }
+        // Bulk cancel is terminal for every held pair:
+        // spend their AI-tag marks (v4.43).
+        spendHeldMarks(jobs)
+        return jobs.size
+    }
+
+    /** Spend marks for held/waiting pairs (v4.43). */
+    private fun spendHeldMarks(
+        jobs: List<DownloadQueueUx.PendingJob>,
+    ) {
+        DownloadQueue.spendAiTagMarkPairs(
+            jobs.filter { it.owner == OWNER }
+                .mapNotNull { job ->
+                    val id = youtubeVideoIdFromUrl(job.url)
+                    val category = job.category?.name
+                    if (id != null && category != null) {
+                        id to category
+                    } else {
+                        null
+                    }
+                }.toSet(),
+        )
     }
 
     /**
@@ -1539,6 +1589,7 @@ class DownloadEngine(
             waitingStateFor(
                 block, task.url, task.category,
                 task.options, task.wifiOnly,
+                task.aiOrigin, task.manualAsk,
             ),
             busy = { DownloadQueue.isBusy(owner) },
             url = task.url,
@@ -1551,6 +1602,8 @@ class DownloadEngine(
                 heldGate =
                     DownloadQueueUx.HeldGate.fromBlock(block),
                 wifiOnly = task.wifiOnly,
+                aiOrigin = task.aiOrigin,
+                manualAsk = task.manualAsk,
             )
             if (result.refused > 0) {
                 // Held store full (v4.37): this job has
@@ -1597,12 +1650,22 @@ class DownloadEngine(
      */
     internal fun removeHeldLink(
         job: DownloadQueueUx.PendingJob,
-    ): Boolean = synchronized(this) {
-        val before = settings.heldDownloads
-        val after = DownloadQueueUx.removeHeld(before, job)
-        if (after != before) settings.heldDownloads = after
-        refreshHeldJobs()
-        after != before
+        // A cancel spends the pair's AI-tag mark
+        // (v4.43); a start/drain removal must not —
+        // the job is alive, only its saved line goes.
+        spendMark: Boolean = true,
+    ): Boolean {
+        val removed = synchronized(this) {
+            val before = settings.heldDownloads
+            val after = DownloadQueueUx.removeHeld(before, job)
+            if (after != before) {
+                settings.heldDownloads = after
+            }
+            refreshHeldJobs()
+            after != before
+        }
+        if (removed && spendMark) spendHeldMarks(listOf(job))
+        return removed
     }
 
     /** Clear the held store (launch restore submits them). */
@@ -1653,11 +1716,15 @@ class DownloadEngine(
                 // tap also exempts per-entry recheck.
                 explicitGateOverride = true,
                 wifiOnly = job.wifiOnly,
+                // v4.43: origin rides; Start Now is a
+                // manual ask protecting the job.
+                aiOrigin = job.aiOrigin,
+                manualAsk = true,
             )
         }
         val accepted = outcome == ShareDownloadOutcome.QUEUED ||
             outcome == ShareDownloadOutcome.CHECKING_DUPLICATE
-        if (accepted) removeHeldLink(job)
+        if (accepted) removeHeldLink(job, spendMark = false)
         return accepted
     }
 
@@ -1667,16 +1734,154 @@ class DownloadEngine(
      * gates are open now they start instead of sitting
      * saved until a network/schedule wake or a restart.
      */
-    fun cancelWaiting() {
+    fun cancelWaiting(job: WaitingJobs.Job? = null) {
         // v4.42: clear only the exact waiting job
-        // observed; a newer job that replaced it in
-        // between is never Idled by this cancel. The
-        // overflow drain runs only when this call
-        // really freed the slot.
+        // observed; overflow drains only when this
+        // call really freed the slot. v4.43: when the
+        // tap names a job (queue card), owner + URL +
+        // category + options + gate must still match
+        // the slot — a stale/double tap is a no-op and
+        // never cancels the next waiting job.
         val waiting = _state.value
-        if (WaitingSlot.cancelExact(_state, waiting)) {
+        val cancelled = if (job != null) {
+            WaitingSlot.cancelJob(_state, OWNER, job)
+        } else {
+            WaitingSlot.cancelExact(_state, waiting)
+        }
+        if (cancelled) {
+            // Terminal cancel spends the pair's mark.
+            spendWaitingMark(waiting)
             drainHeldLinks()
         }
+    }
+
+    private fun spendWaitingMark(state: DownloadState) {
+        val (url, category) = when (state) {
+            is DownloadState.QueuedForWifi ->
+                state.url to state.category
+            is DownloadState.QueuedForBudget ->
+                state.url to state.category
+            is DownloadState.QueuedForSchedule ->
+                state.url to state.category
+            else -> return
+        }
+        val id = youtubeVideoIdFromUrl(url)
+        val name = category?.name
+        if (id != null && name != null) {
+            DownloadQueue.spendAiTagMarkPairs(
+                setOf(id to name),
+            )
+        }
+    }
+
+    /**
+     * Cancel exactly the queued/waiting/held job(s)
+     * one AI entry queued (v4.43), or every AI job
+     * when [origin] is null (AI-off). Manual copies
+     * (manualAsk) and the running download are
+     * untouched; nothing is deleted from the library.
+     * Returns how many jobs were cancelled.
+     */
+    fun cancelAiQueued(origin: AiJobOrigin?): Int {
+        var cancelled = if (origin != null) {
+            DownloadQueue.cancelAiQueued(origin)
+        } else {
+            DownloadQueue.cancelAllAiQueued()
+        }
+        // Held overflow copies of the same origin.
+        val held = DownloadQueueUx
+            .decodePending(settings.heldDownloads)
+            .filter { job ->
+                job.owner == OWNER && !job.manualAsk &&
+                    job.aiOrigin != null &&
+                    (origin == null || job.aiOrigin == origin)
+            }
+        held.forEach { job ->
+            if (removeHeldLink(job)) cancelled++
+        }
+        // The waiting slot copy, exact-state guarded.
+        val waiting = _state.value
+        val waitingOrigin = when (waiting) {
+            is DownloadState.QueuedForWifi ->
+                waiting.aiOrigin to waiting.manualAsk
+            is DownloadState.QueuedForBudget ->
+                waiting.aiOrigin to waiting.manualAsk
+            is DownloadState.QueuedForSchedule ->
+                waiting.aiOrigin to waiting.manualAsk
+            else -> null
+        }
+        if (waitingOrigin != null &&
+            waitingOrigin.first != null &&
+            !waitingOrigin.second &&
+            (origin == null ||
+                waitingOrigin.first == origin) &&
+            WaitingSlot.cancelExact(_state, waiting)
+        ) {
+            cancelled++
+            spendWaitingMark(waiting)
+            drainHeldLinks()
+        }
+        return cancelled
+    }
+
+    /**
+     * Wi-Fi-only turned ON (v4.43): tighten every
+     * live AI job retroactively — queued/running in
+     * the queue, the waiting slot, and held overflow
+     * lines. Manual copies untouched; explicit
+     * grants preserved exactly. A running AI job
+     * then parks through the active-park confirm.
+     */
+    fun tightenAiWifiOnly(): Int {
+        var tightened = DownloadQueue.tightenAiWifiOnly()
+        val waiting = _state.value
+        val tightenedWaiting: DownloadState? = when {
+            waiting is DownloadState.QueuedForWifi &&
+                waiting.aiOrigin != null &&
+                !waiting.manualAsk && !waiting.wifiOnly ->
+                waiting.copy(wifiOnly = true)
+            waiting is DownloadState.QueuedForBudget &&
+                waiting.aiOrigin != null &&
+                !waiting.manualAsk && !waiting.wifiOnly ->
+                waiting.copy(wifiOnly = true)
+            waiting is DownloadState.QueuedForSchedule &&
+                waiting.aiOrigin != null &&
+                !waiting.manualAsk && !waiting.wifiOnly ->
+                waiting.copy(wifiOnly = true)
+            else -> null
+        }
+        if (tightenedWaiting != null &&
+            WaitingSlot.transition(
+                _state, waiting, tightenedWaiting,
+            )
+        ) {
+            tightened++
+        }
+        synchronized(this) {
+            val held = DownloadQueueUx
+                .decodePending(settings.heldDownloads)
+            var changed = 0
+            val mapped = held.map { job ->
+                if (job.owner == OWNER &&
+                    job.aiOrigin != null &&
+                    !job.manualAsk && !job.wifiOnly
+                ) {
+                    changed++
+                    job.copy(wifiOnly = true)
+                } else {
+                    job
+                }
+            }
+            if (changed > 0) {
+                settings.heldDownloads =
+                    DownloadQueueUx.encodeHeld(mapped)
+                refreshHeldJobs()
+                tightened += changed
+            }
+        }
+        // Running AI job parks on metered data.
+        onNetworkTruthChanged()
+        return tightened
     }
 
     /**
@@ -1684,7 +1889,18 @@ class DownloadEngine(
      * card); queued jobs behind it stay. Falls back to the
      * old cancel when nothing runs in the queue.
      */
-    fun cancelActiveOnly() {
+    fun cancelActiveOnly(
+        identity: DownloadQueue.ActiveIdentity? = null,
+    ) {
+        // v4.43: an identity-named tap cancels only
+        // that exact job; mismatch is a no-op, with
+        // NO fallback to whatever runs now.
+        if (identity != null) {
+            if (identity.owner == OWNER) {
+                DownloadQueue.cancelActiveExact(identity)
+            }
+            return
+        }
         if (!DownloadQueue.cancelActive(OWNER)) cancelCurrent()
     }
 
@@ -1711,6 +1927,11 @@ class DownloadEngine(
         // pick under the AI Wi-Fi rule). Manual
         // taps pass the default false, untouched.
         wifiOnly: Boolean = false,
+        // v4.43: AI entry queueing this job, and
+        // whether the user also asked by hand. Both
+        // ride queue/waiting/held/mirror exactly.
+        aiOrigin: AiJobOrigin? = null,
+        manualAsk: Boolean = false,
     ): ShareDownloadOutcome {
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
@@ -1779,6 +2000,20 @@ class DownloadEngine(
                     OWNER, url, category, encodedOptions,
                 )
             }
+            // v4.43: origin/manual identity merges
+            // into the live copy in place — an AI
+            // submit tags it, a manual tap protects it.
+            if (aiOrigin != null) {
+                DownloadQueue.markAiOrigin(
+                    OWNER, url, category, encodedOptions,
+                    aiOrigin,
+                )
+            }
+            if (manualAsk) {
+                DownloadQueue.markManualAsk(
+                    OWNER, url, category, encodedOptions,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): outside the window / in
@@ -1798,6 +2033,7 @@ class DownloadEngine(
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                         encodedOptions, wifiOnly,
+                        aiOrigin, manualAsk,
                     ),
                     busy = { DownloadQueue.isBusy(OWNER) },
                     url = url,
@@ -1809,7 +2045,7 @@ class DownloadEngine(
                 if (!held) {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly).outcome
+                    heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
                 }
                 watchForUnmeteredNetwork()
                 runCatching {
@@ -1840,6 +2076,7 @@ class DownloadEngine(
                 _state,
                 DownloadState.QueuedForWifi(
                     url, category, encodedOptions, wifiOnly,
+                    aiOrigin, manualAsk,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -1849,7 +2086,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -1872,6 +2109,7 @@ class DownloadEngine(
                 _state,
                 DownloadState.QueuedForBudget(
                     url, category, encodedOptions, wifiOnly,
+                    aiOrigin, manualAsk,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -1881,7 +2119,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -1914,6 +2152,7 @@ class DownloadEngine(
                             url, category, snapshot,
                             explicitGateOverride, grantAtMs,
                             manual, wifiOnly,
+                            aiOrigin, manualAsk,
                         )
                     repository.audioFileExists(existing) -> {
                         if (DownloadQueueGuard
@@ -1930,6 +2169,8 @@ class DownloadEngine(
                                 gateOverride =
                                     explicitGateOverride,
                                 gateOverrideAtMs = grantAtMs,
+                                aiOrigin = aiOrigin,
+                                manualAsk = manualAsk,
                             )
                         } else {
                             // Busy: never overwrite the live
@@ -1940,6 +2181,8 @@ class DownloadEngine(
                                 encodedOptions,
                                 explicitGateOverride, grantAtMs,
                                 wifiOnly = wifiOnly,
+                                aiOrigin = aiOrigin,
+                                manualAsk = manualAsk,
                             )
                         }
                     }
@@ -1955,6 +2198,7 @@ class DownloadEngine(
                             url, category, snapshot,
                             explicitGateOverride, grantAtMs,
                             manual, wifiOnly,
+                            aiOrigin, manualAsk,
                         )
                     }
                 }
@@ -1964,6 +2208,7 @@ class DownloadEngine(
         return enqueueDownload(
             url, category, snapshot, explicitGateOverride,
             grantAtMs, manual, wifiOnly,
+            aiOrigin, manualAsk,
         )
     }
 
@@ -2014,6 +2259,15 @@ class DownloadEngine(
                 is DownloadState.QueuedForSchedule -> s.wifiOnly
                 else -> false
             }
+            // v4.43: origin rides the warned tap; the
+            // tap itself is a manual ask, so a later
+            // AI remove/off never cancels this copy.
+            val waitingOrigin = when (val s = captured) {
+                is DownloadState.QueuedForWifi -> s.aiOrigin
+                is DownloadState.QueuedForBudget -> s.aiOrigin
+                is DownloadState.QueuedForSchedule -> s.aiOrigin
+                else -> null
+            }
             if (waitingUrl != null && waitingUrl != url) return
             if (waitingUrl == null && DownloadQueue.isBusy(OWNER)) return
             if (waitingUrl != null &&
@@ -2046,6 +2300,8 @@ class DownloadEngine(
                 ignoreScheduleGate = true,
                 explicitGateOverride = true,
                 wifiOnly = waitingWifiOnly,
+                aiOrigin = waitingOrigin,
+                manualAsk = true,
             )
         }
         // Overflow links behind this job (v3.44): if every
@@ -2170,24 +2426,32 @@ class DownloadEngine(
         val waitingCategory: ContentCategory?
         val waitingOptions: String?
         val waitingWifiOnly: Boolean
+        val waitingOrigin: AiJobOrigin?
+        val waitingManualAsk: Boolean
         when (val s = captured) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
                 waitingWifiOnly = s.wifiOnly
+                waitingOrigin = s.aiOrigin
+                waitingManualAsk = s.manualAsk
             }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
                 waitingWifiOnly = s.wifiOnly
+                waitingOrigin = s.aiOrigin
+                waitingManualAsk = s.manualAsk
             }
             is DownloadState.QueuedForSchedule -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
                 waitingWifiOnly = s.wifiOnly
+                waitingOrigin = s.aiOrigin
+                waitingManualAsk = s.manualAsk
             }
             else -> {
                 // No job in the waiting slot, but overflow links
@@ -2211,6 +2475,7 @@ class DownloadEngine(
                     schedule.reason
                         ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                     waitingOptions, waitingWifiOnly,
+                    waitingOrigin, waitingManualAsk,
                 ),
             )
             runCatching { DownloadScheduleWork.sync(context) }
@@ -2232,6 +2497,7 @@ class DownloadEngine(
                     DownloadState.QueuedForBudget(
                         waitingUrl, waitingCategory,
                         waitingOptions, waitingWifiOnly,
+                        waitingOrigin, waitingManualAsk,
                     ),
                 )
             }
@@ -2264,6 +2530,8 @@ class DownloadEngine(
                 category = waitingCategory,
                 options = waitingOptions,
                 wifiOnly = waitingWifiOnly,
+                aiOrigin = waitingOrigin,
+                manualAsk = waitingManualAsk,
                 // Already checked above: not PAUSE. Skipping the
                 // gate here also avoids a warning toast for a
                 // download the user did not just tap.
@@ -2356,6 +2624,8 @@ class DownloadEngine(
                         explicitGateOverride = carryGrant,
                         gateOverrideAtMs = held.gateOverrideAtMs,
                         wifiOnly = held.wifiOnly,
+                        aiOrigin = held.aiOrigin,
+                        manualAsk = held.manualAsk,
                     )
                 }
             } catch (e: Exception) {
@@ -2371,7 +2641,9 @@ class DownloadEngine(
                 // itself fails, the line stays and the
                 // next drain sees ALREADY_QUEUED and
                 // removes it then — never a duplicate job.
-                runCatching { removeHeldLink(held) }
+                runCatching {
+                    removeHeldLink(held, spendMark = false)
+                }
             }
         }
     }
@@ -2415,6 +2687,10 @@ class DownloadEngine(
         gateOverride: Boolean = false,
         gateOverrideAtMs: Long = 0L,
         wifiOnly: Boolean = false,
+        // v4.43: origin rides retry/duplicate taps;
+        // the tap itself is a manual ask.
+        aiOrigin: AiJobOrigin? = null,
+        manualAsk: Boolean = true,
     ) {
         // v4.02: never Idle over a live job — the queue reads
         // Idle as that job cancelled and sweeps its .part.
@@ -2434,6 +2710,8 @@ class DownloadEngine(
             gateOverride = gateOverride,
             gateOverrideAtMs = gateOverrideAtMs,
             wifiOnly = wifiOnly,
+            aiOrigin = aiOrigin,
+            manualAsk = manualAsk,
         )
     }
 
@@ -2445,6 +2723,8 @@ class DownloadEngine(
         gateOverrideAtMs: Long = 0L,
         manual: Boolean = true,
         wifiOnly: Boolean = false,
+        aiOrigin: AiJobOrigin? = null,
+        manualAsk: Boolean = false,
     ): ShareDownloadOutcome {
         // v4.02: exact duplicate must not overwrite the live
         // job's progress with a queued placeholder.
@@ -2461,6 +2741,17 @@ class DownloadEngine(
             }
             if (wifiOnly) {
                 DownloadQueue.markWifiOnly(
+                    OWNER, url, category, snapshot.encode(),
+                )
+            }
+            if (aiOrigin != null) {
+                DownloadQueue.markAiOrigin(
+                    OWNER, url, category, snapshot.encode(),
+                    aiOrigin,
+                )
+            }
+            if (manualAsk) {
+                DownloadQueue.markManualAsk(
                     OWNER, url, category, snapshot.encode(),
                 )
             }
@@ -2542,6 +2833,8 @@ class DownloadEngine(
                     0L
                 },
                 wifiOnly = wifiOnly,
+                aiOrigin = aiOrigin,
+                manualAsk = manualAsk,
             ),
         )
         if (added && manual) warnLowStorageIfNeeded()
@@ -2577,6 +2870,17 @@ class DownloadEngine(
     ) {
         if (!_engineReady.value) {
             onError(engineNotReadyMessage())
+            return
+        }
+        // v4.43: a sensitive non-canonical episode URL
+        // never reaches the extractor (the manager
+        // passes canonical watch?v=id only).
+        if (SensitiveLinkPolicy
+                .hasCredentialsOrSensitiveParams(url)
+        ) {
+            onError(
+                context.getString(R.string.err_sensitive_link),
+            )
             return
         }
         // v4.00: podcast episodes get the same measured
@@ -3163,6 +3467,7 @@ context.getString(R.string.err_link_unreadable),
                                 .gateOverrideLive(task)
                         },
                         wifiOnly = task.wifiOnly,
+                        manualAsk = task.manualAsk,
                     )
                 } else {
                     downloadSingle(url, gen, category, snapshot)
@@ -3248,6 +3553,10 @@ context.getString(R.string.err_link_unreadable),
         snapshot: QueueDownloadOptions.Snapshot,
         overrideLive: () -> Boolean = { false },
         wifiOnly: Boolean = false,
+        // v4.43: manual playlist ask protects its
+        // held entries; entries get no AI origin
+        // (each entry is a different song).
+        manualAsk: Boolean = false,
     ) {
         val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
         // v4.34: the FIRST playlist fetch happens only
@@ -3348,6 +3657,7 @@ context.getString(R.string.err_link_unreadable),
                         category = category,
                         options = snapshot.encode(),
                         wifiOnly = wifiOnly,
+                        manualAsk = manualAsk,
                     ),
                 ),
             )
@@ -3374,6 +3684,7 @@ context.getString(R.string.err_link_unreadable),
                             entry.videoId,
                         category,
                         snapshot.encode(), wifiOnly,
+                        null, manualAsk,
                     )
                     // Batch save (v4.37): one decode/
                     // encode/write for the remainder,
@@ -3398,6 +3709,7 @@ context.getString(R.string.err_link_unreadable),
                                 heldGate = DownloadQueueUx
                                     .HeldGate.fromBlock(block),
                                 wifiOnly = wifiOnly,
+                                manualAsk = manualAsk,
                             )
                         },
                     ).refused
@@ -4529,9 +4841,17 @@ context.getString(R.string.err_file_missing_song),
         // leftovers from a previous download in another format. A
         // failed download never reaches here, so the old file stays.
         deleteStaleFiles(videoId, keepAudio = finalAudio, keepThumb = thumb)
-        // Library now points at the public file — the private original
-        // is only deleted after that, so no failure above can lose it.
-        if (published != null && published.absolutePath != finalAudio.absolutePath) {
+        // Library now points at the public file — the private
+        // original is only deleted after that, and only
+        // behind a hash identity proof (v4.43, Core 1): a
+        // same-size older file under the requested name is
+        // not proof, and without proof the private copy
+        // stays (zero deletion). The row already points at
+        // the published path either way.
+        if (PendingPublish.privateCopyMayDelete(
+                published, finalAudio,
+            )
+        ) {
             finalAudio.delete()
         }
         // Stale wrong-category copies (v2.99): an earlier copy
@@ -4735,15 +5055,50 @@ context.getString(R.string.err_file_missing_song),
      * extractor; only an update still running at the
      * cap stops, with the button offered again.
      */
-    fun updateEngineAndRetry(url: String) {
+    fun updateEngineAndRetry(
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ) {
+        // v4.43 (Core 3): intended category/options are
+        // explicit (the preview's own routing), and a
+        // gate-held waiting job is never overwritten —
+        // a different waiting job means this retry is
+        // held-saved behind it with its category, the
+        // same job already waiting means refuse (gates
+        // never bypass), and the updating state lands
+        // only by CAS from the exact state observed.
+        val encodedOptions = QueueDownloadOptions
+            .decodeSnapshot(options)
+            ?.takeIf {
+                it.source == QueueDownloadOptions.Source.YOUTUBE
+            }?.encode()
+            ?: QueueDownloadOptions.snapshot(
+                QueueDownloadOptions.Source.YOUTUBE,
+                settings.downloadQuality,
+            ).encode()
+        val captured: DownloadState
         synchronized(this) {
-            if (ytdlpUpdateRunning ||
-                extractorUsersCount() > 0
-            ) {
-                return
+            captured = _state.value
+            when (PreviewRetryPolicy.decide(
+                state = captured,
+                url = url,
+                category = category,
+                options = encodedOptions,
+                updateRunning = ytdlpUpdateRunning,
+                extractorBusy = extractorUsersCount() > 0,
+            )) {
+                PreviewRetryPolicy.Decision.REFUSE -> return
+                PreviewRetryPolicy.Decision.HELD_SAVE -> {
+                    saveHeldLink(
+                        OWNER, url, category, encodedOptions,
+                    )
+                    return
+                }
+                PreviewRetryPolicy.Decision.START -> Unit
             }
         }
-        _state.value = DownloadState.Downloading(
+        val updating = DownloadState.Downloading(
             title = context.getString(
                 R.string.download_ytdlp_updating,
             ),
@@ -4752,18 +5107,57 @@ context.getString(R.string.err_file_missing_song),
             status = "",
             videoId = youtubeVideoIdFromUrl(url),
         )
+        if (!_state.compareAndSet(captured, updating)) {
+            // A waiting job (or another writer) landed
+            // first: it wins; this retry is kept in
+            // the held store, never an overwrite.
+            if (WaitingSlot.isWaiting(_state.value)) {
+                saveHeldLink(
+                    OWNER, url, category, encodedOptions,
+                )
+            }
+            return
+        }
         scope.launch {
             when (updateYtdlpForBlock()) {
                 YtdlpUpdateOutcome.STILL_RUNNING ->
-                    _state.value = DownloadState.Error(
-                        context.getString(
-                            R.string
-                                .err_downloader_updating_try_again,
+                    // Only over our own updating state;
+                    // a newer waiting job is untouched.
+                    _state.compareAndSet(
+                        updating,
+                        DownloadState.Error(
+                            context.getString(
+                                R.string
+                                    .err_downloader_updating_try_again,
+                            ),
+                            showUpdateEngineRetry = true,
+                            videoId = youtubeVideoIdFromUrl(url),
                         ),
-                        showUpdateEngineRetry = true,
-                        videoId = youtubeVideoIdFromUrl(url),
                     )
-                else -> download(url)
+                else -> {
+                    // A waiting job claimed the slot
+                    // during the update: held-save this
+                    // retry behind it instead of letting
+                    // download() overwrite the slot.
+                    if (!_state.compareAndSet(
+                            updating, DownloadState.Idle,
+                        )
+                    ) {
+                        if (WaitingSlot
+                                .isWaiting(_state.value)
+                        ) {
+                            saveHeldLink(
+                                OWNER, url, category,
+                                encodedOptions,
+                            )
+                        }
+                    } else {
+                        download(
+                            url, category = category,
+                            options = encodedOptions,
+                        )
+                    }
+                }
             }
         }
     }

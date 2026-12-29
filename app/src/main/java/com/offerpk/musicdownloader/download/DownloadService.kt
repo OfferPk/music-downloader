@@ -102,6 +102,48 @@ object NotificationCancelPolicy {
 
     fun updaterCancelShown(hasLane: Boolean): Boolean =
         hasLane
+
+    /**
+     * Song cancel identity from the notification
+     * intent (v4.43, Core 4): owner + pair +
+     * generation the notification was posted for.
+     * Missing/blank parts or generation 0 (a stale
+     * pre-identity notification) yield null — the tap
+     * is a no-op, never a cancel of whatever runs now.
+     */
+    fun songIdentity(
+        owner: String?,
+        url: String?,
+        categoryName: String?,
+        options: String?,
+        generation: Long,
+    ): DownloadQueue.ActiveIdentity? {
+        if (owner.isNullOrBlank() || url.isNullOrBlank() ||
+            generation <= 0L
+        ) {
+            return null
+        }
+        return DownloadQueue.ActiveIdentity(
+            owner = owner,
+            url = url,
+            category = com.offerpk.musicdownloader.data
+                .ContentCategory.entries
+                .firstOrNull { it.name == categoryName },
+            options = options,
+            generation = generation,
+        )
+    }
+
+    /**
+     * Podcast cancel identity (v4.43): only the exact
+     * episode the notification named, and only while
+     * it is still the active one.
+     */
+    fun podcastCancelApplies(
+        namedEpisodeId: String?,
+        activeEpisodeId: String?,
+    ): Boolean = !namedEpisodeId.isNullOrBlank() &&
+        namedEpisodeId == activeEpisodeId
 }
 
 class DownloadService : Service() {
@@ -153,9 +195,30 @@ class DownloadService : Service() {
         latestStartId = startId
         when (intent?.action) {
             ACTION_CANCEL -> {
-                // Current only (v4.37): queued and
-                // retry-waiting songs survive.
-                DownloadQueue.cancelActiveAll()
+                // Exact job only (v4.43, Core 4): the
+                // notification names owner + pair +
+                // generation; a stale tap after the
+                // next job started is a no-op. Queued
+                // and retry-waiting songs survive.
+                NotificationCancelPolicy.songIdentity(
+                    owner = intent.getStringExtra(
+                        EXTRA_CANCEL_OWNER,
+                    ),
+                    url = intent.getStringExtra(
+                        EXTRA_CANCEL_URL,
+                    ),
+                    categoryName = intent.getStringExtra(
+                        EXTRA_CANCEL_CATEGORY,
+                    ),
+                    options = intent.getStringExtra(
+                        EXTRA_CANCEL_OPTIONS,
+                    ),
+                    generation = intent.getLongExtra(
+                        EXTRA_CANCEL_GENERATION, 0L,
+                    ),
+                )?.let { identity ->
+                    DownloadQueue.cancelActiveExact(identity)
+                }
                 refreshForeground()
                 return START_NOT_STICKY
             }
@@ -170,15 +233,23 @@ class DownloadService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_CANCEL_PODCAST -> {
-                // Current episode only (v4.37): queued
-                // episodes survive and the next one
-                // starts, exactly like cancelling the
-                // active episode on the podcast tab.
-                PodcastDownloadManager.status.value
-                    ?.activeId?.let { activeId ->
-                        PodcastDownloadManager
-                            .cancelEpisodeDownload(activeId)
-                    }
+                // Exact episode only (v4.43): the
+                // notification names the episode id;
+                // a stale tap never cancels the next
+                // episode. Queued episodes survive.
+                val namedId = intent.getStringExtra(
+                    EXTRA_CANCEL_EPISODE_ID,
+                )
+                if (NotificationCancelPolicy
+                        .podcastCancelApplies(
+                            namedId,
+                            PodcastDownloadManager.status
+                                .value?.activeId,
+                        )
+                ) {
+                    PodcastDownloadManager
+                        .cancelActiveEpisodeExact(namedId!!)
+                }
                 refreshForeground()
                 return START_NOT_STICKY
             }
@@ -397,6 +468,10 @@ class DownloadService : Service() {
             "songs:${songs.label}|$title|$percent|" +
                 "${songs.queuedCount}|${songs.activeCount}|" +
                 "${songs.retryWaitingCount}|${songs.shownKind}|" +
+                // v4.43: a new active job (same title/
+                // percent) must rebuild the notification
+                // so its Cancel identity refreshes.
+                "${songs.activeIdentity?.generation}|" +
                 state::class.simpleName
         }
         val updaterKey = if (updater == null) {
@@ -655,7 +730,33 @@ class DownloadService : Service() {
                     this,
                     1,
                     Intent(this, DownloadService::class.java)
-                        .setAction(ACTION_CANCEL),
+                        .setAction(ACTION_CANCEL)
+                        // v4.43: identity rides the intent
+                        // and FLAG_UPDATE_CURRENT refreshes
+                        // it, so the tap cancels only the
+                        // job this notification describes.
+                        .putExtra(
+                            EXTRA_CANCEL_OWNER,
+                            songs?.activeIdentity?.owner,
+                        )
+                        .putExtra(
+                            EXTRA_CANCEL_URL,
+                            songs?.activeIdentity?.url,
+                        )
+                        .putExtra(
+                            EXTRA_CANCEL_CATEGORY,
+                            songs?.activeIdentity
+                                ?.category?.name,
+                        )
+                        .putExtra(
+                            EXTRA_CANCEL_OPTIONS,
+                            songs?.activeIdentity?.options,
+                        )
+                        .putExtra(
+                            EXTRA_CANCEL_GENERATION,
+                            songs?.activeIdentity
+                                ?.generation ?: 0L,
+                        ),
                     PendingIntent.FLAG_UPDATE_CURRENT or
                         PendingIntent.FLAG_IMMUTABLE,
                 ),
@@ -672,7 +773,11 @@ class DownloadService : Service() {
                     this,
                     2,
                     Intent(this, DownloadService::class.java)
-                        .setAction(ACTION_CANCEL_PODCAST),
+                        .setAction(ACTION_CANCEL_PODCAST)
+                        .putExtra(
+                            EXTRA_CANCEL_EPISODE_ID,
+                            podcast?.activeId,
+                        ),
                     PendingIntent.FLAG_UPDATE_CURRENT or
                         PendingIntent.FLAG_IMMUTABLE,
                 ),
@@ -779,5 +884,16 @@ class DownloadService : Service() {
             "com.offerpk.musicdownloader.action.CANCEL_UPDATE_DOWNLOAD"
         private const val EXTRA_UPDATE_GENERATION =
             "update_generation"
+        private const val EXTRA_CANCEL_OWNER =
+            "cancel_owner"
+        private const val EXTRA_CANCEL_URL = "cancel_url"
+        private const val EXTRA_CANCEL_CATEGORY =
+            "cancel_category"
+        private const val EXTRA_CANCEL_OPTIONS =
+            "cancel_options"
+        private const val EXTRA_CANCEL_GENERATION =
+            "cancel_generation"
+        private const val EXTRA_CANCEL_EPISODE_ID =
+            "cancel_episode_id"
     }
 }

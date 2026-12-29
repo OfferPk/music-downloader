@@ -46,7 +46,24 @@ object AiVault {
     /** Run [block] under the one shared AI-store lock. */
     fun <T> locked(block: () -> T): T = lock.withLock(block)
 
-    enum class FailReason { NO_SPACE, IO_ERROR, NO_DIRECTORY }
+    enum class FailReason {
+        NO_SPACE, IO_ERROR, NO_DIRECTORY,
+
+        /**
+         * v4.43: the store exists but cannot be read
+         * (corrupt main + bak, quarantined). A mutator
+         * refused to overwrite the unknown record with
+         * an empty-derived snapshot; only the user's
+         * explicit Reset may clear it. Quarantine bytes
+         * stay exactly where recovery put them.
+         */
+        STORE_UNREADABLE,
+    }
+
+    /** The one fail-closed mutator refusal (v4.43). */
+    fun storeUnreadable(): WriteResult = WriteResult.Failed(
+        FailReason.STORE_UNREADABLE, "store unreadable",
+    )
 
     /** Accessible write outcome: callers can surface [Failed]. */
     sealed interface WriteResult {

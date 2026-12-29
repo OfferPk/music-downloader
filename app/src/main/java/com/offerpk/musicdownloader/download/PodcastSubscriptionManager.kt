@@ -737,6 +737,51 @@ object PodcastSubscriptionManager {
     }
 
     /**
+     * Undo-restore toggle put-back (v4.43): set one
+     * existing show's toggles back to what they were
+     * before a restore tightened them. False when the
+     * show is no longer subscribed — undo never
+     * re-subscribes and never unsubscribes. Live
+     * effects mirror the manual toggles: auto off
+     * dequeues auto work, Wi-Fi-only on flags queued
+     * episodes, Wi-Fi-only off clears that flag.
+     */
+    fun restoreToggleUndo(
+        url: String,
+        autoDownload: Boolean,
+        autoWifiOnly: Boolean,
+    ): Boolean {
+        val current = _subscriptions.value
+            .firstOrNull { it.url == url } ?: return false
+        if (current.autoDownload == autoDownload &&
+            current.autoWifiOnly == autoWifiOnly
+        ) {
+            return true
+        }
+        save(_subscriptions.value.map { sub ->
+            if (sub.url == url) {
+                sub.copy(
+                    autoDownload = autoDownload,
+                    autoWifiOnly = autoWifiOnly,
+                )
+            } else {
+                sub
+            }
+        })
+        if (!autoDownload) {
+            PodcastDownloadManager.dequeueAutoQueued(url)
+            promoteCapHeld()
+            runBacklogPrefetch()
+        }
+        if (autoWifiOnly) {
+            PodcastDownloadManager.applyAutoWifiOnly(url)
+        } else {
+            PodcastDownloadManager.clearAutoWifiOnly(url)
+        }
+        return true
+    }
+
+    /**
      * Delete played downloaded episode files — only with explicit
      * confirmation from the UI, only the candidates the planner
      * names. Episode entries, resume points and unplayed

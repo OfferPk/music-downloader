@@ -1272,10 +1272,14 @@ fun SongArtwork(
 }
 
 /**
- * Category pill (v4.27): strict parse only — an unknown
- * category shows no pill, never a false Songs badge.
+ * Category pill (v4.27, unknown truth v4.43): strict
+ * parse only — a known section names itself, an unknown
+ * stored value shows the unknown pill ("Section
+ * unknown" / "حصہ معلوم نہیں") on the error container,
+ * never a false Songs badge and never silently absent.
  * Non-clickable, so TalkBack reads a label, not a
- * broken button.
+ * broken button. One line with ellipsis keeps it inside
+ * a 360dp row beside the AI badge.
  */
 @Composable
 fun CategoryPill(
@@ -1283,19 +1287,30 @@ fun CategoryPill(
     modifier: Modifier = Modifier,
 ) {
     val category = ContentCategory.parseStrict(categoryName)
-        ?: return
+    val label = stringResource(
+        category?.labelRes ?: R.string.category_unknown,
+    )
     Text(
-        text = stringResource(category.labelRes),
+        text = label,
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        color = if (category == null) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        },
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .background(
-                MaterialTheme.colorScheme.secondaryContainer,
+                if (category == null) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                },
                 RoundedCornerShape(50),
             )
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .semantics { contentDescription = label },
     )
 }
 

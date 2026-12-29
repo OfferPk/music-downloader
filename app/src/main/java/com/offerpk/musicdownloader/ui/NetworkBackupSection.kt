@@ -2212,7 +2212,19 @@ fun NetworkBackupSection(
                                         result.linksRemoved,
                                         result.settingsRestored,
                                         result.keptNewerChanges,
-                                    ) + if (result.artworkRestored > 0) {
+                                    ) + if (
+                                        result
+                                            .podcastTogglesRestored > 0
+                                    ) {
+                                        "\n" + context.getString(
+                                            R.string
+                                                .backup_undo_summary_podcast_toggles,
+                                            result
+                                                .podcastTogglesRestored,
+                                        )
+                                    } else {
+                                        ""
+                                    } + if (result.artworkRestored > 0) {
                                         "\n" + context.getString(
                                             R.string
                                                 .backup_undo_summary_artwork,
@@ -2596,9 +2608,15 @@ fun NetworkBackupSection(
                             preview.podcastSubscriptionsToAdd,
                         ),
                     )
-                    if (preview.podcastSubscriptionsToAdd > 0) {
-                        // Undo disclosure (v3.75): subscriptions
-                        // are never removed by undo.
+                    if (preview.podcastSubscriptionsToAdd > 0 ||
+                        preview
+                            .podcastSubscriptionsToRestrict > 0
+                    ) {
+                        // Undo disclosure (v3.75, restrict
+                        // case v4.43): subscriptions are
+                        // never removed by undo, and a
+                        // restrict-only restore still
+                        // offers undo for the toggles.
                         Text(
                             stringResource(
                                 R.string
@@ -2804,7 +2822,19 @@ fun NetworkBackupSection(
                                         result.linksRemoved,
                                         result.settingsRestored,
                                         result.keptNewerChanges,
-                                    ) + if (result.artworkRestored > 0) {
+                                    ) + if (
+                                        result
+                                            .podcastTogglesRestored > 0
+                                    ) {
+                                        "\n" + context.getString(
+                                            R.string
+                                                .backup_undo_summary_podcast_toggles,
+                                            result
+                                                .podcastTogglesRestored,
+                                        )
+                                    } else {
+                                        ""
+                                    } + if (result.artworkRestored > 0) {
                                         "\n" + context.getString(
                                             R.string
                                                 .backup_undo_summary_artwork,

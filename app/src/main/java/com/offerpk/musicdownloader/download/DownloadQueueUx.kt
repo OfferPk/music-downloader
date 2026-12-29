@@ -9,6 +9,38 @@ import kotlin.math.roundToLong
  * of Android types so every rule is unit-testable; the screen and
  * [com.offerpk.musicdownloader.MusicApp] only map their state in.
  */
+/**
+ * Persisted AI origin of one queue job (v4.43): the
+ * exact AI entry (videoId + category) that queued
+ * it. This is what lets Remove / AI-off cancel
+ * exactly that job and lets Wi-Fi-only tighten
+ * exactly the AI jobs already queued, without ever
+ * touching a manual copy of the same song. It rides
+ * the live task, the pending mirror, the held store
+ * and failed history; it is queue state only and
+ * never enters a backup.
+ */
+data class AiJobOrigin(
+    val videoId: String,
+    val category: ContentCategory,
+) {
+    companion object {
+        /** Clean origin or null — never guess one. */
+        fun of(
+            videoId: String?,
+            category: ContentCategory?,
+        ): AiJobOrigin? {
+            val id = videoId?.trim().orEmpty()
+            if (category == null ||
+                !id.matches(Regex("[A-Za-z0-9_-]{6,128}"))
+            ) {
+                return null
+            }
+            return AiJobOrigin(id, category)
+        }
+    }
+}
+
 object DownloadQueueUx {
 
     /** One queue row reduced to what the UX rules need. */
@@ -410,6 +442,16 @@ object DownloadQueueUx {
          * queueing, parking and process death.
          */
         val wifiOnly: Boolean = false,
+        /** v4.43: AI entry that queued this job, if any. */
+        val aiOrigin: AiJobOrigin? = null,
+        /**
+         * v4.43: the user also asked for this exact job
+         * by hand (manual submit / Download Now Anyway
+         * / Start Now / retry). A manual ask makes the
+         * job untouchable by AI Remove / AI-off /
+         * Wi-Fi tightening — the manual copy is theirs.
+         */
+        val manualAsk: Boolean = false,
     )
 
     /** Explicit grants live 48 hours, then gates apply. */
@@ -503,6 +545,12 @@ object DownloadQueueUx {
             // v4.40: stricter copy wins — a mirror
             // without the flag never loosens the job.
             wifiOnly = a.wifiOnly || b.wifiOnly,
+            // v4.43: an AI origin on either copy is
+            // kept (a mirror without it never erases
+            // the tag), and a manual ask on either
+            // copy protects the merged job forever.
+            aiOrigin = a.aiOrigin ?: b.aiOrigin,
+            manualAsk = a.manualAsk || b.manualAsk,
         )
     }
 
@@ -632,6 +680,24 @@ object DownloadQueueUx {
                     '\n' !in it && '\r' !in it
             }
         return when {
+            job.aiOrigin != null || job.manualAsk ->
+                // v4.43 v6 pending line: v5 fields plus
+                // AI origin (videoId+category) and the
+                // manual-ask flag; url last. A job with
+                // neither keeps its exact older line
+                // below, byte-identical.
+                "v6|${job.owner}|" +
+                    "${job.category?.name.orEmpty()}|" +
+                    "${options.orEmpty()}|" +
+                    "${if (job.gateOverride) 1 else 0}|" +
+                    "${job.gateOverrideAtMs}|" +
+                    "${job.heldGate?.name.orEmpty()}|" +
+                    "${job.heldAtMs.coerceAtLeast(0L)}|" +
+                    "${if (job.wifiOnly) 1 else 0}|" +
+                    "${job.aiOrigin?.videoId.orEmpty()}|" +
+                    "${job.aiOrigin?.category?.name.orEmpty()}|" +
+                    "${if (job.manualAsk) 1 else 0}|" +
+                    job.url
             job.wifiOnly ->
                 // v4.40 v5 pending line: v4 fields plus
                 // the per-job Wi-Fi-only flag; url last.
@@ -880,6 +946,47 @@ object DownloadQueueUx {
         line: String,
     ): PendingJob? {
 
+        if (line.startsWith("v6|")) {
+            // v4.43 pending v6: v5 fields plus AI
+            // origin + manual ask; url last. Category
+            // fails closed as in v5; a malformed origin
+            // pair drops only the tag, never the job.
+            val p = line.split("|", limit = 13)
+            if (p.size < 13 || p[1].isBlank() ||
+                p[12].isBlank() ||
+                (p[2].isNotBlank() &&
+                    ContentCategory.entries.none {
+                        it.name == p[2]
+                    })
+            ) {
+                return null
+            }
+            val grant = p[4] == "1"
+            return PendingJob(
+                owner = p[1],
+                url = p[12],
+                category = ContentCategory.entries
+                    .firstOrNull { it.name == p[2] },
+                options = p[3].takeIf { it.isNotBlank() },
+                gateOverride = grant,
+                gateOverrideAtMs = if (grant) {
+                    p[5].toLongOrNull()
+                        ?.takeIf { it > 0L } ?: 0L
+                } else {
+                    0L
+                },
+                heldGate = HeldGate.parse(p[6]),
+                heldAtMs = p[7].toLongOrNull()
+                    ?.takeIf { it > 0L } ?: 0L,
+                wifiOnly = p[8] == "1",
+                aiOrigin = AiJobOrigin.of(
+                    p[9],
+                    ContentCategory.entries
+                        .firstOrNull { it.name == p[10] },
+                ),
+                manualAsk = p[11] == "1",
+            )
+        }
         if (line.startsWith("v5|")) {
             // v4.40 pending v5: owner|cat|options|
             // grant|grantAtMs|heldGate|heldAtMs|
@@ -1366,6 +1473,11 @@ object DownloadQueueUx {
         val gateOverrideAtMs: Long = 0L,
         /** v4.40: per-job Wi-Fi-only rides into retry. */
         val wifiOnly: Boolean = false,
+        /** v4.43: AI origin + manual ask ride into retry. */
+        val aiOrigin: AiJobOrigin? = null,
+        val manualAsk: Boolean = false,
+        /** v4.43: when it failed (mark-spend truth). */
+        val finishedAtMs: Long = 0L,
     )
 
     /** Encode outcome with exact cap loss (v4.24). */
@@ -1421,10 +1533,22 @@ object DownloadQueueUx {
             val label = job.label.replace('|', '/')
                 .replace('\n', ' ').replace('\r', ' ')
                 .take(MAX_FAILED_MESSAGE_CHARS)
-            // v4.40 v5 adds the per-job Wi-Fi-only
-            // flag; without it the exact v4 line
-            // stays, and v4/v3/v2/legacy decode false.
-            if (job.wifiOnly) {
+            // v4.43 v6 adds AI origin, manual ask and
+            // finish time; without origin/manual the
+            // exact older line stays byte-identical.
+            if (job.aiOrigin != null || job.manualAsk) {
+                "v6|${job.owner}|" +
+                    "${job.category?.name.orEmpty()}|" +
+                    "${options.orEmpty()}|$message|$label|" +
+                    "${if (job.gateOverride) 1 else 0}|" +
+                    "${job.gateOverrideAtMs}|" +
+                    "${if (job.wifiOnly) 1 else 0}|" +
+                    "${job.aiOrigin?.videoId.orEmpty()}|" +
+                    "${job.aiOrigin?.category?.name.orEmpty()}|" +
+                    "${if (job.manualAsk) 1 else 0}|" +
+                    "${job.finishedAtMs.coerceAtLeast(0L)}|" +
+                    job.url
+            } else if (job.wifiOnly) {
                 "v5|${job.owner}|" +
                     "${job.category?.name.orEmpty()}|" +
                     "${options.orEmpty()}|$message|$label|" +
@@ -1447,6 +1571,43 @@ object DownloadQueueUx {
 
     fun decodeFailed(saved: String): List<FailedJob> {
         val decoded = saved.lineSequence().mapNotNull { line ->
+            if (line.startsWith("v6|")) {
+                val p = line.split("|", limit = 14)
+                if (p.size < 14 || p[1].isBlank() ||
+                    p[13].isBlank() ||
+                    (p[2].isNotBlank() &&
+                        ContentCategory.entries.none {
+                            it.name == p[2]
+                        })
+                ) {
+                    return@mapNotNull null
+                }
+                val grant = p[6] == "1"
+                return@mapNotNull FailedJob(
+                    owner = p[1], url = p[13],
+                    category = ContentCategory.entries
+                        .firstOrNull { it.name == p[2] },
+                    message = p[4],
+                    options = p[3].takeIf { it.isNotBlank() },
+                    label = p[5],
+                    gateOverride = grant,
+                    gateOverrideAtMs = if (grant) {
+                        p[7].toLongOrNull()
+                            ?.takeIf { it > 0L } ?: 0L
+                    } else {
+                        0L
+                    },
+                    wifiOnly = p[8] == "1",
+                    aiOrigin = AiJobOrigin.of(
+                        p[9],
+                        ContentCategory.entries
+                            .firstOrNull { it.name == p[10] },
+                    ),
+                    manualAsk = p[11] == "1",
+                    finishedAtMs = p[12].toLongOrNull()
+                        ?.takeIf { it > 0L } ?: 0L,
+                )
+            }
             if (line.startsWith("v5|")) {
                 val p = line.split("|", limit = 10)
                 if (p.size < 10 || p[1].isBlank() ||

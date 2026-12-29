@@ -82,7 +82,9 @@ import com.offerpk.musicdownloader.download.WaitingJobs
 @Composable
 fun DownloadsQueueScreen(
     onRetry: (DownloadQueue.Snapshot) -> Unit,
-    onCancelOwner: (String) -> Unit,
+    // v4.43: the active card names its exact job
+    // (owner + pair + generation), never owner alone.
+    onCancelOwner: (DownloadQueue.Snapshot) -> Unit,
     modifier: Modifier = Modifier,
     waitingJobs: List<WaitingJobs.Job> = emptyList(),
     onDownloadWaitingNow: (WaitingJobs.Job) -> Unit = {},
@@ -1983,7 +1985,7 @@ fun DownloadsQueueScreen(
                                                 job.category, job.options,
                                             )
                                         } else {
-                                            onCancelOwner(job.owner)
+                                            onCancelOwner(job)
                                         }
                                     },
                                     modifier = Modifier.semantics {

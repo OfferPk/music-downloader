@@ -320,6 +320,10 @@
     <string name="share_file_failed">یہ فائل بانٹنے کے لیے کھل نہیں سکی۔</string>
     <string name="queue_remove">ہٹائیں</string>
     <string name="queue_remove_named">%1$s کو آگے کی قطار سے ہٹائیں</string>
+    <string name="queue_removed_announcement">%1$s آگے کی قطار سے ہٹا دیا گیا ہے۔ %2$d باقی ہیں۔</string>
+    <string name="queue_remove_undo">واپس لائیں</string>
+    <string name="queue_remove_undo_named">%1$s کو واپس لائیں</string>
+    <string name="queue_restored_announcement">%1$s آگے کی قطار میں واپس آ گیا ہے۔</string>
     <string name="storage_analyzer_more_tracks">+ اسی انتخاب میں %1$d مزید ٹریک</string>
     <string name="bookmarks_action_named">%1$s بک مارک %2$s %3$s</string>
     <string name="queue_clear">قطار صاف کریں</string>
@@ -536,7 +540,7 @@
     <string name="backup_preview_podcast_restricted">اس فون پر پہلے سے موجود %1$d رکنیتیں سخت کر دی جائیں گی: خودکار ڈاؤن لوڈ بند اور/یا صرف وائی فائی پر، اور ان کی قطار میں لگی خودکار اقساط قطار سے ہٹا دی جائیں گی۔</string>
     <string name="backup_preview_podcast_overflow">500 کی حد سے زیادہ %1$d پوڈکاسٹ سبسکرپشنز شامل نہیں ہوں گی؛ آپ کی موجودہ سبسکرپشنز محفوظ رہیں گی۔</string>
     <string name="backup_preview_radio_overflow">%1$d ریڈیو پسندیدہ حد سے زیادہ ہیں اور شامل نہیں ہوں گے؛ آپ کے موجودہ پسندیدہ محفوظ رہیں گے۔</string>
-    <string name="backup_preview_podcast_undo_note">بحالی سے آئی پوڈکاسٹ رکنیتیں واپسی سے ختم نہیں ہوں گی — نہ چاہییں تو خود رکنیت ختم کر دیجیے۔</string>
+    <string name="backup_preview_podcast_undo_note">واپسی سے کوئی پوڈکاسٹ رکنیت ختم نہیں ہوتی۔ بحالی سے آئی رکنیتیں اس وقت تک رہیں گی جب تک آپ خود ختم نہ کریں؛ یہاں پہلے سے موجود شوز کی جو ترتیبات یہ بحالی سخت کرے گی، وہ واپسی سے پہلے جیسی کی جا سکتی ہیں۔</string>
     <string name="default100_card_action">%1$s: %2$s، %3$s</string>
     <string name="backup_preview_playlists">بیک اپ میں پلے لسٹیں: %1$d (نئی: %2$d، گانے جڑیں گے: %3$d)</string>
     <string name="backup_preview_settings">بیک اپ میں ترتیبات: %1$d (بدلیں گی: %2$d)</string>
@@ -1114,6 +1118,7 @@
     <string name="widget_pause">روکیں</string>
     <string name="widget_next">اگلا ٹریک</string>
     <string name="widget_previous">پچھلا ٹریک</string>
+    <string name="widget_restart_track">یہ ٹریک دوبارہ شروع کریں</string>
     <string name="widget_open_app">میوزک ڈاؤن لوڈر کھولیں</string>
     <string name="widget_artwork">ٹریک کی تصویر</string>
     <string name="widget_category_songs">گانے</string>
@@ -1123,6 +1128,7 @@
     <string name="widget_category_preview">جھلک</string>
     <string name="widget_category_unknown">اب چل رہا ہے</string>
     <string name="widget_summary_a11y">اب چل رہا ہے: %1$s، %2$s، %3$s۔ ایپ کھولنے کے لیے دبائیں۔</string>
+    <string name="widget_summary_no_artist_a11y">اب چل رہا ہے: %1$s، %2$s۔ ایپ کھولنے کے لیے دبائیں۔</string>
     <string name="now_playing_repeat_one">ایک ہی دہرائیں</string>
     <string name="now_playing_repeat_off">دہرانا بند ہے</string>
     <string name="mini_player_open">اب چل رہا ہے کھولیں، %1$s</string>
@@ -2183,6 +2189,7 @@
     <string name="radio_paused">رکا ہوا ہے</string>
     <string name="ai_reason_unknown">آخری AI کوشش کی وجہ معلوم نہیں۔ ابھی 5 کے لیے دوبارہ آزمائیں دبائیں۔</string>
     <string name="ai_reason_save_failed">AI گانے فون میں محفوظ نہیں ہو سکے، اس لیے اس کوشش سے کچھ قطار میں شامل نہیں ہوا۔ دوبارہ آزمائیں۔</string>
+    <string name="ai_reason_store_unreadable">اس فون پر AI ریکارڈ پڑھا نہیں جا سکا، اس لیے AI محفوظ طریقے سے رک گیا ہے اور نہ کچھ قطار میں شامل ہوا، نہ کچھ بھلایا گیا۔ اگر آپ چاہتے ہیں کہ یہ نئے سرے سے شروع ہو تو ترتیبات میں AI سیکھنا دوبارہ شروع کیجیے۔</string>
     <string name="backup_export_marker_failed">برآمد محفوظ طریقے سے شروع نہ ہو سکی، اس لیے کچھ نہیں لکھا گیا۔ دوبارہ کوشش کریں۔</string>
     <string name="err_update_install_no_space">انسٹال کے لیے جگہ کم ہے: اینڈرائیڈ کو اپنی نقل کے لیے تقریباً %1$s خالی جگہ چاہیے، فون میں %2$s خالی ہے۔ ڈاؤن لوڈ شدہ اپڈیٹ محفوظ ہے — کچھ جگہ خالی کر کے دوبارہ کوشش کریں۔ کچھ حذف نہیں ہوا۔</string>
     <string name="update_manual_install">ڈاؤن لوڈ شدہ فائل سے انسٹال کریں</string>
@@ -2195,6 +2202,7 @@
     <string name="category_songs">گانے</string>
     <string name="category_naat">نعت</string>
     <string name="category_qawwali">قوالی</string>
+    <string name="category_unknown">حصہ معلوم نہیں</string>
     <string name="bookmarks_time_too_long">یہ وقت اس گانے کے اختتام (%1$s) سے آگے ہے۔</string>
     <string name="bookmarks_char_count">%2$d حروف میں سے %1$d</string>
     <string name="ai_arc_row_label">%2$d میں سے %1$d، %3$s: %4$s، %5$s</string>
@@ -2469,6 +2477,7 @@
     <string name="backup_summary_missing_bookmarks"> (%1$d کے نشانات انتظار میں ہیں — ڈاؤن لوڈ کے بعد دوبارہ درآمد کریں)</string>
     <string name="backup_auto_backup_folder_pending">خودکار بیک اپ چالو ہے، مگر اس فون پر اس کا فولڈر چننا ابھی باقی ہے — نیچے فولڈر چنیں تاکہ یہ چل سکے۔</string>
     <string name="backup_undo_summary_artwork">سرورق واپس رکھے گئے: %1$d</string>
+    <string name="backup_undo_summary_podcast_toggles">پوڈکاسٹ رکنیت کی ترتیبات واپس رکھ دی گئیں: %1$d</string>
     <string name="backup_podcast_subscriptions_over_cap">بیک اپ نہیں بنا: پوڈکاسٹ سبسکرپشنز %1$d ہیں، 500 کی حد سے زیادہ۔ کچھ شوز کی سبسکرپشن ختم کر کے دوبارہ برآمد کریں۔ کچھ حذف نہیں ہوا۔</string>
     <string name="pc_subs_cap_reached">آپ پہلے ہی 500 شوز فالو کر رہے ہیں — یہی حد ہے۔ پہلے ایک کی سبسکرپشن ختم کریں؛ آپ کے موجودہ شوز ویسے ہی رہیں گے۔</string>
     <string name="share_held_full">محفوظ فہرست بھر گئی ہے (1000 لنک)، اس لیے یہ لنک محفوظ نہیں ہوا — ڈاؤن لوڈز میں کچھ محفوظ لنک منسوخ کر کے یہ لنک دوبارہ بھیجیں</string>

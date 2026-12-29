@@ -74,6 +74,58 @@ data class PodcastEpisode(
     val capHeld: Boolean = false,
 )
 
+/**
+ * Canonical episode URL (v4.43, Core 2). A pasted link
+ * can carry token/code/signature parameters; the raw
+ * URL used to persist verbatim in the episode store,
+ * outliving the paste. The episode id IS the identity,
+ * so the only URL ever stored or downloaded is the
+ * plain canonical watch URL for that id. Old rows
+ * canonicalise in place — status, file and resume
+ * point are untouched — and a row whose id cannot
+ * canonicalise never downloads a sensitive raw URL.
+ */
+object PodcastEpisodeUrlPolicy {
+
+    private val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
+
+    /** Canonical watch URL for a valid id, else null. */
+    fun canonicalUrl(id: String): String? =
+        id.takeIf { VIDEO_ID.matches(it) }
+            ?.let { "https://www.youtube.com/watch?v=$it" }
+
+    /**
+     * The URL safe to persist for [episode]: canonical
+     * when the id is valid; a clean non-canonical URL
+     * only when it carries nothing sensitive; blank
+     * otherwise (the row, status and file stay).
+     */
+    fun persistableUrl(episode: PodcastEpisode): String =
+        canonicalUrl(episode.id)
+            ?: episode.url.takeUnless {
+                SensitiveLinkPolicy
+                    .hasCredentialsOrSensitiveParams(it)
+            }.orEmpty()
+
+    /** [episode] with its URL canonicalised, nothing else moved. */
+    fun canonicalised(episode: PodcastEpisode): PodcastEpisode {
+        val url = persistableUrl(episode)
+        return if (url == episode.url) {
+            episode
+        } else {
+            episode.copy(url = url)
+        }
+    }
+
+    /**
+     * The URL a download may use, or null: canonical
+     * only. A sensitive non-canonical URL never
+     * reaches the extractor, whatever an old row holds.
+     */
+    fun downloadUrl(episode: PodcastEpisode): String? =
+        canonicalUrl(episode.id)
+}
+
 object PodcastEpisodePlanner {
 
     /** Below this a resume offer is pointless — start over. */
@@ -91,14 +143,21 @@ object PodcastEpisodePlanner {
         episodes: List<PodcastEpisode>,
         incoming: PodcastEpisode,
     ): List<PodcastEpisode> {
-        val existing = episodes.firstOrNull { it.id == incoming.id }
-            ?: return episodes + incoming
+        // v4.43: only the canonical URL ever joins the
+        // store; a pasted token-bearing link is reduced
+        // to watch?v=id before it can persist.
+        val safe = PodcastEpisodeUrlPolicy.canonicalised(incoming)
+        val existing = episodes.firstOrNull { it.id == safe.id }
+            ?: return episodes + safe
         return episodes.map { episode ->
-            if (episode.id != incoming.id) {
+            if (episode.id != safe.id) {
                 episode
             } else {
                 episode.copy(
-                    url = incoming.url.ifBlank { episode.url },
+                    url = safe.url.ifBlank {
+                        PodcastEpisodeUrlPolicy
+                            .persistableUrl(episode)
+                    },
                     title = incoming.title.ifBlank { episode.title },
                     show = incoming.show.ifBlank { episode.show },
                     durationMs = if (incoming.durationMs > 0) {
@@ -972,7 +1031,10 @@ object PodcastEpisodeStoreCodec {
         episodes.joinToString("\n") { episode ->
             listOf(
                 episode.id,
-                episode.url,
+                // v4.43: a token/code/signature raw URL
+                // never persists; canonical watch?v=id
+                // (or blank) is the only stored form.
+                PodcastEpisodeUrlPolicy.persistableUrl(episode),
                 episode.title,
                 episode.show,
                 episode.durationMs.toString(),
@@ -1066,6 +1128,10 @@ internal fun sanitizeDecodedEpisode(
     val downloaded = episode.status ==
         PodcastDownloadStatus.DOWNLOADED && safeName != null
     return episode.copy(
+        // v4.43: old rows canonicalise on decode —
+        // status, file and resume below are untouched,
+        // only a sensitive raw URL stops persisting.
+        url = PodcastEpisodeUrlPolicy.persistableUrl(episode),
         durationMs = duration,
         positionMs = episode.positionMs.coerceAtLeast(0L).let {
             if (duration > 0) it.coerceAtMost(duration) else it

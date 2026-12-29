@@ -60,6 +60,154 @@ internal object PendingPublish {
         publishedExists && sourceLength > 0L &&
             publishedLength == sourceLength
 
+    /** One MediaStore row read-back (v4.43, Core 1). */
+    data class RowReadBack(
+        val displayName: String?,
+        val relativePath: String?,
+        val dataPath: String?,
+        val sizeBytes: Long,
+    )
+
+    /**
+     * Identity proof for a scoped publish (v4.43): the
+     * row we inserted may have been RENAMED by
+     * MediaStore ("name (1).mp3") while DATA reads
+     * empty — the old fallback then guessed the
+     * expected-name path, which can be an older
+     * same-size file, called it proven on size alone,
+     * and the caller deleted the private copy: the new
+     * song was lost behind the old file. Now the row's
+     * actual DISPLAY_NAME / RELATIVE_PATH / DATA /
+     * SIZE come from ONE query and decide:
+     * - DATA present: that path is the row's own file;
+     *   it must sit in the expected relative folder
+     *   (when the row reports one) with the source
+     *   size, under the requested name or its renamed
+     *   variant.
+     * - DATA empty: the candidate is built from the
+     *   row's ACTUAL display name, never the requested
+     *   one, and counts only with a hash identity
+     *   proof ([hashIdentical]) against the source —
+     *   size alone never proves a guessed path.
+     * Anything else is not proven: the caller keeps
+     * the private copy and records a pending publish;
+     * nothing is deleted.
+     *
+     * Returns the proven candidate path, or null.
+     * [candidateFor] builds the public path for a
+     * display name; [candidateExists]/[candidateLength]
+     * and [hashIdentical] are read by the caller for
+     * the candidate this policy would pick — to keep
+     * the policy pure the caller passes a probe keyed
+     * by display name.
+     */
+    fun provenPublishedPath(
+        row: RowReadBack?,
+        requestedName: String,
+        expectedRelativePath: String,
+        sourceLength: Long,
+        candidateFor: (String) -> String,
+        probe: (String) -> CandidateProbe,
+    ): String? {
+        if (row == null || sourceLength <= 0L) return null
+        val actualName = row.displayName
+            ?.takeIf { it.isNotBlank() && '/' !in it }
+            ?: return null
+        if (row.sizeBytes != sourceLength) return null
+        val rowFolder = row.relativePath
+            ?.trim()?.trimEnd('/')
+        if (!rowFolder.isNullOrBlank() &&
+            rowFolder != expectedRelativePath.trimEnd('/')
+        ) {
+            return null
+        }
+        val dataPath = row.dataPath?.takeIf { it.isNotBlank() }
+        if (dataPath != null) {
+            // The row's own path: name must be the
+            // requested name or MediaStore's renamed
+            // variant of it, size must match on disk.
+            if (!isNameVariant(requestedName, actualName)) {
+                return null
+            }
+            val found = probe(dataPath)
+            return dataPath.takeIf {
+                publishProven(
+                    found.exists, found.length, sourceLength,
+                )
+            }
+        }
+        // Guessed path from the ACTUAL name: hash proof
+        // or nothing. A renamed row pointing at an old
+        // same-size file under the requested name is
+        // exactly the loss this refuses.
+        val candidate = candidateFor(actualName)
+        val found = probe(candidate)
+        return candidate.takeIf {
+            publishProven(found.exists, found.length, sourceLength) &&
+                found.hashIdentical
+        }
+    }
+
+    /** Filesystem probe for one candidate path. */
+    data class CandidateProbe(
+        val exists: Boolean,
+        val length: Long,
+        val hashIdentical: Boolean = false,
+    )
+
+    /**
+     * True when [actual] is [requested] or MediaStore's
+     * "name (n).ext" rename of it.
+     */
+    fun isNameVariant(requested: String, actual: String): Boolean {
+        if (actual == requested) return true
+        val dot = requested.lastIndexOf('.')
+        val stem = if (dot > 0) requested.substring(0, dot) else requested
+        val ext = if (dot > 0) requested.substring(dot) else ""
+        if (!actual.startsWith("$stem (") ||
+            !actual.endsWith(")$ext")
+        ) {
+            return false
+        }
+        val number = actual
+            .removePrefix("$stem (")
+            .removeSuffix(")$ext")
+        return number.isNotEmpty() && number.all { it.isDigit() }
+    }
+
+    /**
+     * The private copy may be deleted only behind a
+     * hash identity proof (v4.43): the published file
+     * exists, is a different path, same size AND
+     * byte-identical. Same-size alone — an old file
+     * the fallback guessed — never deletes anything.
+     */
+    fun privateCopyMayDelete(
+        published: File?,
+        privateFile: File,
+    ): Boolean {
+        if (published == null || !privateFile.isFile) return false
+        if (published.absolutePath == privateFile.absolutePath) {
+            return false
+        }
+        if (!publishProven(
+                published.isFile, published.length(),
+                privateFile.length(),
+            )
+        ) {
+            return false
+        }
+        return try {
+            published.inputStream().use {
+                DuplicateSafety.sha256Hex(it)
+            } == privateFile.inputStream().use {
+                DuplicateSafety.sha256Hex(it)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     // ---- Device-prefs store (never in backup export) ----
 
     private const val PREFS = "pending_publish"

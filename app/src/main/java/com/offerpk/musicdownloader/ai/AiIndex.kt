@@ -845,6 +845,44 @@ class AiIndexStore(private val context: Context) {
     }
 
     /**
+     * Deleted keys, or null when the deleted-keys
+     * record exists but cannot be read (v4.43).
+     * [deletedKeys] reads that as empty, which is
+     * fine for display filtering but fatal for a
+     * mutator: writing the empty-derived set back
+     * would forget every deleted key in the unknown
+     * record and let deleted songs return. Mutators
+     * must use this and refuse on null; only the
+     * explicit reset may clear the store, and the
+     * quarantined bytes stay preserved.
+     */
+    fun deletedKeysChecked(): Set<String>? =
+        AiVault.locked {
+            // Check before the migration inside
+            // deletedKeys() can write anything: a
+            // corrupt target must not be merged over.
+            if (AiVault.readOutcome(
+                    deletedFile,
+                    AiIndexPolicy::isValidDeletedSchema,
+                ) is AiVault.ReadOutcome.Unreadable
+            ) {
+                return@locked null
+            }
+            val keys = deletedKeys()
+            // Migration may have surfaced corruption
+            // the first check could not see.
+            if (AiVault.readOutcome(
+                    deletedFile,
+                    AiIndexPolicy::isValidDeletedSchema,
+                ) is AiVault.ReadOutcome.Unreadable
+            ) {
+                null
+            } else {
+                keys
+            }
+        }
+
+    /**
      * Explicit reset (v3.81): forget deleted-index keys so
      * entries can return, as the reset wording promises.
      * Only the user's own reset tap calls this.
@@ -873,6 +911,17 @@ class AiIndexStore(private val context: Context) {
     /** Delete from the index on this phone; never returns. */
     fun delete(entry: AiIndexEntry): AiVault.WriteResult =
         AiVault.locked {
+            // Fail-closed (v4.43): if either record
+            // (tombstones or deleted keys) is
+            // unreadable, refuse before any write —
+            // a partial delete over an unknown record
+            // could erase the blocks already in it.
+            if (deletedKeysChecked() == null ||
+                AiGeminiIdeasStore(context)
+                    .loadChecked() == null
+            ) {
+                return@locked AiVault.storeUnreadable()
+            }
             // v4.27: Index delete writes the shared AI
             // tombstone first, so daily AI cannot bring
             // the same recording back either.
@@ -898,7 +947,9 @@ class AiIndexStore(private val context: Context) {
                     entry.name, entry.artist, entry.category,
                 ),
             )
-            val keys = (deletedKeys() - touched) + touched
+            val current = deletedKeysChecked()
+                ?: return@locked AiVault.storeUnreadable()
+            val keys = (current - touched) + touched
             AiVault.writeResult(
                 deletedFile,
                 AiIndexPolicy.deletedKeysJson(keys),
@@ -929,10 +980,16 @@ class AiIndexStore(private val context: Context) {
     fun unblockTombstone(
         stone: AiTombstone,
     ): AiVault.WriteResult = AiVault.locked {
+        // v4.43: unreadable tombstone/deleted record
+        // refuses before anything is unblocked.
+        val ideas = AiGeminiIdeasStore(context)
+        val state = ideas.loadChecked()
+            ?: return@locked AiVault.storeUnreadable()
+        if (deletedKeysChecked() == null) {
+            return@locked AiVault.storeUnreadable()
+        }
         val keys = removeDeletedKeysFor(listOf(stone))
         if (!keys.ok) return@locked keys
-        val ideas = AiGeminiIdeasStore(context)
-        val state = ideas.load()
         val remaining = AiGeminiIdeasPolicy
             .withoutTombstoneIdentity(
                 state.tombstones,
@@ -964,9 +1021,12 @@ class AiIndexStore(private val context: Context) {
         category: ContentCategory,
     ): Pair<Int, AiVault.WriteResult> = AiVault.locked {
         val ideas = AiGeminiIdeasStore(context)
-        val state = ideas.load()
+        val state = ideas.loadChecked()
+            ?: return@locked 0 to AiVault.storeUnreadable()
+        val deleted = deletedKeysChecked()
+            ?: return@locked 0 to AiVault.storeUnreadable()
         val stones = AiIndexPolicy.backfillTombstones(
-            deletedKeys(), state.tombstones, category,
+            deleted, state.tombstones, category,
         )
         if (stones.isEmpty()) {
             return@locked 0 to AiVault.WriteResult.Ok
@@ -993,7 +1053,11 @@ class AiIndexStore(private val context: Context) {
         category: ContentCategory,
     ): AiVault.WriteResult = AiVault.locked {
         val ideas = AiGeminiIdeasStore(context)
-        val state = ideas.load()
+        val state = ideas.loadChecked()
+            ?: return@locked AiVault.storeUnreadable()
+        if (deletedKeysChecked() == null) {
+            return@locked AiVault.storeUnreadable()
+        }
         val scoped = state.tombstones.filter {
             it.category == category
         }
@@ -1026,9 +1090,12 @@ class AiIndexStore(private val context: Context) {
     private fun removeDeletedKeysFor(
         stones: List<AiTombstone>,
     ): AiVault.WriteResult {
-        // Runs the copy-verify migration first when a
-        // legacy copy still exists.
-        deletedKeys()
+        // v4.43: an unreadable deleted record refuses
+        // whole — writing the empty-derived remainder
+        // would forget every key it still holds.
+        if (deletedKeysChecked() == null) {
+            return AiVault.storeUnreadable()
+        }
         val targetKeys = readDeletedKeysFile(deletedFile)
             ?: emptySet()
         val targetRemaining = AiIndexPolicy
@@ -1095,7 +1162,8 @@ class AiIndexStore(private val context: Context) {
     ) {
         if (from == to) return
         AiVault.locked {
-            val keys = deletedKeys()
+            val keys = deletedKeysChecked()
+                ?: return@locked
             // v4.14: a pre-v3.80 legacy key guards the old
             // section too; the move must carry both key
             // forms into the new section or the entry

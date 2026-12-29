@@ -59,18 +59,57 @@ object SensitiveLinkPolicy {
         Regex("(?i)^https?://[^/\\s@]+@")
 
     private val SENSITIVE_PARAM = Regex(
-        "(?i)[?&#;](access_token|refresh_token|id_token|" +
-            "auth_token|authtoken|auth|jwt|code|key|" +
-            "password|passwd|secret|api_key|apikey|" +
+        "(?i)[?&#;](access[-_]token|refresh[-_]token|" +
+            "id[-_]token|auth[-_]token|authtoken|auth|jwt|" +
+            "code|key|password|passwd|secret|" +
+            "client[-_]secret|api[-_]key|apikey|" +
             "session|sessionid|token|sig|signature|" +
             "x-amz-signature|x-amz-credential|" +
-            "x-goog-signature|awsaccesskeyid)=",
+            "x-amz-security-token|security[-_]token|" +
+            "x-goog-signature|awsaccesskeyid|" +
+            "googleaccessid|key-pair-id)=",
     )
 
+    // CloudFront's signed-URL Policy parameter is
+    // case-sensitive on the wire; a lower-case
+    // ?policy=privacy page is a clean link and stays
+    // allowed, the exact Policy= shape is refused.
+    private val CLOUDFRONT_POLICY = Regex("[?&#;]Policy=")
+
+    /**
+     * Percent-decode ASCII escapes for DETECTION only
+     * (v4.43): access%5Ftoken, %61ccess_token and even
+     * double-encoded names used to slip past the plain
+     * regex and persist. Bounded passes; the decoded
+     * text is never used as a link, only checked.
+     */
+    internal fun decodedForDetection(url: String): String {
+        var text = url
+        repeat(3) {
+            val decoded = PERCENT_ESCAPE.replace(text) { match ->
+                val code = match.groupValues[1].toIntOrNull(16)
+                if (code != null && code in 32..126) {
+                    code.toChar().toString()
+                } else {
+                    match.value
+                }
+            }
+            if (decoded == text) return text
+            text = decoded
+        }
+        return text
+    }
+
+    private val PERCENT_ESCAPE = Regex("%([0-9A-Fa-f]{2})")
+
     /** True when [url] carries credentials or a token. */
-    fun hasCredentialsOrSensitiveParams(url: String): Boolean =
-        CREDENTIALS.containsMatchIn(url) ||
-            SENSITIVE_PARAM.containsMatchIn(url)
+    fun hasCredentialsOrSensitiveParams(url: String): Boolean {
+        val decoded = decodedForDetection(url)
+        return CREDENTIALS.containsMatchIn(url) ||
+            CREDENTIALS.containsMatchIn(decoded) ||
+            SENSITIVE_PARAM.containsMatchIn(decoded) ||
+            CLOUDFRONT_POLICY.containsMatchIn(decoded)
+    }
 }
 
 /** Exact host match (v3.98): look-alike hosts that merely

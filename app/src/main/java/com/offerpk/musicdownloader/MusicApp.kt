@@ -445,6 +445,11 @@ class MusicApp : Application(), ImageLoaderFactory {
                             gateOverrideAtMs =
                                 pending.gateOverrideAtMs,
                             wifiOnly = pending.wifiOnly,
+                            // v4.43: identity restored
+                            // exactly; restore mints
+                            // no manual ask.
+                            aiOrigin = pending.aiOrigin,
+                            manualAsk = pending.manualAsk,
                         )
                     }
                 }
@@ -500,7 +505,9 @@ class MusicApp : Application(), ImageLoaderFactory {
                         .REMOVE_HELD
                 ) {
                     runCatching {
-                        downloadEngine.removeHeldLink(held)
+                        downloadEngine.removeHeldLink(
+                            held, spendMark = false,
+                        )
                     }
                 }
             }
@@ -529,6 +536,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                             it.gateOverride,
                             it.gateOverrideAtMs,
                             wifiOnly = it.wifiOnly,
+                            aiOrigin = it.aiOrigin,
+                            manualAsk = it.manualAsk,
                         )
                     }
                 // Wi-Fi-waiting and budget-waiting jobs (v2.67) are
@@ -551,6 +560,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                             heldGate =
                                 DownloadQueueUx.HeldGate.WIFI,
                             wifiOnly = state.wifiOnly,
+                            aiOrigin = state.aiOrigin,
+                            manualAsk = state.manualAsk,
                         )
                     is DownloadState.QueuedForBudget ->
                         DownloadQueueUx.PendingJob(
@@ -559,6 +570,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                             heldGate =
                                 DownloadQueueUx.HeldGate.BUDGET,
                             wifiOnly = state.wifiOnly,
+                            aiOrigin = state.aiOrigin,
+                            manualAsk = state.manualAsk,
                         )
                     // Scheduler-held jobs (v2.74) persist exactly
                     // like Wi-Fi/budget-held ones: owner + category
@@ -571,6 +584,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                             heldGate =
                                 DownloadQueueUx.HeldGate.SCHEDULE,
                             wifiOnly = state.wifiOnly,
+                            aiOrigin = state.aiOrigin,
+                            manualAsk = state.manualAsk,
                         )
                     else -> null
                 }

@@ -89,10 +89,13 @@ data class AbLoop(
     val startMs: Long,
     val endMs: Long,
 ) {
-    fun isFor(songId: Long, category: String): Boolean =
-        this.songId == songId &&
-            ContentCategory.fromName(this.category) ==
-            ContentCategory.fromName(category)
+    fun isFor(songId: Long, category: String): Boolean {
+        // v4.43 strict: unknown on either side is never a
+        // match — an unknown loop must not read as Songs.
+        val mine = ContentCategory.parseStrict(this.category)
+        return this.songId == songId && mine != null &&
+            mine == ContentCategory.parseStrict(category)
+    }
 }
 
 enum class AbLoopAction { NONE, RESTART, CLEAR }
@@ -166,12 +169,16 @@ object BookmarkPolicy {
         endMs: Long,
         durationMs: Long,
     ): AbLoop? {
+        // v4.43 strict: no loop is created for an unknown
+        // section; refusing beats filing it under Songs.
+        val section = ContentCategory.parseStrict(category)
+            ?: return null
         val start = clampPosition(startMs, durationMs)
         val end = clampPosition(endMs, durationMs)
         if (end < start + MIN_LOOP_MS) return null
         return AbLoop(
             songId = songId,
-            category = ContentCategory.fromName(category).name,
+            category = section.name,
             startMs = start,
             endMs = end,
         )
@@ -215,10 +222,15 @@ object BookmarkPolicy {
         bookmark: TrackBookmark,
         songId: Long?,
         category: String?,
-    ): Boolean = songId != null && category != null &&
-        bookmark.songId == songId &&
-        ContentCategory.fromName(bookmark.category) ==
-        ContentCategory.fromName(category)
+    ): Boolean {
+        // v4.43 strict: an unknown snapshot or an unknown
+        // current section is unusable, never Songs. The
+        // old row itself is kept exactly as stored.
+        val snapshot = ContentCategory.parseStrict(bookmark.category)
+        return songId != null && snapshot != null &&
+            bookmark.songId == songId &&
+            snapshot == ContentCategory.parseStrict(category)
+    }
 
     /** Timeline order: by position, then creation, then id. */
     fun sorted(bookmarks: List<TrackBookmark>): List<TrackBookmark> =
@@ -258,12 +270,17 @@ object BookmarkPolicy {
         category: String,
         durationMs: Long,
     ): List<TrackBookmark> {
-        val section = ContentCategory.fromName(category).name
+        // v4.43 strict: import into an unknown section, or
+        // of an unknown-section bookmark, is refused —
+        // never re-homed under Songs. Existing rows and
+        // the incoming file are left untouched.
+        val section = ContentCategory.parseStrict(category)?.name
+            ?: return emptyList()
         val kept = existing.toMutableList()
         val toAdd = mutableListOf<TrackBookmark>()
         for (raw in sorted(incoming)) {
             if (kept.size >= MAX_PER_TRACK) break
-            if (ContentCategory.fromName(raw.category).name != section) {
+            if (ContentCategory.parseStrict(raw.category)?.name != section) {
                 continue
             }
             val position = clampPosition(raw.positionMs, durationMs)
@@ -457,6 +474,11 @@ class TrackBookmarkRepository(private val dao: TrackBookmarkDao) {
         durationMs: Long,
         endPositionMs: Long? = null,
     ): TrackBookmark? {
+        // v4.43 strict: an unknown-section track gets no
+        // new bookmark (null = refused, editor stays
+        // honest); nothing is written or deleted.
+        val section = ContentCategory.parseStrict(song.category)
+            ?: return null
         val now = System.currentTimeMillis()
         val position = BookmarkPolicy.clampPosition(positionMs, durationMs)
         val candidate = TrackBookmark(
@@ -468,7 +490,7 @@ class TrackBookmarkRepository(private val dao: TrackBookmarkDao) {
             title = BookmarkPolicy.sanitizeTitle(title),
             note = BookmarkPolicy.sanitizeNote(note),
             kind = kind.name,
-            category = ContentCategory.fromName(song.category).name,
+            category = section.name,
             createdAt = now,
             updatedAt = now,
         )
@@ -494,6 +516,11 @@ class TrackBookmarkRepository(private val dao: TrackBookmarkDao) {
         kind: BookmarkKind,
         durationMs: Long,
     ): Boolean {
+        // v4.43 strict: an old unknown-section row is kept
+        // exactly as stored, never edited into Songs.
+        if (ContentCategory.parseStrict(bookmark.category) == null) {
+            return false
+        }
         val position = BookmarkPolicy.clampPosition(positionMs, durationMs)
         val candidate = bookmark.copy(
                 positionMs = position,

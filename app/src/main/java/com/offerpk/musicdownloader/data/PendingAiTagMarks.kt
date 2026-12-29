@@ -42,6 +42,64 @@ object PendingAiTagMarksPolicy {
     const val MAX_MARKS: Int = 10_000
 
     /**
+     * A mark lives 30 days (v4.43). The download it
+     * waits for either lands, fails or is cancelled
+     * long before that; a mark older than this is
+     * stale, and a manual download of the same pair
+     * months later must never inherit an AI tag from
+     * it. Legacy marks with no real timestamp read
+     * as expired, never as fresh.
+     */
+    const val EXPIRY_MS: Long =
+        30L * 24L * 60L * 60L * 1000L
+
+    /** True when [mark] is past its 30-day life. */
+    fun isExpired(
+        mark: PendingAiTagMark,
+        nowMs: Long,
+    ): Boolean =
+        mark.markedAtMs <= 0L ||
+            nowMs - mark.markedAtMs > EXPIRY_MS
+
+    /** Marks still alive at [nowMs]. */
+    fun unexpired(
+        marks: List<PendingAiTagMark>,
+        nowMs: Long,
+    ): List<PendingAiTagMark> =
+        marks.filter { !isExpired(it, nowMs) }
+
+    /**
+     * Marks spent by a terminal outcome (v4.43): the
+     * download a mark waited for failed or was
+     * cancelled at [terminalAtMs], so the mark ends
+     * there — a later manual download of the exact
+     * pair is the user's own song, not an AI song.
+     * Only marks already waiting at the terminal
+     * moment spend; a mark created after it (a fresh
+     * re-offer) is untouched, and other pairs and
+     * categories never spend.
+     */
+    fun spendable(
+        marks: List<PendingAiTagMark>,
+        pairs: Set<Pair<String, String>>,
+        terminalAtMs: Long,
+    ): List<PendingAiTagMark> = marks.filter {
+        it.pair in pairs &&
+            it.markedAtMs in 1..terminalAtMs
+    }
+
+    /** Marks left after spending [pairs] at [terminalAtMs]. */
+    fun afterSpend(
+        marks: List<PendingAiTagMark>,
+        pairs: Set<Pair<String, String>>,
+        terminalAtMs: Long,
+    ): List<PendingAiTagMark> {
+        val spent = spendable(marks, pairs, terminalAtMs)
+            .map { it.pair }.toSet()
+        return marks.filter { it.pair !in spent }
+    }
+
+    /**
      * Merge [added] into [existing]: one mark per exact
      * pair (a re-offer refreshes its timestamp), newest
      * first kept when the bound bites. Blank or foreign
@@ -52,6 +110,7 @@ object PendingAiTagMarksPolicy {
     fun merge(
         existing: List<PendingAiTagMark>,
         added: List<PendingAiTagMark>,
+        nowMs: Long? = null,
     ): List<PendingAiTagMark> {
         val byPair = linkedMapOf<Pair<String, String>, PendingAiTagMark>()
         for (mark in existing + added) {
@@ -70,7 +129,12 @@ object PendingAiTagMarksPolicy {
                 byPair[mark.pair] = mark
             }
         }
-        return byPair.values
+        val alive = if (nowMs != null) {
+            unexpired(byPair.values.toList(), nowMs)
+        } else {
+            byPair.values.toList()
+        }
+        return alive
             .sortedByDescending { it.markedAtMs }
             .take(MAX_MARKS)
             .sortedBy { it.markedAtMs }
@@ -117,7 +181,10 @@ object PendingAiTagMarksPolicy {
         }
 
     /** Lenient read: malformed lines drop, never guess. */
-    fun decode(text: String): List<PendingAiTagMark> {
+    fun decode(
+        text: String,
+        nowMs: Long? = null,
+    ): List<PendingAiTagMark> {
         if (text.isBlank()) return emptyList()
         val marks = text.lineSequence().mapNotNull { line ->
             val parts = line.trim().split("\t")
@@ -132,7 +199,7 @@ object PendingAiTagMarksPolicy {
         }.toList()
         // Re-run the same gate as merge: foreign ids and
         // unknown categories never survive a decode.
-        return merge(emptyList(), marks)
+        return merge(emptyList(), marks, nowMs)
     }
 }
 
@@ -150,11 +217,10 @@ class PendingAiTagMarksStore(context: Context) {
         context.noBackupFilesDir, FILE_NAME,
     )
 
-    fun load(): List<PendingAiTagMark> = synchronized(LOCK) {
-        if (!file.isFile) return emptyList()
-        runCatching {
-            PendingAiTagMarksPolicy.decode(file.readText())
-        }.getOrDefault(emptyList())
+    fun load(
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<PendingAiTagMark> = synchronized(LOCK) {
+        loadLocked(nowMs, prune = true)
     }
 
     /**
@@ -179,17 +245,25 @@ class PendingAiTagMarksStore(context: Context) {
     fun add(
         added: List<PendingAiTagMark>,
     ): AddResult = synchronized(LOCK) {
+        val nowMs = System.currentTimeMillis()
         if (added.isEmpty()) {
-            return AddResult(loadLocked(), 0, writeOk = true)
+            return AddResult(
+                loadLocked(nowMs, prune = true), 0,
+                writeOk = true,
+            )
         }
         val merged = PendingAiTagMarksPolicy.merge(
-            loadLocked(), added,
+            loadLocked(nowMs), added, nowMs,
         )
         val writeOk = writeLocked(merged)
         // On a failed write the marks on disk are the
         // old set; report exactly that, not the merge.
         AddResult(
-            marks = if (writeOk) merged else loadLocked(),
+            marks = if (writeOk) {
+                merged
+            } else {
+                loadLocked(nowMs)
+            },
             requested = added.size,
             writeOk = writeOk,
         )
@@ -199,20 +273,66 @@ class PendingAiTagMarksStore(context: Context) {
     fun remove(
         pairs: Set<Pair<String, String>>,
     ): List<PendingAiTagMark> = synchronized(LOCK) {
-        if (pairs.isEmpty()) return loadLocked()
+        val nowMs = System.currentTimeMillis()
+        if (pairs.isEmpty()) {
+            return loadLocked(nowMs, prune = true)
+        }
         val kept = PendingAiTagMarksPolicy.remaining(
-            loadLocked(), pairs,
+            loadLocked(nowMs), pairs,
         )
         // Failed write = marks stay on disk; return
         // what is really stored, not the intention.
-        if (writeLocked(kept)) kept else loadLocked()
+        if (writeLocked(kept)) kept else loadLocked(nowMs)
     }
 
-    private fun loadLocked(): List<PendingAiTagMark> {
+    /**
+     * Spend marks whose download failed or was
+     * cancelled (v4.43): exact pairs only, marks
+     * created after the terminal moment untouched,
+     * expired marks pruned in the same write.
+     * Returns how many marks were spent.
+     */
+    fun spend(
+        pairs: Set<Pair<String, String>>,
+        terminalAtMs: Long = System.currentTimeMillis(),
+    ): Int = synchronized(LOCK) {
+        if (pairs.isEmpty()) return 0
+        val current = loadLocked(terminalAtMs)
+        val spent = PendingAiTagMarksPolicy.spendable(
+            current, pairs, terminalAtMs,
+        )
+        if (spent.isEmpty()) return 0
+        val kept = PendingAiTagMarksPolicy.afterSpend(
+            current, pairs, terminalAtMs,
+        )
+        if (writeLocked(kept)) spent.size else 0
+    }
+
+    private fun loadLocked(
+        nowMs: Long = System.currentTimeMillis(),
+        prune: Boolean = false,
+    ): List<PendingAiTagMark> {
         if (!file.isFile) return emptyList()
-        return runCatching {
-            PendingAiTagMarksPolicy.decode(file.readText())
+        val decoded = runCatching {
+            PendingAiTagMarksPolicy.decode(
+                file.readText(), nowMs,
+            )
         }.getOrDefault(emptyList())
+        if (prune) {
+            // Persist the expiry prune (v4.43) so a
+            // stale mark cannot sit in the file and
+            // tag a manual download months later even
+            // if no other write ever happens. A failed
+            // prune write is harmless: decode already
+            // refused the expired marks above.
+            val raw = runCatching {
+                PendingAiTagMarksPolicy.decode(file.readText())
+            }.getOrDefault(emptyList())
+            if (raw.size != decoded.size) {
+                writeLocked(decoded)
+            }
+        }
+        return decoded
     }
 
     /**
@@ -239,7 +359,19 @@ class PendingAiTagMarksStore(context: Context) {
                 temp.delete()
             }
         }.isSuccess
-        return written && loadLocked() == marks
+        // Verify against the raw decode: the kept set
+        // may legitimately hold a mark the expiry
+        // filter would drop on a later read.
+        val onDisk = runCatching {
+            if (file.isFile) {
+                PendingAiTagMarksPolicy.decode(
+                    file.readText(),
+                )
+            } else {
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
+        return written && onDisk == marks
     }
 
     companion object {

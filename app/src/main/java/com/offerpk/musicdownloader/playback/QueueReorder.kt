@@ -312,6 +312,81 @@ object QueueEditGuardPolicy {
 }
 
 /**
+ * Queue Remove undo (v4.43): removing an Up Next row
+ * announces what left and how many remain, and Undo puts
+ * the exact occurrence back at the exact index it left.
+ * The snapshot is the queue ids right after the removal
+ * plus the removed id/index/current index; undo is only
+ * allowed while the live and shown queues still equal
+ * that snapshot and the slot is still upcoming — any
+ * edit, advance or external change since refuses the
+ * undo instead of inserting a duplicate copy in the
+ * wrong place. Nothing here deletes a file or a library
+ * row; it only re-inserts a queue item.
+ */
+object QueueRemoveUndoPolicy {
+
+    data class Snapshot(
+        val removedSongId: Long,
+        val removedIndex: Int,
+        val currentIndex: Int,
+        /** Queue ids immediately after the removal. */
+        val idsAfterRemoval: List<Long>,
+        /** Up Next rows left after the removal. */
+        val remainingUpcoming: Int,
+    )
+
+    /**
+     * Snapshot for a removal the caller is about to make
+     * (or just made) from [queueIds] at [removedIndex],
+     * or null when that row is not upcoming.
+     */
+    fun snapshot(
+        queueIds: List<Long>,
+        currentIndex: Int,
+        removedIndex: Int,
+    ): Snapshot? {
+        if (removedIndex !in queueIds.indices ||
+            removedIndex <= currentIndex
+        ) {
+            return null
+        }
+        val after = queueIds.toMutableList()
+            .apply { removeAt(removedIndex) }
+        return Snapshot(
+            removedSongId = queueIds[removedIndex],
+            removedIndex = removedIndex,
+            currentIndex = currentIndex,
+            idsAfterRemoval = after,
+            remainingUpcoming = (after.size - currentIndex - 1)
+                .coerceAtLeast(0),
+        )
+    }
+
+    /** True when Undo may re-insert at the same index. */
+    fun canUndo(
+        snapshot: Snapshot,
+        liveMediaItemCount: Int,
+        liveIds: List<Long?>,
+        shownQueueIds: List<Long>,
+        liveCurrentIndex: Int,
+    ): Boolean =
+        QueueEditGuardPolicy.identityMatches(
+            liveMediaItemCount, liveIds, shownQueueIds,
+        ) &&
+            shownQueueIds == snapshot.idsAfterRemoval &&
+            liveCurrentIndex == snapshot.currentIndex &&
+            snapshot.removedIndex > liveCurrentIndex &&
+            snapshot.removedIndex <= shownQueueIds.size
+
+    /** Queue ids after a successful undo (pure mirror). */
+    fun idsAfterUndo(snapshot: Snapshot): List<Long> =
+        snapshot.idsAfterRemoval.toMutableList().apply {
+            add(snapshot.removedIndex, snapshot.removedSongId)
+        }
+}
+
+/**
  * External-add boundary (v3.79): a song may be added
  * behind the live queue only when that queue is empty
  * or every live item is a known library song. A stream

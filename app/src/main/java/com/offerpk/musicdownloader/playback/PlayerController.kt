@@ -1310,6 +1310,61 @@ class PlayerController(
     }
 
     /**
+     * Undo one Up Next removal (v4.43): re-insert [song]
+     * at the exact index/occurrence it left, only while
+     * the queue still equals the removal snapshot
+     * ([QueueRemoveUndoPolicy]) — any edit or advance
+     * since refuses instead of duplicating a copy in the
+     * wrong place. Same category/tag guards as Play Next;
+     * the audio file and library row were never touched
+     * by the removal and are not touched here either.
+     */
+    fun restoreQueueItem(
+        song: Song,
+        snapshot: QueueRemoveUndoPolicy.Snapshot,
+    ): Boolean {
+        val c = controller ?: return false
+        if (song.id != snapshot.removedSongId) return false
+        if (!repository.audioFileExists(song)) return false
+        if (!QueueRemoveUndoPolicy.canUndo(
+                snapshot = snapshot,
+                liveMediaItemCount = c.mediaItemCount,
+                liveIds = liveQueueIds(c),
+                shownQueueIds = _queue.value.map { it.id },
+                liveCurrentIndex = c.currentMediaItemIndex,
+            )
+        ) {
+            scheduleQueueSyncFromTimeline(c)
+            return false
+        }
+        val decision = QueueEditPolicy.decide(
+            _queueTag.value,
+            QueueEditKind.INSERT,
+            insertCategoryAllowed =
+                canInsertIntoQueue(_queue.value, song),
+        )
+        if (decision == QueueEditDecision.REFUSE_CATEGORY) {
+            return false
+        }
+        if (decision == QueueEditDecision.EXIT_TAG_THEN_EDIT &&
+            !exitTaggedQueueForEdit(c)
+        ) {
+            return false
+        }
+        // The tag exit rebuilds the queue; re-check the
+        // snapshot before inserting into the rebuilt one.
+        if (_queue.value.map { it.id } != snapshot.idsAfterRemoval ||
+            _currentIndex.value != snapshot.currentIndex
+        ) {
+            return false
+        }
+        c.addMediaItem(snapshot.removedIndex, song.toMediaItem())
+        _queue.value = _queue.value.toMutableList()
+            .apply { add(snapshot.removedIndex, song) }
+        return true
+    }
+
+    /**
      * Remove later duplicate copies from Up Next only
      * (v4.35), one guarded [removeQueueItem] at a time in
      * descending index order, so the stale-identity guard

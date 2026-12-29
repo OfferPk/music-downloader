@@ -883,18 +883,37 @@ context.getString(R.string.err_not_facebook_link),
     }
 
     /** Cancel the gate-held job, then re-check overflow. */
-    fun cancelWaiting() {
+    fun cancelWaiting(job: WaitingJobs.Job? = null) {
         // v4.42: clear only the exact waiting job
         // observed; overflow drains only when this
-        // call really freed the slot.
-        val waiting = _state.value
-        if (WaitingSlot.cancelExact(_state, waiting)) {
+        // call really freed the slot. v4.43: when the
+        // tap names a job (queue card), owner + URL +
+        // category + options + gate must still match
+        // the slot — a stale/double tap is a no-op and
+        // never cancels the next waiting job.
+        val cancelled = if (job != null) {
+            WaitingSlot.cancelJob(_state, OWNER, job)
+        } else {
+            WaitingSlot.cancelExact(_state, _state.value)
+        }
+        if (cancelled) {
             drainHeldLinks()
         }
     }
 
     /** Cancel only the running download; queued stay. */
-    fun cancelActiveOnly() {
+    fun cancelActiveOnly(
+        identity: DownloadQueue.ActiveIdentity? = null,
+    ) {
+        // v4.43: an identity-named tap cancels only
+        // that exact job; mismatch is a no-op, with
+        // NO fallback to whatever runs now.
+        if (identity != null) {
+            if (identity.owner == OWNER) {
+                DownloadQueue.cancelActiveExact(identity)
+            }
+            return
+        }
         if (!DownloadQueue.cancelActive(OWNER)) cancelCurrent()
     }
 

@@ -89,6 +89,20 @@ object DownloadQueue {
          */
         var wifiOnly: Boolean = false,
         /**
+         * v4.43: AI entry that queued this job, if
+         * any. Var so an AI submit for an already
+         * queued copy can tag it in place. Remove /
+         * AI-off cancel exactly this origin; Wi-Fi
+         * tightening touches exactly these jobs.
+         */
+        var aiOrigin: AiJobOrigin? = null,
+        /**
+         * v4.43: the user also asked for this job by
+         * hand. A manual ask is untouchable by AI
+         * Remove / AI-off / Wi-Fi tightening.
+         */
+        var manualAsk: Boolean = false,
+        /**
          * v4.37: when this job's auto-retry backoff
          * timer fires (epoch ms), 0 when not waiting.
          * Display truth for the queue card countdown;
@@ -97,6 +111,13 @@ object DownloadQueue {
          * countdown.
          */
         var retryAtMs: Long = 0L,
+        /**
+         * v4.43 cancel identity: assigned once at
+         * enqueue; the same pair re-queued later is a
+         * new generation, so a stale Cancel tap can
+         * never cancel it.
+         */
+        var generation: Long = 0L,
         /**
          * Start-time gate recheck (v4.34): asked when
          * this job's turn comes, NOT at submit — gates
@@ -180,7 +201,42 @@ object DownloadQueue {
         val retryAtMs: Long = 0L,
         /** v4.40: per-job Wi-Fi-only, mirror + retry. */
         val wifiOnly: Boolean = false,
+        /** v4.43: AI origin + manual ask, mirror + retry. */
+        val aiOrigin: AiJobOrigin? = null,
+        val manualAsk: Boolean = false,
+        /** v4.43: terminal time for history rows. */
+        val finishedAtMs: Long = 0L,
+        /** v4.43: enqueue generation, cancel identity. */
+        val generation: Long = 0L,
     )
+
+    /**
+     * Active-job cancel identity (v4.43, Core 4):
+     * owner + pair (url/category/options) + enqueue
+     * generation. A queue-card or notification Cancel
+     * names exactly this job; a stale/double tap after
+     * the next job (even the same pair re-queued)
+     * started is a no-op, never its cancel.
+     */
+    data class ActiveIdentity(
+        val owner: String,
+        val url: String,
+        val category: ContentCategory?,
+        val options: String?,
+        val generation: Long,
+    ) {
+        fun matches(
+            owner: String,
+            url: String,
+            category: ContentCategory?,
+            options: String?,
+            generation: Long,
+        ): Boolean = generation > 0L &&
+            this.owner == owner && this.url == url &&
+            this.category == category &&
+            this.options == options &&
+            this.generation == generation
+    }
 
     /** Which kind of job the notification is showing. */
     enum class ShownKind { ACTIVE, QUEUED, RETRY_WAITING }
@@ -203,6 +259,8 @@ object DownloadQueue {
         val activeCount: Int = 0,
         val retryWaitingCount: Int = 0,
         val shownKind: ShownKind = ShownKind.ACTIVE,
+        /** v4.43: shown ACTIVE job's cancel identity. */
+        val activeIdentity: ActiveIdentity? = null,
     )
 
     /** Separate active/queued/retry counts, shown excluded. */
@@ -310,6 +368,7 @@ object DownloadQueue {
     private val retryTokens =
         mutableMapOf<List<String?>, Long>()
     private var nextRetryToken = 0L
+    private var nextTaskGeneration = 0L
 
     /**
      * Backoff runs beside the worker (v4.13), never
@@ -418,6 +477,9 @@ object DownloadQueue {
                             job.gateOverride,
                             job.gateOverrideAtMs,
                             wifiOnly = job.wifiOnly,
+                            aiOrigin = job.aiOrigin,
+                            manualAsk = job.manualAsk,
+                            finishedAtMs = job.finishedAtMs,
                         ),
                     )
                 }
@@ -499,6 +561,10 @@ object DownloadQueue {
                 retryCancelled.add(pairKey(it))
                 retryCounts.remove(pairKey(it))
             }
+            // Backoff stopped for good: spend marks
+            // (v4.43), outside the lock below would
+            // race the publish — spend is async anyway.
+            spendAiTagMarks(waiting)
             before - history.size
         }
         if (owner == null) dismissFailedDroppedNotice()
@@ -518,6 +584,35 @@ object DownloadQueue {
     fun cancelActive(owner: String): Boolean {
         val task = synchronized(lock) {
             activeTasks.firstOrNull { it.owner == owner }
+        } ?: return false
+        runCatching { task.cancelActive() }
+        publishStatus()
+        return true
+    }
+
+    /** Cancel identity of a live task (v4.43). */
+    fun identityOf(task: Task): ActiveIdentity =
+        ActiveIdentity(
+            task.owner, task.url, task.category,
+            task.options, task.generation,
+        )
+
+    /**
+     * Cancel ONLY the active job [identity] names
+     * (v4.43, Core 4): owner + pair + generation must
+     * all match a running task. A stale queue-card or
+     * notification tap, a double tap, or the same pair
+     * re-queued as a new generation is a no-op —
+     * the next job is never cancelled by it.
+     */
+    fun cancelActiveExact(identity: ActiveIdentity): Boolean {
+        val task = synchronized(lock) {
+            activeTasks.firstOrNull {
+                identity.matches(
+                    it.owner, it.url, it.category,
+                    it.options, it.generation,
+                )
+            }
         } ?: return false
         runCatching { task.cancelActive() }
         publishStatus()
@@ -639,6 +734,19 @@ object DownloadQueue {
             history.addAll(0, valid)
             recordFailedDroppedLocked(trimHistoryLocked())
         }
+        // Playlist-entry failures are terminal for
+        // their pair (v4.43 mark spend).
+        spendAiTagMarkPairs(
+            valid.mapNotNull { row ->
+                val id = youtubeVideoIdFromUrl(row.url)
+                val category = row.category?.name
+                if (id != null && category != null) {
+                    id to category
+                } else {
+                    null
+                }
+            }.toSet(),
+        )
         publishStatus()
         return valid.size
     }
@@ -714,6 +822,9 @@ object DownloadQueue {
         // Callbacks run outside the lock and isolated: one
         // throwing callback must not skip the status publish.
         removed?.let { runCatching { it.onRemovedFromQueue() } }
+        // Cancelled queued job spends its AI-tag mark
+        // (v4.43) — no terminal history row exists here.
+        removed?.let { spendAiTagMarks(listOf(it)) }
         publishStatus()
         return removed != null
     }
@@ -785,6 +896,8 @@ object DownloadQueue {
             // v4.11: the old cancel mark must not poison
             // this fresh manual job's auto-retry either.
             retryCancelled.remove(pairKey(task))
+            // v4.43: fresh generation per enqueue.
+            task.generation = ++nextTaskGeneration
             pending.addLast(task)
             val wanted = maxConcurrent.coerceIn(1, 3)
             while (workers < wanted) {
@@ -863,6 +976,167 @@ object DownloadQueue {
         true
     }.also { if (it) publishStatus() }
 
+    /**
+     * Tag an already live pair with its AI origin
+     * (v4.43): an AI submit for a copy already queued
+     * (manual or restored) records which AI entry it
+     * also satisfies, so Remove can find it — while
+     * [markManualAsk] still protects a manual copy.
+     * First origin wins; never clears.
+     */
+    fun markAiOrigin(
+        owner: String,
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+        origin: AiJobOrigin,
+    ): Boolean = synchronized(lock) {
+        val task = (activeTasks + pending + retryWaiting)
+            .firstOrNull {
+                it.owner == owner && it.url == url &&
+                    it.category == category &&
+                    it.options == options
+            } ?: return@synchronized false
+        if (task.aiOrigin == null) task.aiOrigin = origin
+        true
+    }.also { if (it) publishStatus() }
+
+    /**
+     * Record the user's own ask on an already live
+     * pair (v4.43): from now on AI Remove / AI-off /
+     * Wi-Fi tightening must not touch this job.
+     */
+    fun markManualAsk(
+        owner: String,
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ): Boolean = synchronized(lock) {
+        val task = (activeTasks + pending + retryWaiting)
+            .firstOrNull {
+                it.owner == owner && it.url == url &&
+                    it.category == category &&
+                    it.options == options
+            } ?: return@synchronized false
+        task.manualAsk = true
+        true
+    }.also { if (it) publishStatus() }
+
+    /**
+     * Cancel exactly the QUEUED job one AI entry
+     * queued (v4.43): pending + auto-retry backoff
+     * tasks whose persisted AI origin matches and
+     * which carry no manual ask. A manual copy of
+     * the same song, another category's copy, and
+     * the running download are untouched. Returns
+     * how many jobs were cancelled.
+     */
+    fun cancelAiQueued(origin: AiJobOrigin): Int =
+        cancelAiQueuedMatching { it.aiOrigin == origin }
+
+    /** AI-off (v4.43): cancel every queued AI job. */
+    fun cancelAllAiQueued(): Int =
+        cancelAiQueuedMatching { it.aiOrigin != null }
+
+    private fun cancelAiQueuedMatching(
+        match: (Task) -> Boolean,
+    ): Int {
+        val removed = mutableListOf<Task>()
+        synchronized(lock) {
+            val iterator = pending.iterator()
+            while (iterator.hasNext()) {
+                val task = iterator.next()
+                if (match(task) && !task.manualAsk) {
+                    removed.add(task)
+                    iterator.remove()
+                }
+            }
+            val waiting = retryWaiting.filter {
+                match(it) && !it.manualAsk
+            }
+            waiting.forEach {
+                retryWaiting.remove(it)
+                retryCancelled.add(pairKey(it))
+                removed.add(it)
+            }
+        }
+        removed.forEach {
+            runCatching { it.onRemovedFromQueue() }
+        }
+        if (removed.isNotEmpty()) {
+            spendAiTagMarks(removed)
+            publishStatus()
+        }
+        return removed.size
+    }
+
+    /**
+     * Wi-Fi-only turned ON (v4.43): every live AI job
+     * (queued, backoff, running) that was queued
+     * while the rule was off takes the per-job
+     * Wi-Fi-only flag now, retroactively. Manual
+     * copies are untouched, and a live Download Now
+     * Anyway grant is preserved exactly — the flag
+     * lands under it and applies when it expires.
+     * Queued jobs then park at their start-time gate
+     * recheck; a running job parks through the
+     * active-park confirm. Returns jobs tightened.
+     */
+    fun tightenAiWifiOnly(): Int {
+        val tightened = synchronized(lock) {
+            var count = 0
+            (activeTasks + pending + retryWaiting)
+                .forEach { task ->
+                    if (task.aiOrigin != null &&
+                        !task.manualAsk && !task.wifiOnly
+                    ) {
+                        task.wifiOnly = true
+                        count++
+                    }
+                }
+            count
+        }
+        if (tightened > 0) publishStatus()
+        return tightened
+    }
+
+    /**
+     * Spend pending AI-tag marks for jobs that ended
+     * failed/cancelled (v4.43): exact (videoId,
+     * category) pairs only, off the caller's thread.
+     * A mark whose download died must not tag a later
+     * manual download of the same pair.
+     */
+    internal fun spendAiTagMarks(tasks: Collection<Task>) {
+        spendAiTagMarkPairs(
+            tasks.filter { it.owner == "youtube" }
+                .mapNotNull { task ->
+                    val id = youtubeVideoIdFromUrl(task.url)
+                    val category = task.category?.name
+                    if (id != null && category != null) {
+                        id to category
+                    } else {
+                        null
+                    }
+                }.toSet(),
+        )
+    }
+
+    internal fun spendAiTagMarkPairs(
+        pairs: Set<Pair<String, String>>,
+    ) {
+        if (pairs.isEmpty()) return
+        val ctx = appContext ?: return
+        val atMs = System.currentTimeMillis()
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                com.offerpk.musicdownloader.data
+                    .PendingAiTagMarksStore(ctx)
+                    .spend(pairs, atMs)
+            }
+        }
+    }
+
     /** Any running job carrying its own Wi-Fi rule. */
     fun hasActiveWifiOnlyJob(): Boolean =
         synchronized(lock) {
@@ -911,6 +1185,7 @@ object DownloadQueue {
         removed.forEach {
             runCatching { it.onRemovedFromQueue() }
         }
+        spendAiTagMarks(removed)
         toCancel?.let { runCatching { it.cancelActive() } }
         publishStatus()
         return removed.isNotEmpty() || toCancel != null
@@ -946,6 +1221,7 @@ object DownloadQueue {
         removed.forEach {
             runCatching { it.onRemovedFromQueue() }
         }
+        spendAiTagMarks(removed)
         toCancel.forEach {
             runCatching { it.cancelActive() }
         }
@@ -975,6 +1251,7 @@ object DownloadQueue {
         removed.forEach {
             runCatching { it.onRemovedFromQueue() }
         }
+        spendAiTagMarks(removed)
         publishStatus()
         return removed.size
     }
@@ -1211,6 +1488,7 @@ object DownloadQueue {
             // leave the owner busy forever. Cancellation
             // still propagates after cleanup.
             var retryScheduled = false
+            var terminalDone = false
             try {
                 publishStatus()
                 // When this task started writing (v3.36): a
@@ -1340,6 +1618,8 @@ object DownloadQueue {
                     }
                 }
                 val terminalState: DownloadState = terminal!!
+                terminalDone =
+                    terminalState is DownloadState.Done
                 if (DownloadQueueGuard.isGateHeld(terminalState)) {
                     // v4.34 eject finish: the engine parked
                     // this job back to held (playlist
@@ -1384,6 +1664,10 @@ object DownloadQueue {
                             task.gateOverride,
                             task.gateOverrideAtMs,
                             wifiOnly = task.wifiOnly,
+                            aiOrigin = task.aiOrigin,
+                            manualAsk = task.manualAsk,
+                            finishedAtMs =
+                                System.currentTimeMillis(),
                         ),
                     )
                     recordFailedDroppedLocked(
@@ -1486,6 +1770,17 @@ object DownloadQueue {
                         retryScheduled = true
                     }
                 }
+                // Terminal mark spend (v4.43): a failed
+                // job with no auto-retry coming, or a
+                // cancelled job, spends its pending
+                // AI-tag mark. A job entering backoff
+                // keeps its mark — the retry may land.
+                if ((terminalState is DownloadState.Error &&
+                        !retryScheduled) ||
+                    terminalState is DownloadState.Idle
+                ) {
+                    spendAiTagMarks(listOf(task))
+                }
                 publishStatus()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1526,6 +1821,10 @@ object DownloadQueue {
                                 task.gateOverride,
                                 task.gateOverrideAtMs,
                                 wifiOnly = task.wifiOnly,
+                                aiOrigin = task.aiOrigin,
+                                manualAsk = task.manualAsk,
+                                finishedAtMs =
+                                    System.currentTimeMillis(),
                             ),
                         )
                         recordFailedDroppedLocked(
@@ -1535,6 +1834,9 @@ object DownloadQueue {
                             JobStatus.FAILED, pairKey(task),
                         )
                     }
+                }
+                if (!terminalDone) {
+                    spendAiTagMarks(listOf(task))
                 }
             } finally {
                 synchronized(lock) {
@@ -1572,6 +1874,9 @@ object DownloadQueue {
                     it.state.value, it.category, it.options,
                     it.gateOverride, it.gateOverrideAtMs,
                     wifiOnly = it.wifiOnly,
+                    aiOrigin = it.aiOrigin,
+                    manualAsk = it.manualAsk,
+                    generation = it.generation,
                 )
             } + pending.map {
                 // v4.11: engine state is shared — a queued
@@ -1582,6 +1887,9 @@ object DownloadQueue {
                     DownloadState.Idle, it.category, it.options,
                     it.gateOverride, it.gateOverrideAtMs,
                     wifiOnly = it.wifiOnly,
+                    aiOrigin = it.aiOrigin,
+                    manualAsk = it.manualAsk,
+                    generation = it.generation,
                 )
             } + retryWaiting.map {
                 Snapshot(
@@ -1591,6 +1899,9 @@ object DownloadQueue {
                     retryWaiting = true,
                     retryAtMs = it.retryAtMs,
                     wifiOnly = it.wifiOnly,
+                    aiOrigin = it.aiOrigin,
+                    manualAsk = it.manualAsk,
+                    generation = it.generation,
                 )
             } + history.toList()
             // Null only when truly idle (v2.96): a job in
@@ -1622,6 +1933,16 @@ object DownloadQueue {
                     retryWaitingCount =
                         counts.retryWaitingCount,
                     shownKind = counts.shownKind,
+                    // v4.43: the notification Cancel
+                    // names this exact active job.
+                    activeIdentity =
+                        if (counts.shownKind ==
+                            ShownKind.ACTIVE
+                        ) {
+                            identityOf(shown)
+                        } else {
+                            null
+                        },
                 )
             } else {
                 null
@@ -1657,6 +1978,9 @@ object DownloadQueue {
                         gateOverride = it.gateOverride,
                         gateOverrideAtMs = it.gateOverrideAtMs,
                         wifiOnly = it.wifiOnly,
+                        aiOrigin = it.aiOrigin,
+                        manualAsk = it.manualAsk,
+                        finishedAtMs = it.finishedAtMs,
                     )
                 }
             if (failedJobs == lastFailedJobs) return
