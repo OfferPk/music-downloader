@@ -69,6 +69,7 @@ import com.offerpk.musicdownloader.data.SettingsResetPolicy
 import com.offerpk.musicdownloader.data.SettingsResetResyncPolicy
 import com.offerpk.musicdownloader.data.SettingsResetStore
 import com.offerpk.musicdownloader.download.PodcastSubscriptionManager
+import com.offerpk.musicdownloader.download.PodcastDownloadManager
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SharedFileGuard
 import com.offerpk.musicdownloader.playback.parseSmartShuffleSeed
@@ -371,6 +372,17 @@ fun DownloadScreen(
                     )
                 }
                 networkSettingsNonce++
+                // v4.40: reset/undo restrictions
+                // apply live, same as backup restore.
+                runCatching {
+                    PodcastDownloadManager
+                        .pauseActiveIfMetered()
+                }
+                runCatching {
+                    (resetContext.applicationContext
+                        as? com.offerpk.musicdownloader
+                            .MusicApp)?.onScheduleWake()
+                }
             }
             SettingsResetGroup.AI -> aiSettingsNonce++
             SettingsResetGroup.PODCAST_UI -> {

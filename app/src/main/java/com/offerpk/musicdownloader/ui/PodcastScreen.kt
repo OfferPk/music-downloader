@@ -2045,6 +2045,8 @@ private fun PodcastSubscriptionCard(
                                 .getDateTimeInstance(
                                     java.text.DateFormat.SHORT,
                                     java.text.DateFormat.SHORT,
+                                    EffectiveAppLanguage
+                                        .locale(),
                                 ).format(java.util.Date(nextMs)),
                         )
                     else -> stringResource(

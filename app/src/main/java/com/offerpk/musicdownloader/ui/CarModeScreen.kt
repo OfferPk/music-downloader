@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,7 +45,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -63,6 +67,7 @@ import com.offerpk.musicdownloader.playback.CarControlSizes
 import com.offerpk.musicdownloader.playback.CarDashboardState
 import com.offerpk.musicdownloader.playback.CarLabels
 import com.offerpk.musicdownloader.playback.CarListKind
+import com.offerpk.musicdownloader.playback.CarTabLayoutPolicy
 import com.offerpk.musicdownloader.playback.carQueueSongs
 import com.offerpk.musicdownloader.playback.carSectionCounts
 import com.offerpk.musicdownloader.playback.carVisibleSongs
@@ -175,6 +180,15 @@ fun CarModeScreen(
             stringResource(ContentCategory.NAAT.labelRes),
         ContentCategory.QAWWALI to
             stringResource(ContentCategory.QAWWALI.labelRes),
+    )
+    // v4.40: tab fit for 360dp / large fonts.
+    val tabSizes = CarTabLayoutPolicy.sizes(
+        LocalConfiguration.current.screenWidthDp,
+        LocalDensity.current.fontScale,
+    )
+    val tabPadding = PaddingValues(
+        horizontal = tabSizes.contentPaddingDp.dp,
+        vertical = 8.dp,
     )
     val sectionTotals = remember(songs) {
         ContentCategory.entries.associateWith { category ->
@@ -388,18 +402,24 @@ fun CarModeScreen(
                                 text = stringResource(
                                     sectionStringRes(category),
                                 ),
-                                fontSize = 20.sp,
+                                fontSize =
+                                    tabSizes.sectionFontSp.sp,
                                 lineHeight = 30.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                             )
                             Text(
                                 text = stringResource(
                                     R.string.auto_track_count,
                                     count,
                                 ),
-                                fontSize = 14.sp,
+                                fontSize =
+                                    tabSizes.sectionCountSp.sp,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
@@ -407,11 +427,13 @@ fun CarModeScreen(
                         Button(
                             onClick = { sectionName = category.name },
                             modifier = tabModifier,
+                            contentPadding = tabPadding,
                         ) { tabContent() }
                     } else {
                         OutlinedButton(
                             onClick = { sectionName = category.name },
                             modifier = tabModifier,
+                            contentPadding = tabPadding,
                         ) { tabContent() }
                     }
                 }
@@ -444,15 +466,21 @@ fun CarModeScreen(
                                 text = stringResource(
                                     listKindStringRes(kind),
                                 ),
-                                fontSize = 17.sp,
+                                fontSize =
+                                    tabSizes.listFontSp.sp,
                                 lineHeight = 26.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                             )
                             Text(
                                 text = "${counts.countFor(kind)}",
-                                fontSize = 14.sp,
+                                fontSize =
+                                    tabSizes.listCountSp.sp,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
@@ -460,11 +488,13 @@ fun CarModeScreen(
                         Button(
                             onClick = { listKindName = kind.name },
                             modifier = tabModifier,
+                            contentPadding = tabPadding,
                         ) { tabContent() }
                     } else {
                         OutlinedButton(
                             onClick = { listKindName = kind.name },
                             modifier = tabModifier,
+                            contentPadding = tabPadding,
                         ) { tabContent() }
                     }
                 }

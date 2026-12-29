@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.playback.AudioFxPolicy
@@ -335,7 +336,10 @@ fun EqualizerScreen(
                     )
                     val bandState = stringResource(
                         R.string.slider_db_state,
-                        String.format("%.1f", level / 100f),
+                        String.format(
+                            EffectiveAppLanguage.locale(),
+                            "%.1f", level / 100f,
+                        ),
                     )
                     Box(
                         modifier = Modifier.height(170.dp).width(48.dp),
@@ -407,7 +411,10 @@ fun EqualizerScreen(
         val bassLabel = stringResource(R.string.eq_bass_boost)
         val bassState = stringResource(
             R.string.slider_db_state,
-            String.format("%.1f", bass / 100f),
+            String.format(
+                EffectiveAppLanguage.locale(),
+                "%.1f", bass / 100f,
+            ),
         )
         // v4.24: bass slider geometry only; its label stays RTL.
         MediaLtr {

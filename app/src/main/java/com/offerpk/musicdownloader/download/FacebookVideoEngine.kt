@@ -507,6 +507,7 @@ class FacebookVideoEngine(
         downloadEngine.flushUsageAccumulator()
         _state.value = DownloadState.QueuedForWifi(
             task.url, task.category, task.options,
+            task.wifiOnly,
         )
         watchForBudgetRelease()
         return true
@@ -548,6 +549,8 @@ class FacebookVideoEngine(
         options: String? = null,
         explicitGateOverride: Boolean = false,
         gateOverrideAtMs: Long = 0L,
+        // v4.40: per-job Wi-Fi-only (held restore).
+        wifiOnly: Boolean = false,
     ): ShareDownloadOutcome {
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
@@ -591,6 +594,11 @@ context.getString(R.string.err_not_facebook_link),
                     grantAtMs,
                 )
             }
+            if (wifiOnly) {
+                DownloadQueue.markWifiOnly(
+                    OWNER, url, category, encodedOptions,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): same window/quiet/Wi-Fi/
@@ -609,12 +617,12 @@ context.getString(R.string.err_not_facebook_link),
                         url, category,
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
-                        encodedOptions,
+                        encodedOptions, wifiOnly,
                     )
                 } else {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE).outcome
+                    heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly).outcome
                 }
                 watchForBudgetRelease()
                 runCatching {
@@ -633,7 +641,8 @@ context.getString(R.string.err_not_facebook_link),
         // auto-start on unmetered Wi-Fi, Download Now Anyway is
         // the manual override, overflow links saved (v2.95).
         if (WifiOnlyGate.shouldHold(
-                wifiOnlyEnabled = downloadEngine.wifiOnlyEnabled(),
+                wifiOnlyEnabled = downloadEngine.wifiOnlyEnabled() ||
+                    wifiOnly,
                 metered = downloadEngine.isMetered(),
                 ignoreGate = ignoreWifiGate ||
                     explicitGateOverride,
@@ -645,10 +654,10 @@ context.getString(R.string.err_not_facebook_link),
                 ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForWifi(
-                    url, category, encodedOptions,
+                    url, category, encodedOptions, wifiOnly,
                 )
             } else {
-                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI).outcome
+                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly).outcome
             }
             watchForBudgetRelease()
             return if (held) {
@@ -671,10 +680,10 @@ context.getString(R.string.err_not_facebook_link),
                 ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForBudget(
-                    url, category, encodedOptions,
+                    url, category, encodedOptions, wifiOnly,
                 )
             } else {
-                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET).outcome
+                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly).outcome
             }
             watchForBudgetRelease()
             return if (held) {
@@ -713,7 +722,9 @@ context.getString(R.string.err_not_facebook_link),
                     downloadEngine.gateGuardOrThrow(task)
                     beginDownload(url, category, snapshot, task = task)
                 },
-                gateCheck = { downloadEngine.gateBlockNow() },
+                gateCheck = { task ->
+                    downloadEngine.gateBlockNow(task.wifiOnly)
+                },
                 onGateBlocked = { task, block ->
                     downloadEngine.parkGateBlocked(
                         task, block, OWNER,
@@ -750,6 +761,7 @@ context.getString(R.string.err_not_facebook_link),
                 options = encodedOptions,
                 gateOverride = explicitGateOverride,
                 gateOverrideAtMs = grantAtMs,
+                wifiOnly = wifiOnly,
             ),
         )
         if (!added && placeholderPublished &&
@@ -859,21 +871,25 @@ context.getString(R.string.err_not_facebook_link),
         val waitingUrl: String
         val waitingCategory: ContentCategory?
         val waitingOptions: String?
+        val waitingWifiOnly: Boolean
         when (val s = _state.value) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
+                waitingWifiOnly = s.wifiOnly
             }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
+                waitingWifiOnly = s.wifiOnly
             }
             is DownloadState.QueuedForSchedule -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
+                waitingWifiOnly = s.wifiOnly
             }
             else -> {
                 drainHeldLinks()
@@ -889,7 +905,7 @@ context.getString(R.string.err_not_facebook_link),
                 waitingUrl, waitingCategory,
                 schedule.reason
                     ?: ScheduleWaitReason.OUTSIDE_WINDOW,
-                waitingOptions,
+                waitingOptions, waitingWifiOnly,
             )
             runCatching { DownloadScheduleWork.sync(context) }
             return
@@ -897,6 +913,10 @@ context.getString(R.string.err_not_facebook_link),
         // Wi-Fi Only (v2.97): still metered, keep waiting —
         // the network watcher calls back when Wi-Fi arrives.
         if (downloadEngine.wifiOnlyBlocked()) return
+        // v4.40: per-job AI Wi-Fi flag holds too.
+        if (waitingWifiOnly && downloadEngine.isMetered()) {
+            return
+        }
         if (downloadEngine.budgetStatus().decision ==
             BudgetDecision.PAUSE
         ) {
@@ -905,6 +925,7 @@ context.getString(R.string.err_not_facebook_link),
             ) {
                 _state.value = DownloadState.QueuedForBudget(
                     waitingUrl, waitingCategory, waitingOptions,
+                    waitingWifiOnly,
                 )
             }
             return
@@ -920,6 +941,7 @@ context.getString(R.string.err_not_facebook_link),
                 ignoreScheduleGate = true,
                 ignoreWifiGate = true,
                 options = waitingOptions,
+                wifiOnly = waitingWifiOnly,
             )
         }
         // Release overflow links saved behind this job (v2.95).
@@ -959,6 +981,11 @@ context.getString(R.string.err_not_facebook_link),
                 .effectiveGateOverride(
                     held, System.currentTimeMillis(),
                 )
+            if (held.wifiOnly && !carryGrant &&
+                downloadEngine.isMetered()
+            ) {
+                continue
+            }
             val outcome = try {
                 download(
                     held.url, held.category,
@@ -968,6 +995,7 @@ context.getString(R.string.err_not_facebook_link),
                     options = held.options,
                     explicitGateOverride = carryGrant,
                     gateOverrideAtMs = held.gateOverrideAtMs,
+                    wifiOnly = held.wifiOnly,
                 )
             } catch (e: Exception) {
                 return

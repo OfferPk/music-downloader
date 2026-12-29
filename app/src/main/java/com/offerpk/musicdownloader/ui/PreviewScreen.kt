@@ -18,6 +18,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -43,6 +45,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
@@ -122,7 +125,8 @@ fun PreviewScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 8.dp, end = 8.dp),
+                    .padding(start = 8.dp, end = 8.dp)
+                    .semantics { heading() },
             )
             // Non-clickable status pill (v4.10): a disabled
             // chip read as a broken button to TalkBack.
@@ -357,6 +361,87 @@ fun PreviewScreen(
                     }
                 }
             }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Visible ±10s (v4.40): the slider's
+            // TalkBack actions alone left sighted
+            // users dragging. Own centred row so the
+            // 64/76/64 transport never shrinks at
+            // 360dp; media order stays LTR in Urdu.
+            MediaLtr {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement =
+                        Arrangement.spacedBy(
+                            24.dp,
+                            Alignment.CenterHorizontally,
+                        ),
+                    verticalAlignment =
+                        Alignment.CenterVertically,
+                ) {
+                    FilledIconButton(
+                        onClick = {
+                            onSeek(
+                                SeekSkipPolicy.back(
+                                    positionMs, durationMs,
+                                ),
+                            )
+                        },
+                        enabled = durationMs > 0,
+                        modifier = Modifier.size(56.dp),
+                        colors = IconButtonDefaults
+                            .filledIconButtonColors(
+                                containerColor =
+                                    MaterialTheme.colorScheme
+                                        .surfaceVariant,
+                                contentColor =
+                                    MaterialTheme.colorScheme
+                                        .onSurface,
+                            ),
+                    ) {
+                        Icon(
+                            imageVector =
+                                Icons.Filled.Replay10,
+                            contentDescription = stringResource(
+                                R.string
+                                    .now_playing_skip_back_10,
+                            ),
+                            modifier = Modifier.size(36.dp),
+                        )
+                    }
+                    FilledIconButton(
+                        onClick = {
+                            onSeek(
+                                SeekSkipPolicy.forward(
+                                    positionMs, durationMs,
+                                ),
+                            )
+                        },
+                        enabled = durationMs > 0,
+                        modifier = Modifier.size(56.dp),
+                        colors = IconButtonDefaults
+                            .filledIconButtonColors(
+                                containerColor =
+                                    MaterialTheme.colorScheme
+                                        .surfaceVariant,
+                                contentColor =
+                                    MaterialTheme.colorScheme
+                                        .onSurface,
+                            ),
+                    ) {
+                        Icon(
+                            imageVector =
+                                Icons.Filled.Forward10,
+                            contentDescription = stringResource(
+                                R.string
+                                    .now_playing_skip_forward_10,
+                            ),
+                            modifier = Modifier.size(36.dp),
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

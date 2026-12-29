@@ -75,6 +75,8 @@ sealed interface DownloadState {
         val category: ContentCategory? = null,
         /** Per-job options snapshot (v3.38), opaque here. */
         val options: String? = null,
+        /** v4.40: per-job Wi-Fi-only (automatic AI). */
+        val wifiOnly: Boolean = false,
     ) : DownloadState
 
     /**
@@ -89,6 +91,8 @@ sealed interface DownloadState {
         val category: ContentCategory? = null,
         /** Per-job options snapshot (v3.38), opaque here. */
         val options: String? = null,
+        /** v4.40: per-job Wi-Fi-only (automatic AI). */
+        val wifiOnly: Boolean = false,
     ) : DownloadState
 
     /**
@@ -106,6 +110,8 @@ sealed interface DownloadState {
             ScheduleWaitReason.OUTSIDE_WINDOW,
         /** Per-job options snapshot (v3.38), opaque here. */
         val options: String? = null,
+        /** v4.40: per-job Wi-Fi-only (automatic AI). */
+        val wifiOnly: Boolean = false,
     ) : DownloadState
 
     data class Duplicate(
@@ -372,11 +378,16 @@ class DownloadEngine(
      * here — a start-time recheck must not warn-spam;
      * the submit path keeps its budget warning.
      */
-    fun gateBlockNow(): DownloadGatePolicy.Block? =
+    fun gateBlockNow(
+        jobWifiOnly: Boolean = false,
+    ): DownloadGatePolicy.Block? =
         DownloadGatePolicy.block(
             scheduleWait = scheduleStatus(ScheduleKind.SONG)
                 .decision == ScheduleDecision.WAIT,
-            wifiOnlyEnabled = settings.wifiOnlyDownloads,
+            // v4.40: global rule OR this job's own
+            // AI Wi-Fi flag — either holds the start.
+            wifiOnlyEnabled = settings.wifiOnlyDownloads ||
+                jobWifiOnly,
             metered = isMeteredConnection(),
             budgetPause = budgetStatus().decision ==
                 BudgetDecision.PAUSE,
@@ -388,19 +399,22 @@ class DownloadEngine(
         url: String,
         category: ContentCategory?,
         options: String?,
+        wifiOnly: Boolean = false,
     ): DownloadState = when (block) {
         DownloadGatePolicy.Block.SCHEDULE ->
             DownloadState.QueuedForSchedule(
                 url, category,
                 scheduleStatus(ScheduleKind.SONG).reason
                     ?: ScheduleWaitReason.OUTSIDE_WINDOW,
-                options,
+                options, wifiOnly,
             )
         DownloadGatePolicy.Block.WIFI ->
-            DownloadState.QueuedForWifi(url, category, options)
+            DownloadState.QueuedForWifi(
+                url, category, options, wifiOnly,
+            )
         DownloadGatePolicy.Block.BUDGET ->
             DownloadState.QueuedForBudget(
-                url, category, options,
+                url, category, options, wifiOnly,
             )
     }
 
@@ -416,7 +430,7 @@ class DownloadEngine(
      */
     fun gateGuardOrThrow(task: DownloadQueue.Task) {
         if (DownloadQueue.gateOverrideLive(task)) return
-        gateBlockNow()?.let { block ->
+        gateBlockNow(task.wifiOnly)?.let { block ->
             throw DownloadQueue.GateBlockedException(block)
         }
     }
@@ -443,8 +457,11 @@ class DownloadEngine(
         synchronized(this) {
             if (DownloadQueue.activeCount() == 0 ||
                 !WifiOnlyGate.shouldParkActive(
+                    // v4.40: arm for the global rule or
+                    // a running AI job's own flag.
                     wifiOnlyEnabled =
-                        settings.wifiOnlyDownloads,
+                        settings.wifiOnlyDownloads ||
+                        DownloadQueue.hasActiveWifiOnlyJob(),
                     metered = isMeteredConnection(),
                     // Per-job grant exemption is the
                     // queue's call at park time; here a
@@ -467,12 +484,17 @@ class DownloadEngine(
                 // off, or unmetered back — no park.
                 if (WifiOnlyGate.parkConfirmed(
                         wifiOnlyEnabled =
-                            settings.wifiOnlyDownloads,
+                            settings.wifiOnlyDownloads ||
+                            DownloadQueue
+                                .hasActiveWifiOnlyJob(),
                         metered = isMeteredConnection(),
                         liveExplicitGrant = false,
                     )
                 ) {
-                    DownloadQueue.parkActiveForWifi()
+                    DownloadQueue.parkActiveForWifi(
+                        globalWifiOnly =
+                            settings.wifiOnlyDownloads,
+                    )
                 }
             }
         }
@@ -519,6 +541,7 @@ class DownloadEngine(
             flushUsageAccumulator()
             _state.value = DownloadState.QueuedForWifi(
                 task.url, task.category, task.options,
+                task.wifiOnly,
             )
         }
         watchForUnmeteredNetwork()
@@ -1405,12 +1428,15 @@ class DownloadEngine(
         // v4.36: why this job waits, for the honest
         // reason + age line on the held card.
         heldGate: DownloadQueueUx.HeldGate? = null,
+        // v4.40: per-job Wi-Fi-only rides held too.
+        wifiOnly: Boolean = false,
     ): DownloadQueueUx.HeldSaveResult = saveHeldLinks(
         listOf(
             DownloadQueueUx.PendingJob(
                 owner, url, category, options,
                 gateOverride, gateOverrideAtMs,
                 heldGate = heldGate,
+                wifiOnly = wifiOnly,
             ),
         ),
     )
@@ -1485,7 +1511,7 @@ class DownloadEngine(
             setWaiting(
                 waitingStateFor(
                     block, task.url, task.category,
-                    task.options,
+                    task.options, task.wifiOnly,
                 ),
             )
         } else {
@@ -1493,6 +1519,7 @@ class DownloadEngine(
                 owner, task.url, task.category, task.options,
                 heldGate =
                     DownloadQueueUx.HeldGate.fromBlock(block),
+                wifiOnly = task.wifiOnly,
             )
             if (result.refused > 0) {
                 // Held store full (v4.37): this job has
@@ -1665,6 +1692,10 @@ class DownloadEngine(
         // user confirmed) earns the low-storage warning;
         // automatic AI downloads pass false.
         manual: Boolean = true,
+        // v4.40: per-job Wi-Fi-only (automatic AI
+        // pick under the AI Wi-Fi rule). Manual
+        // taps pass the default false, untouched.
+        wifiOnly: Boolean = false,
     ): ShareDownloadOutcome {
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
@@ -1712,6 +1743,13 @@ class DownloadEngine(
                     grantAtMs,
                 )
             }
+            // v4.40: an AI submit tightens the live
+            // copy to Wi-Fi-only in place.
+            if (wifiOnly) {
+                DownloadQueue.markWifiOnly(
+                    OWNER, url, category, encodedOptions,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): outside the window / in
@@ -1730,12 +1768,12 @@ class DownloadEngine(
                         url, category,
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
-                        encodedOptions,
+                        encodedOptions, wifiOnly,
                     )
                 } else {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE).outcome
+                    heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly).outcome
                 }
                 watchForUnmeteredNetwork()
                 runCatching {
@@ -1752,7 +1790,8 @@ class DownloadEngine(
         // let the UI offer "Download Now Anyway" instead of silently
         // spending mobile data.
         if (WifiOnlyGate.shouldHold(
-                wifiOnlyEnabled = settings.wifiOnlyDownloads,
+                wifiOnlyEnabled = settings.wifiOnlyDownloads ||
+                    wifiOnly,
                 metered = isMeteredConnection(),
                 ignoreGate = ignoreWifiGate ||
                     explicitGateOverride,
@@ -1764,10 +1803,10 @@ class DownloadEngine(
                 ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForWifi(
-                    url, category, encodedOptions,
+                    url, category, encodedOptions, wifiOnly,
                 )
             } else {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -1789,10 +1828,10 @@ class DownloadEngine(
                 ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForBudget(
-                    url, category, encodedOptions,
+                    url, category, encodedOptions, wifiOnly,
                 )
             } else {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -1824,7 +1863,7 @@ class DownloadEngine(
                     existing == null -> enqueueDownload(
                             url, category, snapshot,
                             explicitGateOverride, grantAtMs,
-                            manual,
+                            manual, wifiOnly,
                         )
                     repository.audioFileExists(existing) -> {
                         if (DownloadQueueGuard
@@ -1846,6 +1885,7 @@ class DownloadEngine(
                                 OWNER, url, category,
                                 encodedOptions,
                                 explicitGateOverride, grantAtMs,
+                                wifiOnly = wifiOnly,
                             )
                         }
                     }
@@ -1860,7 +1900,7 @@ class DownloadEngine(
                         enqueueDownload(
                             url, category, snapshot,
                             explicitGateOverride, grantAtMs,
-                            manual,
+                            manual, wifiOnly,
                         )
                     }
                 }
@@ -1869,7 +1909,7 @@ class DownloadEngine(
         }
         return enqueueDownload(
             url, category, snapshot, explicitGateOverride,
-            grantAtMs, manual,
+            grantAtMs, manual, wifiOnly,
         )
     }
 
@@ -2047,21 +2087,25 @@ class DownloadEngine(
         val waitingUrl: String
         val waitingCategory: ContentCategory?
         val waitingOptions: String?
+        val waitingWifiOnly: Boolean
         when (val s = _state.value) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
+                waitingWifiOnly = s.wifiOnly
             }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
+                waitingWifiOnly = s.wifiOnly
             }
             is DownloadState.QueuedForSchedule -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
                 waitingOptions = s.options
+                waitingWifiOnly = s.wifiOnly
             }
             else -> {
                 // No job in the waiting slot, but overflow links
@@ -2082,18 +2126,25 @@ class DownloadEngine(
                 waitingUrl, waitingCategory,
                 schedule.reason
                     ?: ScheduleWaitReason.OUTSIDE_WINDOW,
-                waitingOptions,
+                waitingOptions, waitingWifiOnly,
             )
             runCatching { DownloadScheduleWork.sync(context) }
             return
         }
-        if (settings.wifiOnlyDownloads && isMeteredConnection()) return
+        // v4.40: the job's own AI Wi-Fi flag holds
+        // the release exactly like the global rule.
+        if ((settings.wifiOnlyDownloads || waitingWifiOnly) &&
+            isMeteredConnection()
+        ) {
+            return
+        }
         if (budgetStatus().decision == BudgetDecision.PAUSE) {
             // Wi-Fi arrived but the budget still pauses (Wi-Fi-
             // unlimited off): show the real reason it is waiting.
             if (_state.value is DownloadState.QueuedForWifi) {
                 _state.value = DownloadState.QueuedForBudget(
                     waitingUrl, waitingCategory, waitingOptions,
+                    waitingWifiOnly,
                 )
             }
             return
@@ -2117,12 +2168,14 @@ class DownloadEngine(
                     options = waitingOptions,
                     ignoreBudgetGate = true,
                     ignoreScheduleGate = true,
+                    wifiOnly = waitingWifiOnly,
                 )
             } else download(
                 waitingUrl,
                 ignoreWifiGate = true,
                 category = waitingCategory,
                 options = waitingOptions,
+                wifiOnly = waitingWifiOnly,
                 // Already checked above: not PAUSE. Skipping the
                 // gate here also avoids a warning toast for a
                 // download the user did not just tap.
@@ -2181,6 +2234,15 @@ class DownloadEngine(
                 .effectiveGateOverride(
                     held, System.currentTimeMillis(),
                 )
+            // v4.40: a per-job Wi-Fi-only held link
+            // stays saved on metered data (its line
+            // kept) unless a live grant exempts it;
+            // links behind it still drain.
+            if (held.wifiOnly && !carryGrant &&
+                isMeteredConnection()
+            ) {
+                continue
+            }
             val outcome = try {
                 if (WifiOnlyGate.isSharedAudioUrl(held.url)) {
                     downloadSharedAudio(
@@ -2193,6 +2255,7 @@ class DownloadEngine(
                         ignoreScheduleGate = true,
                         explicitGateOverride = carryGrant,
                         gateOverrideAtMs = held.gateOverrideAtMs,
+                        wifiOnly = held.wifiOnly,
                     )
                 } else {
                     download(
@@ -2204,6 +2267,7 @@ class DownloadEngine(
                         ignoreScheduleGate = true,
                         explicitGateOverride = carryGrant,
                         gateOverrideAtMs = held.gateOverrideAtMs,
+                        wifiOnly = held.wifiOnly,
                     )
                 }
             } catch (e: Exception) {
@@ -2279,6 +2343,7 @@ class DownloadEngine(
         gateOverride: Boolean = false,
         gateOverrideAtMs: Long = 0L,
         manual: Boolean = true,
+        wifiOnly: Boolean = false,
     ): ShareDownloadOutcome {
         // v4.02: exact duplicate must not overwrite the live
         // job's progress with a queued placeholder.
@@ -2291,6 +2356,11 @@ class DownloadEngine(
                     OWNER, url, category, snapshot.encode(),
                     gateOverrideAtMs.takeIf { it > 0L }
                         ?: System.currentTimeMillis(),
+                )
+            }
+            if (wifiOnly) {
+                DownloadQueue.markWifiOnly(
+                    OWNER, url, category, snapshot.encode(),
                 )
             }
             return ShareDownloadOutcome.ALREADY_QUEUED
@@ -2336,7 +2406,9 @@ class DownloadEngine(
                         url, category, snapshot, task,
                     )
                 },
-                gateCheck = { gateBlockNow() },
+                gateCheck = { task ->
+                    gateBlockNow(task.wifiOnly)
+                },
                 onGateBlocked = { task, block ->
                     parkYoutubeGateBlocked(task, block)
                 },
@@ -2368,6 +2440,7 @@ class DownloadEngine(
                 } else {
                     0L
                 },
+                wifiOnly = wifiOnly,
             ),
         )
         if (added && manual) warnLowStorageIfNeeded()
@@ -2602,6 +2675,8 @@ class DownloadEngine(
         gateOverrideAtMs: Long = 0L,
         // v4.35: manual tap earns the low-storage warning.
         manual: Boolean = true,
+        // v4.40: per-job Wi-Fi-only (held restore).
+        wifiOnly: Boolean = false,
     ): ShareDownloadOutcome {
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
@@ -2638,6 +2713,11 @@ class DownloadEngine(
                     grantAtMs,
                 )
             }
+            if (wifiOnly) {
+                DownloadQueue.markWifiOnly(
+                    OWNER, url, category, encodedOptions,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Schedule gate (v3.94): shared links obey the same
@@ -2655,10 +2735,10 @@ class DownloadEngine(
                     url, category,
                     schedule.reason
                         ?: ScheduleWaitReason.OUTSIDE_WINDOW,
-                    encodedOptions,
+                    encodedOptions, wifiOnly,
                 )
             } else {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, wifiOnly = wifiOnly).outcome
             }
             watchForUnmeteredNetwork()
             runCatching { DownloadScheduleWork.sync(context) }
@@ -2675,7 +2755,8 @@ class DownloadEngine(
         // the release paths route back here by URL. Overflow
         // behind another held/running job is saved (v2.95).
         if (WifiOnlyGate.shouldHold(
-                wifiOnlyEnabled = settings.wifiOnlyDownloads,
+                wifiOnlyEnabled = settings.wifiOnlyDownloads ||
+                    wifiOnly,
                 metered = isMeteredConnection(),
                 ignoreGate = ignoreWifiGate ||
                     explicitGateOverride,
@@ -2687,10 +2768,10 @@ class DownloadEngine(
                 ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForWifi(
-                    url, category, encodedOptions,
+                    url, category, encodedOptions, wifiOnly,
                 )
             } else {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, wifiOnly = wifiOnly).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -2710,10 +2791,10 @@ class DownloadEngine(
                 ShareDownloadOutcome.HELD_SAVED
             if (held) {
                 _state.value = DownloadState.QueuedForBudget(
-                    url, category, encodedOptions,
+                    url, category, encodedOptions, wifiOnly,
                 )
             } else {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, wifiOnly = wifiOnly).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -2752,7 +2833,9 @@ class DownloadEngine(
                         task,
                     )
                 },
-                gateCheck = { gateBlockNow() },
+                gateCheck = { task ->
+                    gateBlockNow(task.wifiOnly)
+                },
                 onGateBlocked = { task, block ->
                     parkYoutubeGateBlocked(task, block)
                 },
@@ -2779,6 +2862,7 @@ class DownloadEngine(
                 options = encodedOptions,
                 gateOverride = explicitGateOverride,
                 gateOverrideAtMs = grantAtMs,
+                wifiOnly = wifiOnly,
             ),
         )
         if (!added && placeholderPublished &&
@@ -2935,6 +3019,7 @@ context.getString(R.string.err_link_unreadable),
                             DownloadQueue
                                 .gateOverrideLive(task)
                         },
+                        wifiOnly = task.wifiOnly,
                     )
                 } else {
                     downloadSingle(url, gen, category, snapshot)
@@ -3009,8 +3094,9 @@ context.getString(R.string.err_link_unreadable),
      * and the held cards' reason come from ONE
      * evaluation, never two that could disagree.
      */
-    private fun playlistGateBlock():
-        DownloadGatePolicy.Block? = gateBlockNow()
+    private fun playlistGateBlock(
+        wifiOnly: Boolean = false,
+    ): DownloadGatePolicy.Block? = gateBlockNow(wifiOnly)
 
     private suspend fun downloadPlaylist(
         playlistId: String,
@@ -3018,6 +3104,7 @@ context.getString(R.string.err_link_unreadable),
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
         overrideLive: () -> Boolean = { false },
+        wifiOnly: Boolean = false,
     ) {
         val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
         // v4.34: the FIRST playlist fetch happens only
@@ -3031,10 +3118,10 @@ context.getString(R.string.err_link_unreadable),
         // as an eject — no history, no .part sweep,
         // nothing fetched.
         if (!overrideLive()) {
-            gateBlockNow()?.let { block ->
+            gateBlockNow(wifiOnly)?.let { block ->
                 _state.value = waitingStateFor(
                     block, playlistUrl, category,
-                    snapshot.encode(),
+                    snapshot.encode(), wifiOnly,
                 )
                 watchForUnmeteredNetwork()
                 runCatching {
@@ -3117,6 +3204,7 @@ context.getString(R.string.err_link_unreadable),
                         ),
                         category = category,
                         options = snapshot.encode(),
+                        wifiOnly = wifiOnly,
                     ),
                 ),
             )
@@ -3134,7 +3222,7 @@ context.getString(R.string.err_link_unreadable),
             // explicit Download Now Anyway grant is
             // exempt; expiry mid-playlist re-gates here.
             if (!overrideLive()) {
-                val block = playlistGateBlock()
+                val block = playlistGateBlock(wifiOnly)
                 if (block != null) {
                     gateHeldFrom = index
                     gateHeldState = waitingStateFor(
@@ -3142,7 +3230,7 @@ context.getString(R.string.err_link_unreadable),
                         "https://www.youtube.com/watch?v=" +
                             entry.videoId,
                         category,
-                        snapshot.encode(),
+                        snapshot.encode(), wifiOnly,
                     )
                     // Batch save (v4.37): one decode/
                     // encode/write for the remainder,
@@ -3166,6 +3254,7 @@ context.getString(R.string.err_link_unreadable),
                                 options = snapshot.encode(),
                                 heldGate = DownloadQueueUx
                                     .HeldGate.fromBlock(block),
+                                wifiOnly = wifiOnly,
                             )
                         },
                     ).refused

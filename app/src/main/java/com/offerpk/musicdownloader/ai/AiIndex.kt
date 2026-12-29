@@ -6,6 +6,7 @@ import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -1239,6 +1240,10 @@ class AiIndexStore(private val context: Context) {
                                 deadlineMs,
                             )
                     }
+                } catch (e: CancellationException) {
+                    // v4.40: never serve cache as if a
+                    // cancelled fetch merely failed.
+                    throw e
                 } catch (_: Exception) {
                     return@withContext cached()
                 }
@@ -1249,6 +1254,8 @@ class AiIndexStore(private val context: Context) {
                     AiIndexPolicy::isValidCacheSchema,
                 )
                 parsed
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 cached()
             } finally {

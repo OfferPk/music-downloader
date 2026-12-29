@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.playback
 
+import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.PrivateHostGuard
 import org.json.JSONArray
 import org.json.JSONException
@@ -39,9 +40,14 @@ enum class RadioChip { PAKISTAN, ISLAMIC, PUNJABI, LOFI, GLOBAL }
  * A browsable country (v3.67). [code] is the ISO country code the
  * directory filters on (`countrycode`), which is steadier than
  * the country name — names vary ("United States" / "USA"), codes
- * do not. [name] is a proper noun shown as-is in both languages.
+ * do not. [name] stays the directory/search name; chips
+ * show [labelRes] so Urdu mode reads Urdu (v4.40).
  */
-data class RadioCountry(val code: String, val name: String)
+data class RadioCountry(
+    val code: String,
+    val name: String,
+    val labelRes: Int,
+)
 
 /**
  * Countries offered as browsing chips: Pakistan first (Chief's
@@ -52,36 +58,36 @@ data class RadioCountry(val code: String, val name: String)
  */
 object RadioCountries {
     val list: List<RadioCountry> = listOf(
-        RadioCountry("PK", "Pakistan"),
-        RadioCountry("IN", "India"),
-        RadioCountry("GB", "United Kingdom"),
-        RadioCountry("US", "United States"),
-        RadioCountry("AE", "UAE"),
-        RadioCountry("SA", "Saudi Arabia"),
-        RadioCountry("BD", "Bangladesh"),
-        RadioCountry("CA", "Canada"),
-        RadioCountry("AU", "Australia"),
-        RadioCountry("DE", "Germany"),
-        RadioCountry("FR", "France"),
-        RadioCountry("TR", "Türkiye"),
-        RadioCountry("QA", "Qatar"),
-        RadioCountry("KW", "Kuwait"),
-        RadioCountry("MY", "Malaysia"),
-        RadioCountry("ID", "Indonesia"),
-        RadioCountry("EG", "Egypt"),
-        RadioCountry("IR", "Iran"),
-        RadioCountry("AF", "Afghanistan"),
-        RadioCountry("NP", "Nepal"),
-        RadioCountry("LK", "Sri Lanka"),
-        RadioCountry("CN", "China"),
-        RadioCountry("JP", "Japan"),
-        RadioCountry("ZA", "South Africa"),
-        RadioCountry("NG", "Nigeria"),
-        RadioCountry("BR", "Brazil"),
-        RadioCountry("ES", "Spain"),
-        RadioCountry("IT", "Italy"),
-        RadioCountry("NL", "Netherlands"),
-        RadioCountry("RU", "Russia"),
+        RadioCountry("PK", "Pakistan", R.string.radio_country_pk),
+        RadioCountry("IN", "India", R.string.radio_country_in),
+        RadioCountry("GB", "United Kingdom", R.string.radio_country_gb),
+        RadioCountry("US", "United States", R.string.radio_country_us),
+        RadioCountry("AE", "UAE", R.string.radio_country_ae),
+        RadioCountry("SA", "Saudi Arabia", R.string.radio_country_sa),
+        RadioCountry("BD", "Bangladesh", R.string.radio_country_bd),
+        RadioCountry("CA", "Canada", R.string.radio_country_ca),
+        RadioCountry("AU", "Australia", R.string.radio_country_au),
+        RadioCountry("DE", "Germany", R.string.radio_country_de),
+        RadioCountry("FR", "France", R.string.radio_country_fr),
+        RadioCountry("TR", "Türkiye", R.string.radio_country_tr),
+        RadioCountry("QA", "Qatar", R.string.radio_country_qa),
+        RadioCountry("KW", "Kuwait", R.string.radio_country_kw),
+        RadioCountry("MY", "Malaysia", R.string.radio_country_my),
+        RadioCountry("ID", "Indonesia", R.string.radio_country_id),
+        RadioCountry("EG", "Egypt", R.string.radio_country_eg),
+        RadioCountry("IR", "Iran", R.string.radio_country_ir),
+        RadioCountry("AF", "Afghanistan", R.string.radio_country_af),
+        RadioCountry("NP", "Nepal", R.string.radio_country_np),
+        RadioCountry("LK", "Sri Lanka", R.string.radio_country_lk),
+        RadioCountry("CN", "China", R.string.radio_country_cn),
+        RadioCountry("JP", "Japan", R.string.radio_country_jp),
+        RadioCountry("ZA", "South Africa", R.string.radio_country_za),
+        RadioCountry("NG", "Nigeria", R.string.radio_country_ng),
+        RadioCountry("BR", "Brazil", R.string.radio_country_br),
+        RadioCountry("ES", "Spain", R.string.radio_country_es),
+        RadioCountry("IT", "Italy", R.string.radio_country_it),
+        RadioCountry("NL", "Netherlands", R.string.radio_country_nl),
+        RadioCountry("RU", "Russia", R.string.radio_country_ru),
     )
 
     fun byCode(code: String?): RadioCountry? =
@@ -1043,15 +1049,46 @@ object RadioBrowser {
     /** Overall browse deadline (v4.31), all plans. */
     const val BROWSE_DEADLINE_MS: Long = 25_000L
 
+    /** Overall favourite-heal deadline (v4.40). */
+    const val HEAL_DEADLINE_MS: Long = 15_000L
+
+    /** Milliseconds left until [deadlineEpochMs]. */
+    fun remainingMs(
+        deadlineEpochMs: Long,
+        nowMs: Long,
+    ): Long = deadlineEpochMs - nowMs
+
+    /**
+     * Socket timeout capped by the deadline (v4.40):
+     * never longer than what is left, never zero or
+     * negative (HttpURLConnection reads 0 as
+     * infinite). The deadline now lives INSIDE the
+     * HTTP call, not only between mirrors.
+     */
+    fun cappedTimeoutMs(
+        baseMs: Int,
+        deadlineEpochMs: Long,
+        nowMs: Long,
+    ): Int = minOf(
+        baseMs.toLong(),
+        remainingMs(deadlineEpochMs, nowMs),
+    ).coerceAtLeast(1L).toInt()
+
     fun fetchPage(
         query: RadioBrowseQuery,
         deadlineMs: Long = BROWSE_DEADLINE_MS,
         nowMs: () -> Long = System::currentTimeMillis,
         // Transport stays last so trailing-lambda callers
         // keep binding to it (v4.31 deadline params).
-        transport: (String) -> String = ::httpGet,
+        // v4.40: null = real transport, which
+        // receives the deadline; injected fakes
+        // keep the plain (String) shape.
+        transport: ((String) -> String)? = null,
     ): RadioPage {
         val startedAtMs = nowMs()
+        val deadlineEpochMs = startedAtMs + deadlineMs
+        val fetch: (String) -> String = transport
+            ?: { url -> httpGet(url, deadlineEpochMs) }
         val plans = requestPlans(query)
         var workingMirror = 0
         var anySuccess = false
@@ -1077,7 +1114,7 @@ object RadioBrowser {
                     break
                 }
                 try {
-                    val body = transport(
+                    val body = fetch(
                         urlWith(MIRRORS[mirrorIndex], plan.params),
                     )
                     val result = tryParse(body)
@@ -1163,8 +1200,14 @@ object RadioBrowser {
      */
     fun fetchByUuid(
         uuid: String,
-        transport: (String) -> String = ::httpGet,
+        deadlineMs: Long = HEAL_DEADLINE_MS,
+        nowMs: () -> Long = System::currentTimeMillis,
+        transport: ((String) -> String)? = null,
     ): RadioStation? {
+        val startedAtMs = nowMs()
+        val deadlineEpochMs = startedAtMs + deadlineMs
+        val fetch: (String) -> String = transport
+            ?: { url -> httpGet(url, deadlineEpochMs) }
         val clean = uuid.trim()
         if (clean.isEmpty() || clean.length > 64 ||
             clean.any { it.code <= 32 || it == '/' || it == '?' }
@@ -1172,10 +1215,13 @@ object RadioBrowser {
             return null
         }
         for (mirror in MIRRORS) {
+            // v4.40: heal deadline between mirrors
+            // AND inside each HTTP call.
+            if (nowMs() - startedAtMs >= deadlineMs) break
             val url = mirror.removeSuffix("/search") +
                 "/byuuid/" + enc(clean)
             val parsed = runCatching {
-                tryParse(transport(url))
+                tryParse(fetch(url))
             }.getOrNull() ?: continue
             val station = parsed.stations
                 .firstOrNull { it.uuid == clean }
@@ -1234,8 +1280,18 @@ object RadioBrowser {
             .takeLast(cap).toSet()
     }
 
-    /** Bounded https GET of a directory URL. Throws on failure. */
-    private fun httpGet(url: String): String {
+    /**
+     * Bounded https GET of a directory URL. Throws
+     * on failure. v4.40: [deadlineEpochMs] caps
+     * every hop's connect/read timeout and the
+     * bounded reader, so one slow mirror or
+     * redirect chain cannot outlive the caller's
+     * overall deadline.
+     */
+    private fun httpGet(
+        url: String,
+        deadlineEpochMs: Long,
+    ): String {
         require(url.startsWith("https://", ignoreCase = true)) {
             "Radio directory URL must be https"
         }
@@ -1245,11 +1301,26 @@ object RadioBrowser {
         var current = url
         var hops = 0
         while (true) {
+            if (remainingMs(
+                    deadlineEpochMs,
+                    System.currentTimeMillis(),
+                ) <= 0L
+            ) {
+                throw IOException(
+                    "Radio-Browser deadline reached",
+                )
+            }
             val connection =
                 URL(current).openConnection() as HttpURLConnection
             try {
-                connection.connectTimeout = CONNECT_TIMEOUT_MS
-                connection.readTimeout = READ_TIMEOUT_MS
+                connection.connectTimeout = cappedTimeoutMs(
+                    CONNECT_TIMEOUT_MS, deadlineEpochMs,
+                    System.currentTimeMillis(),
+                )
+                connection.readTimeout = cappedTimeoutMs(
+                    READ_TIMEOUT_MS, deadlineEpochMs,
+                    System.currentTimeMillis(),
+                )
                 connection.instanceFollowRedirects = false
                 connection.setRequestProperty(
                     "User-Agent", USER_AGENT,
@@ -1286,7 +1357,10 @@ object RadioBrowser {
                 return connection.inputStream.use { stream ->
                     com.offerpk.musicdownloader.data
                         .BoundedTextReader
-                        .read(stream, MAX_RESPONSE_BYTES)
+                        .read(
+                            stream, MAX_RESPONSE_BYTES,
+                            deadlineEpochMs,
+                        )
                 }
             } finally {
                 connection.disconnect()

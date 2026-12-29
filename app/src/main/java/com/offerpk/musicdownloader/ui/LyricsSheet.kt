@@ -39,6 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -247,11 +248,20 @@ fun LyricsSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+            // v4.40: whole sheet scrolls — short
+            // screens / large fonts no longer clip
+            // the controls below the lyrics.
+            modifier = Modifier.fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(stringResource(R.string.lyrics_title), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(R.string.lyrics_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(stringResource(R.string.lyrics_size_small) to 14, stringResource(R.string.lyrics_size_medium) to 16, stringResource(R.string.lyrics_size_large) to 20, stringResource(R.string.lyrics_size_xlarge) to 24)
                     .forEach { (label, size) ->
@@ -744,7 +754,7 @@ fun LyricsSheet(
                                             fontSize, line.text,
                                         ).sp,
                                         fontWeight = if (index == active) {
-                                            FontWeight.Bold
+                                            FontWeight.ExtraBold
                                         } else {
                                             FontWeight.Normal
                                         },
@@ -804,7 +814,7 @@ fun LyricsSheet(
                                             fontSize - 2, pair.alternate,
                                         ).sp,
                                         fontWeight = if (index == active) {
-                                            FontWeight.Bold
+                                            FontWeight.SemiBold
                                         } else {
                                             FontWeight.Normal
                                         },

@@ -29,6 +29,8 @@ object DownloadQueueUx {
         val gateOverrideAtMs: Long = 0L,
         /** v4.36: QUEUED card that is really backoff. */
         val retryWaiting: Boolean = false,
+        /** v4.40: per-job Wi-Fi-only (automatic AI). */
+        val wifiOnly: Boolean = false,
     )
 
     /**
@@ -397,6 +399,17 @@ object DownloadQueueUx {
         val heldGate: HeldGate? = null,
         /** When this link was first held (epoch ms). */
         val heldAtMs: Long = 0L,
+        /**
+         * v4.40: this job itself is Wi-Fi-only (an
+         * automatic AI pick made while the AI Wi-Fi
+         * rule was on), whatever the global Wi-Fi
+         * Only setting says later. A live explicit
+         * grant still exempts it; a manual job never
+         * carries it. Rides queue, pending mirror
+         * and held store so the promise survives
+         * queueing, parking and process death.
+         */
+        val wifiOnly: Boolean = false,
     )
 
     /** Explicit grants live 48 hours, then gates apply. */
@@ -487,6 +500,9 @@ object DownloadQueueUx {
             heldGate = held?.heldGate
                 ?: a.heldGate ?: b.heldGate,
             heldAtMs = held?.heldAtMs ?: 0L,
+            // v4.40: stricter copy wins — a mirror
+            // without the flag never loosens the job.
+            wifiOnly = a.wifiOnly || b.wifiOnly,
         )
     }
 
@@ -609,6 +625,19 @@ object DownloadQueueUx {
                     '\n' !in it && '\r' !in it
             }
         return when {
+            job.wifiOnly ->
+                // v4.40 v5 pending line: v4 fields plus
+                // the per-job Wi-Fi-only flag; url last.
+                // A job without the flag keeps its exact
+                // older line below, byte-identical.
+                "v5|${job.owner}|" +
+                    "${job.category?.name.orEmpty()}|" +
+                    "${options.orEmpty()}|" +
+                    "${if (job.gateOverride) 1 else 0}|" +
+                    "${job.gateOverrideAtMs}|" +
+                    "${job.heldGate?.name.orEmpty()}|" +
+                    "${job.heldAtMs.coerceAtLeast(0L)}|1|" +
+                    job.url
             job.heldGate != null || job.heldAtMs > 0L ->
                 // v4.36 v4 pending line: v3 fields plus
                 // held gate + held-since; url stays
@@ -819,6 +848,41 @@ object DownloadQueueUx {
         line: String,
     ): PendingJob? {
 
+        if (line.startsWith("v5|")) {
+            // v4.40 pending v5: owner|cat|options|
+            // grant|grantAtMs|heldGate|heldAtMs|
+            // wifiOnly|url (url last). Same fail-
+            // closed category rule as v4.
+            val p = line.split("|", limit = 10)
+            if (p.size < 10 || p[1].isBlank() ||
+                p[9].isBlank() ||
+                (p[2].isNotBlank() &&
+                    ContentCategory.entries.none {
+                        it.name == p[2]
+                    })
+            ) {
+                return null
+            }
+            val grant = p[4] == "1"
+            return PendingJob(
+                owner = p[1],
+                url = p[9],
+                category = ContentCategory.entries
+                    .firstOrNull { it.name == p[2] },
+                options = p[3].takeIf { it.isNotBlank() },
+                gateOverride = grant,
+                gateOverrideAtMs = if (grant) {
+                    p[5].toLongOrNull()
+                        ?.takeIf { it > 0L } ?: 0L
+                } else {
+                    0L
+                },
+                heldGate = HeldGate.parse(p[6]),
+                heldAtMs = p[7].toLongOrNull()
+                    ?.takeIf { it > 0L } ?: 0L,
+                wifiOnly = p[8] == "1",
+            )
+        }
         if (line.startsWith("v4|")) {
             // v4.36 pending v4: owner|cat|options|
             // grant|grantAtMs|heldGate|heldAtMs|url
@@ -1268,6 +1332,8 @@ object DownloadQueueUx {
         /** v4.32: explicit grant rides into history. */
         val gateOverride: Boolean = false,
         val gateOverrideAtMs: Long = 0L,
+        /** v4.40: per-job Wi-Fi-only rides into retry. */
+        val wifiOnly: Boolean = false,
     )
 
     /** Encode outcome with exact cap loss (v4.24). */
@@ -1318,12 +1384,22 @@ object DownloadQueueUx {
             val label = job.label.replace('|', '/')
                 .replace('\n', ' ').replace('\r', ' ')
                 .take(MAX_FAILED_MESSAGE_CHARS)
-            // v4.32 v4 carries the explicit grant too;
-            // v3/v2/legacy still decode grant=false.
-            "v4|${job.owner}|${job.category?.name.orEmpty()}|" +
-                "${options.orEmpty()}|$message|$label|" +
-                "${if (job.gateOverride) 1 else 0}|" +
-                "${job.gateOverrideAtMs}|${job.url}"
+            // v4.40 v5 adds the per-job Wi-Fi-only
+            // flag; without it the exact v4 line
+            // stays, and v4/v3/v2/legacy decode false.
+            if (job.wifiOnly) {
+                "v5|${job.owner}|" +
+                    "${job.category?.name.orEmpty()}|" +
+                    "${options.orEmpty()}|$message|$label|" +
+                    "${if (job.gateOverride) 1 else 0}|" +
+                    "${job.gateOverrideAtMs}|1|${job.url}"
+            } else {
+                "v4|${job.owner}|" +
+                    "${job.category?.name.orEmpty()}|" +
+                    "${options.orEmpty()}|$message|$label|" +
+                    "${if (job.gateOverride) 1 else 0}|" +
+                    "${job.gateOverrideAtMs}|${job.url}"
+            }
         }
         return EncodedFailed(
             text = text,
@@ -1334,6 +1410,35 @@ object DownloadQueueUx {
 
     fun decodeFailed(saved: String): List<FailedJob> {
         val decoded = saved.lineSequence().mapNotNull { line ->
+            if (line.startsWith("v5|")) {
+                val p = line.split("|", limit = 10)
+                if (p.size < 10 || p[1].isBlank() ||
+                    p[9].isBlank() ||
+                    (p[2].isNotBlank() &&
+                        ContentCategory.entries.none {
+                            it.name == p[2]
+                        })
+                ) {
+                    return@mapNotNull null
+                }
+                val grant = p[6] == "1"
+                return@mapNotNull FailedJob(
+                    owner = p[1], url = p[9],
+                    category = ContentCategory.entries
+                        .firstOrNull { it.name == p[2] },
+                    message = p[4],
+                    options = p[3].takeIf { it.isNotBlank() },
+                    label = p[5],
+                    gateOverride = grant,
+                    gateOverrideAtMs = if (grant) {
+                        p[7].toLongOrNull()
+                            ?.takeIf { it > 0L } ?: 0L
+                    } else {
+                        0L
+                    },
+                    wifiOnly = p[8] == "1",
+                )
+            }
             if (line.startsWith("v4|")) {
                 val p = line.split("|", limit = 9)
                 if (p.size < 9 || p[1].isBlank() ||

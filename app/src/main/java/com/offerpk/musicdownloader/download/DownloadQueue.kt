@@ -82,6 +82,13 @@ object DownloadQueue {
         var gateOverride: Boolean = false,
         var gateOverrideAtMs: Long = 0L,
         /**
+         * v4.40: per-job Wi-Fi-only (automatic AI
+         * pick). Var so an AI submit for an already
+         * queued manual copy can tighten it in place.
+         * A live explicit grant still exempts it.
+         */
+        var wifiOnly: Boolean = false,
+        /**
          * v4.37: when this job's auto-retry backoff
          * timer fires (epoch ms), 0 when not waiting.
          * Display truth for the queue card countdown;
@@ -171,6 +178,8 @@ object DownloadQueue {
         val retryWaiting: Boolean = false,
         /** v4.37: auto-retry fire time, 0 = unknown. */
         val retryAtMs: Long = 0L,
+        /** v4.40: per-job Wi-Fi-only, mirror + retry. */
+        val wifiOnly: Boolean = false,
     )
 
     /** Which kind of job the notification is showing. */
@@ -408,6 +417,7 @@ object DownloadQueue {
                             job.options,
                             job.gateOverride,
                             job.gateOverrideAtMs,
+                            wifiOnly = job.wifiOnly,
                         ),
                     )
                 }
@@ -831,6 +841,37 @@ object DownloadQueue {
     }.also { if (it) publishStatus() }
 
     /**
+     * Tighten an already live pair to per-job
+     * Wi-Fi-only (v4.40): an automatic AI submit for
+     * a link already queued manually must not leave
+     * the queued copy free to spend mobile data.
+     * Only ever sets the flag, never clears it.
+     */
+    fun markWifiOnly(
+        owner: String,
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ): Boolean = synchronized(lock) {
+        val task = (activeTasks + pending + retryWaiting)
+            .firstOrNull {
+                it.owner == owner && it.url == url &&
+                    it.category == category &&
+                    it.options == options
+            } ?: return@synchronized false
+        task.wifiOnly = true
+        true
+    }.also { if (it) publishStatus() }
+
+    /** Any running job carrying its own Wi-Fi rule. */
+    fun hasActiveWifiOnlyJob(): Boolean =
+        synchronized(lock) {
+            activeTasks.any {
+                it.wifiOnly && !gateOverrideLive(it)
+            }
+        }
+
+    /**
      * Downloads running right now (all engines). The data saver
      * splits the global speed cap across this many downloads.
      */
@@ -974,10 +1015,16 @@ object DownloadQueue {
      * here — their start-time gate recheck already
      * holds them. Returns how many jobs parked.
      */
-    fun parkActiveForWifi(): Int {
+    fun parkActiveForWifi(
+        globalWifiOnly: Boolean = true,
+    ): Int {
         val candidates = synchronized(lock) {
             activeTasks.filter {
                 it.parkActiveForWifi != null &&
+                    // v4.40: park only a job the rule
+                    // covers — global Wi-Fi Only, or
+                    // this job's own AI Wi-Fi flag.
+                    (globalWifiOnly || it.wifiOnly) &&
                     !gateOverrideLive(it)
             }
         }
@@ -985,6 +1032,7 @@ object DownloadQueue {
         for (task in candidates) {
             val stillActive = synchronized(lock) {
                 task in activeTasks &&
+                    (globalWifiOnly || task.wifiOnly) &&
                     !gateOverrideLive(task)
             }
             if (!stillActive) continue
@@ -1335,6 +1383,7 @@ object DownloadQueue {
                             task.options,
                             task.gateOverride,
                             task.gateOverrideAtMs,
+                            wifiOnly = task.wifiOnly,
                         ),
                     )
                     recordFailedDroppedLocked(
@@ -1476,6 +1525,7 @@ object DownloadQueue {
                                 task.category, task.options,
                                 task.gateOverride,
                                 task.gateOverrideAtMs,
+                                wifiOnly = task.wifiOnly,
                             ),
                         )
                         recordFailedDroppedLocked(
@@ -1521,6 +1571,7 @@ object DownloadQueue {
                     it.owner, it.label, it.url, JobStatus.ACTIVE,
                     it.state.value, it.category, it.options,
                     it.gateOverride, it.gateOverrideAtMs,
+                    wifiOnly = it.wifiOnly,
                 )
             } + pending.map {
                 // v4.11: engine state is shared — a queued
@@ -1530,6 +1581,7 @@ object DownloadQueue {
                     it.owner, it.label, it.url, JobStatus.QUEUED,
                     DownloadState.Idle, it.category, it.options,
                     it.gateOverride, it.gateOverrideAtMs,
+                    wifiOnly = it.wifiOnly,
                 )
             } + retryWaiting.map {
                 Snapshot(
@@ -1538,6 +1590,7 @@ object DownloadQueue {
                     it.gateOverride, it.gateOverrideAtMs,
                     retryWaiting = true,
                     retryAtMs = it.retryAtMs,
+                    wifiOnly = it.wifiOnly,
                 )
             } + history.toList()
             // Null only when truly idle (v2.96): a job in
@@ -1603,6 +1656,7 @@ object DownloadQueue {
                         label = it.label,
                         gateOverride = it.gateOverride,
                         gateOverrideAtMs = it.gateOverrideAtMs,
+                        wifiOnly = it.wifiOnly,
                     )
                 }
             if (failedJobs == lastFailedJobs) return

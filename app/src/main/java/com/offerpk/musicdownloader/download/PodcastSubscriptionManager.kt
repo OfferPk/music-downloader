@@ -22,6 +22,7 @@ import com.offerpk.musicdownloader.data.restrictiveBackupSubscription
 import com.offerpk.musicdownloader.data.podcastSubscriptionsToAdd
 import com.offerpk.musicdownloader.search.SearchEngine
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -336,12 +337,17 @@ object PodcastSubscriptionManager {
                 )
                 // One subscription blowing up must never stop
                 // the rest of the check or leave progress stuck.
-                runCatching { checkOne(search, engine, sub) }
-                    .onFailure { error ->
-                        recordFailure(
-                            sub, search.friendlyError(error),
-                        )
-                    }
+                try {
+                    checkOne(search, engine, sub)
+                } catch (e: CancellationException) {
+                    // v4.40: cancellation is not a feed
+                    // failure — no streak, no lie.
+                    throw e
+                } catch (e: Exception) {
+                    recordFailure(
+                        sub, search.friendlyError(e),
+                    )
+                }
             }
             // Podcast check is a backlog-prefetch trigger
             // (v4.37): fresh episodes are listed, cap-held
@@ -464,6 +470,9 @@ object PodcastSubscriptionManager {
             }
             promoteCapHeld()
         }.onFailure { error ->
+            if (error is CancellationException) {
+                throw error
+            }
             recordFailure(sub, search.friendlyError(error))
         }
     }
@@ -720,6 +729,23 @@ object PodcastSubscriptionManager {
                 )
             },
         )
+        // v4.40: restrictions live-apply to work
+        // already queued, exactly like the manual
+        // toggles — auto-off dequeues auto episodes
+        // (manual kept), Wi-Fi-on flags the rest.
+        val changes = PodcastRestorePolicy.changes(
+            current, mergedExisting,
+        )
+        for (url in changes.autoTurnedOff) {
+            PodcastDownloadManager.dequeueAutoQueued(url)
+        }
+        for (url in changes.wifiTurnedOn) {
+            PodcastDownloadManager.applyAutoWifiOnly(url)
+        }
+        if (changes.autoTurnedOff.isNotEmpty()) {
+            promoteCapHeld()
+            runBacklogPrefetch()
+        }
         return toAdd.size
     }
 
@@ -800,7 +826,14 @@ class PodcastCheckWorker(
         // re-hit healthy feeds early and burn a failing
         // feed's streak faster than its backoff allows.
         // Manual Check now still checks all, on the tap.
-        runCatching { PodcastSubscriptionManager.checkDueNow() }
+        try {
+            PodcastSubscriptionManager.checkDueNow()
+        } catch (e: CancellationException) {
+            // v4.40: worker cancellation propagates.
+            throw e
+        } catch (_: Exception) {
+            // Recorded per subscription already.
+        }
         return Result.success()
     }
 }
