@@ -408,6 +408,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                         gateOverrideAtMs =
                             pending.gateOverrideAtMs,
                         wifiOnly = pending.wifiOnly,
+                        aiOrigin = pending.aiOrigin,
+                        manualAsk = pending.manualAsk,
                     )
                     "tiktok" -> tiktokAudioEngine.download(
                         pending.url, pending.category,
@@ -416,6 +418,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                         gateOverrideAtMs =
                             pending.gateOverrideAtMs,
                         wifiOnly = pending.wifiOnly,
+                        aiOrigin = pending.aiOrigin,
+                        manualAsk = pending.manualAsk,
                     )
                     // Instagram/web links ride the youtube
                     // owner (v2.97 Wi-Fi hold): route them back
@@ -435,6 +439,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                             gateOverrideAtMs =
                                 pending.gateOverrideAtMs,
                             wifiOnly = pending.wifiOnly,
+                            aiOrigin = pending.aiOrigin,
+                            manualAsk = pending.manualAsk,
                         )
                     } else {
                         downloadEngine.download(
@@ -544,51 +550,17 @@ class MusicApp : Application(), ImageLoaderFactory {
                 // held outside the queue, so mirror them from the
                 // engine states; on restore each engine re-applies
                 // its own gates. Category rides along unchanged.
+                // v4.44: one exact identity source — the
+                // mirror line is the waiting job's own
+                // held line (gate stamp / category /
+                // options / flags), same as a spill.
                 fun waitingJob(
                     owner: String,
                     state: DownloadState,
-                ): DownloadQueueUx.PendingJob? = when (state) {
-                    // v4.42: the mirror stamps WHICH gate
-                    // holds the job, so the scheduler wake
-                    // arms only for a real schedule hold —
-                    // a Wi-Fi/budget/active line no longer
-                    // keeps the wake loop alive.
-                    is DownloadState.QueuedForWifi ->
-                        DownloadQueueUx.PendingJob(
-                            owner, state.url, state.category,
-                            state.options,
-                            heldGate =
-                                DownloadQueueUx.HeldGate.WIFI,
-                            wifiOnly = state.wifiOnly,
-                            aiOrigin = state.aiOrigin,
-                            manualAsk = state.manualAsk,
-                        )
-                    is DownloadState.QueuedForBudget ->
-                        DownloadQueueUx.PendingJob(
-                            owner, state.url, state.category,
-                            state.options,
-                            heldGate =
-                                DownloadQueueUx.HeldGate.BUDGET,
-                            wifiOnly = state.wifiOnly,
-                            aiOrigin = state.aiOrigin,
-                            manualAsk = state.manualAsk,
-                        )
-                    // Scheduler-held jobs (v2.74) persist exactly
-                    // like Wi-Fi/budget-held ones: owner + category
-                    // + url, so restart keeps the same routing and
-                    // restore re-applies the scheduler gate.
-                    is DownloadState.QueuedForSchedule ->
-                        DownloadQueueUx.PendingJob(
-                            owner, state.url, state.category,
-                            state.options,
-                            heldGate =
-                                DownloadQueueUx.HeldGate.SCHEDULE,
-                            wifiOnly = state.wifiOnly,
-                            aiOrigin = state.aiOrigin,
-                            manualAsk = state.manualAsk,
-                        )
-                    else -> null
-                }
+                ): DownloadQueueUx.PendingJob? =
+                    com.offerpk.musicdownloader.download
+                        .WaitingJobs.jobFor(owner, state)
+                        ?.toPendingJob()
                 val current = pending + listOfNotNull(
                     waitingJob("youtube", engineState),
                     waitingJob("tiktok", tiktokState),

@@ -134,9 +134,22 @@ object BatchLinkIntake {
         }
         val truncated = (totalMatches - MAX_LINKS).coerceAtLeast(0)
         val seen = mutableSetOf<String>()
-        val items = matches.map { match ->
+        val items = matches.mapIndexed { index, match ->
             val raw = match.value.trimEnd('.', ',', ';', ':', '!', '?')
-            val item = classify(raw, titleHint(text, match.range), category)
+            // v4.44: hint segmented by neighbouring
+            // link boundaries — a same-line neighbour's
+            // label is not this link's hint.
+            val item = classify(
+                raw,
+                titleHint(
+                    text, match.range,
+                    prevEnd = matches.getOrNull(index - 1)
+                        ?.range?.last?.plus(1),
+                    nextStart = matches.getOrNull(index + 1)
+                        ?.range?.first,
+                ),
+                category,
+            )
             val key = item.normalizedUrl
             if (item.status == BatchLinkStatus.READY && key != null &&
                 !seen.add(key)
@@ -351,16 +364,50 @@ object BatchLinkIntake {
         }
     }
 
-    /** Non-URL text on the link's own line — the category hint. */
-    private fun titleHint(text: String, range: IntRange): String {
+    /**
+     * Category from a batch title hint (v4.44): only
+     * unambiguous Naat/Qawwali evidence routes the
+     * job. Conflicting evidence (both kinds in the
+     * segment) returns null — the real title
+     * classifies later, sections never mix on a
+     * guess. No evidence / Songs evidence also null
+     * (auto), exactly as before. An explicit batch
+     * category is the caller's and never passes here.
+     */
+    fun hintCategory(hint: String): ContentCategory? {
+        if (hint.isBlank()) return null
+        val evidence = com.offerpk.musicdownloader.data
+            .ContentCategoryClassifier.evidenceCategories(hint)
+        return evidence.singleOrNull()
+    }
+
+    /**
+     * Non-URL text on the link's own line, segmented
+     * by neighbouring link boundaries (v4.44): the
+     * segment runs from the previous link's end (or
+     * line start) to the next link's start (or line
+     * end), so "Naat <link1> Qawwali <link2>" gives
+     * link2 only its Qawwali segment, and link1 a
+     * conflicting segment that [hintCategory] refuses
+     * — never the whole line for both.
+     */
+    private fun titleHint(
+        text: String,
+        range: IntRange,
+        prevEnd: Int? = null,
+        nextStart: Int? = null,
+    ): String {
         val lineStart = text.lastIndexOf('\n', range.first)
             .let { if (it < 0) 0 else it + 1 }
         val lineEnd = text.indexOf('\n', range.last)
             .let { if (it < 0) text.length else it }
+        val segStart = maxOf(lineStart, prevEnd ?: lineStart)
+        val segEnd = minOf(lineEnd, nextStart ?: lineEnd)
         // v3.97: a mega single line is windowed around
         // the link before regex work; hint cap is 120.
-        val from = maxOf(lineStart, range.first - 1_000)
-        val to = minOf(lineEnd, range.last + 1_001)
+        val from = maxOf(segStart, range.first - 1_000)
+        val to = minOf(segEnd, range.last + 1_001)
+        if (from >= to) return ""
         return LINK_TOKEN.replace(text.substring(from, to), " ")
             .replace(Regex("\\s+"), " ")
             .trim()

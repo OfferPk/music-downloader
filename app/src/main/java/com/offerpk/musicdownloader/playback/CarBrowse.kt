@@ -345,3 +345,80 @@ fun searchCarSongs(
     limit: Int = CAR_SEARCH_LIMIT,
 ): List<Song> = searchCarSongGroups(songs, query, limit)
     .flatMap { it.songs }
+
+/**
+ * Android Auto browse freshness (v4.44): which browse
+ * nodes to tell the head unit about when the library
+ * changes under it, and what counts as a change.
+ *
+ * Only fields a car list, count or cover can show are in
+ * the fingerprint — play counts, loudness, boost and
+ * other playback bookkeeping changing must not make the
+ * head unit refetch every node mid-drive. The service
+ * debounces, so a download burst or a restore lands as
+ * one notification round, not dozens.
+ */
+object CarBrowseNotifyPolicy {
+
+    /** Quiet period before one notification round fires. */
+    const val DEBOUNCE_MS = 750L
+
+    /** Browse-visible identity of one library row. */
+    data class SongFingerprint(
+        val id: Long,
+        val category: String,
+        val title: String,
+        val uploader: String,
+        val isFavourite: Boolean,
+        val favoritedAt: Long?,
+        val dateAdded: Long,
+        val filePath: String,
+        val durationSec: Long,
+        val thumbnailPath: String?,
+        val customArtworkPath: String?,
+    )
+
+    fun songFingerprints(
+        songs: List<Song>,
+    ): List<SongFingerprint> = songs.map { song ->
+        SongFingerprint(
+            id = song.id,
+            category = song.category,
+            title = song.title,
+            uploader = song.uploader,
+            isFavourite = song.isFavourite,
+            favoritedAt = song.favoritedAt,
+            dateAdded = song.dateAdded,
+            filePath = song.filePath,
+            durationSec = song.durationSec,
+            thumbnailPath = song.thumbnailPath,
+            customArtworkPath = song.customArtworkPath,
+        )
+    }
+
+    /** Browse-visible identity of one custom library. */
+    data class LibraryFingerprint(
+        val id: Long,
+        val name: String,
+        val songCount: Int,
+        val customArtworkPath: String?,
+        val coverPaths: String?,
+    )
+
+    /**
+     * Every node whose children or counts a library change
+     * can move: the root (section counts + library list),
+     * each section node and its All / Recent / Favourites
+     * children, and each custom-library node. Distinct, in
+     * a stable order.
+     */
+    fun nodesToNotify(
+        rootId: String,
+        sectionNodeIds: List<String>,
+        sectionChildNodeIds: List<String>,
+        libraryNodeIds: List<String>,
+    ): List<String> = (
+        listOf(rootId) + sectionNodeIds +
+            sectionChildNodeIds + libraryNodeIds
+        ).distinct()
+}

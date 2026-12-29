@@ -793,6 +793,9 @@ class UpdateViewModel(
             is UpdateState.Installing -> return
             else -> Unit
         }
+        // v4.44: a proceeding check supersedes an
+        // install claim (a refused check must not).
+        invalidateInstallClaim()
         if (manual) _state.value = UpdateState.Checking
         val generation = checkGeneration.incrementAndGet()
         checkJob?.cancel()
@@ -957,6 +960,9 @@ class UpdateViewModel(
             _state.value is UpdateState.ReadyToInstall
         ) return
         if (!downloadStarting.compareAndSet(false, true)) return
+        // v4.44: a proceeding download supersedes an
+        // install claim (a refused one must not).
+        invalidateInstallClaim()
         keptInstallFile = null
         foregroundParkedRelease = null
         lastRelease = release
@@ -2255,37 +2261,59 @@ class UpdateViewModel(
         // Single-flight (v3.57): an install already in
         // flight is never joined by a second launch.
         if (_state.value is UpdateState.Installing) return
-        // v4.28: claim synchronously; a dismiss during
-        // hash validation must stop the launch.
-        val claimGeneration = downloadGeneration.get()
-        val claimedState = _state.value
         // Verification hashes the whole APK — never on the UI thread.
         if (!validating.compareAndSet(false, true)) return
+        // v4.44 claim token: generation + exact state /
+        // file / release. Every publish, delete,
+        // permission step and the installer launch
+        // below rechecks it under the claim lock;
+        // dismiss (Later) invalidates it.
+        val claimedState = _state.value
+        val claimedRelease = lastRelease
+        val claim = newInstallClaim(claimedState, file)
+        val versionName = when (claimedState) {
+            is UpdateState.ReadyToInstall ->
+                claimedState.versionName
+            is UpdateState.NeedsPermission ->
+                claimedState.versionName
+            else -> claimedRelease?.versionName.orEmpty()
+        }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val context = getApplication<Application>()
-                val versionName = when (val s = _state.value) {
-                    is UpdateState.ReadyToInstall -> s.versionName
-                    is UpdateState.NeedsPermission -> s.versionName
-                    is UpdateState.Installing -> s.versionName
-                    else -> lastRelease?.versionName.orEmpty()
-                }
                 if (!file.exists()) {
-                    keptInstallFile = null
-                    _state.value = UpdateState.Failed(
-                        text(R.string.err_update_gone),
-                        canRetry = true,
-                    )
+                    publishIfClaimLive(
+                        claim,
+                        UpdateState.Failed(
+                            text(R.string.err_update_gone),
+                            canRetry = true,
+                        ),
+                    ) { keptInstallFile = null }
                     return@launch
                 }
-                val check = validateApk(context, file, lastRelease)
+                // Signing validation unchanged, against
+                // the claimed release exactly.
+                val check = validateApk(
+                    context, file, claimedRelease,
+                )
                 if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
-                    keptInstallFile = null
-                    file.delete()
-                    _state.value = UpdateState.Failed(
-                        check.verdict.message.resolve(context),
-                        canRetry = true,
-                    )
+                    // Delete only while the claim lives:
+                    // after Later the kept APK stays.
+                    publishIfClaimLive(
+                        claim,
+                        UpdateState.Failed(
+                            check.verdict.message
+                                .resolve(context),
+                            canRetry = true,
+                        ),
+                    ) {
+                        keptInstallFile = null
+                        if (InstallClaimPolicy
+                                .fileMatches(claim, file)
+                        ) {
+                            file.delete()
+                        }
+                    }
                     return@launch
                 }
                 if (check.verdict is
@@ -2293,63 +2321,80 @@ class UpdateViewModel(
                 ) {
                     // v4.14: transient verify failure keeps
                     // the kept APK; never install unverified.
-                    keptInstallFile = file
-                    _state.value = UpdateState.Failed(
-                        check.verdict.message.resolve(context),
-                        canRetry = true,
-                    )
+                    publishIfClaimLive(
+                        claim,
+                        UpdateState.Failed(
+                            check.verdict.message
+                                .resolve(context),
+                            canRetry = true,
+                        ),
+                    ) { keptInstallFile = file }
                     return@launch
                 }
                 if (!InstallHotfixPolicy.installSpaceOk(
                         availableBytes(context), file.length(),
                     )
                 ) {
-                    keptInstallFile = file
-                    _state.value = UpdateState.Failed(
-                        context.getString(
-                            R.string.err_update_install_no_space,
-                            UpdateLogic.formatBytes(
-                                file.length(),
+                    publishIfClaimLive(
+                        claim,
+                        UpdateState.Failed(
+                            context.getString(
+                                R.string
+                                    .err_update_install_no_space,
+                                UpdateLogic.formatBytes(
+                                    file.length(),
+                                ),
+                                UpdateLogic.formatBytes(
+                                    availableBytes(context),
+                                ),
                             ),
-                            UpdateLogic.formatBytes(
-                                availableBytes(context),
-                            ),
+                            canRetry = true,
                         ),
-                        canRetry = true,
-                    )
+                    ) { keptInstallFile = file }
                     return@launch
                 }
-                if (!context.packageManager.canRequestPackageInstalls()) {
-                    keptInstallFile = file
-                    _state.value =
-                        UpdateState.NeedsPermission(file, versionName)
+                if (!context.packageManager
+                        .canRequestPackageInstalls()
+                ) {
+                    publishIfClaimLive(
+                        claim,
+                        UpdateState.NeedsPermission(
+                            file, versionName,
+                        ),
+                    ) { keptInstallFile = file }
                     return@launch
                 }
-                if (claimGeneration !=
-                    downloadGeneration.get() ||
-                    (_state.value != claimedState &&
-                        _state.value !is
-                        UpdateState.NeedsPermission)
+                // Commit point: Installing publishes only
+                // while the claim lives. After this, a
+                // dismiss only hides the dialog (the
+                // installer launch below is committed).
+                val installing = UpdateState.Installing(
+                    file, versionName,
+                )
+                if (!publishIfClaimLive(claim, installing) {
+                        keptInstallFile = file
+                    }
                 ) {
                     return@launch
                 }
-                keptInstallFile = file
-                _state.value = UpdateState.Installing(
-                    file, versionName,
-                )
                 try {
                     // Default: v3.50-proven ACTION_VIEW
                     // route; session only as fallback.
                     installDefaultRoute(context, file, versionName)
                 } catch (_: Exception) {
-                    settings.clearInstallAttempt()
-                    keptInstallFile = file
-                    _state.value = UpdateState.Failed(
-                        text(
-                            R.string.err_update_installer_failed,
+                    publishIfState(
+                        installing,
+                        UpdateState.Failed(
+                            text(
+                                R.string
+                                    .err_update_installer_failed,
+                            ),
+                            canRetry = true,
                         ),
-                        canRetry = true,
-                    )
+                    ) {
+                        settings.clearInstallAttempt()
+                        keptInstallFile = file
+                    }
                 }
             } finally {
                 validating.set(false)
@@ -2672,6 +2717,78 @@ class UpdateViewModel(
     /** True while an install-time verification is running (double-tap guard). */
     private val validating = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    // v4.44 install-claim token: generation + exact
+    // state/file/release, rechecked under this lock
+    // before every publish/delete/permission/installer
+    // launch. Dismiss (Later) invalidates it, so a
+    // validation finishing after Later acts on
+    // nothing — no dialog pop-back, no kept-APK
+    // delete, no installer launch.
+    private val installClaimGeneration =
+        java.util.concurrent.atomic.AtomicLong(0L)
+    private val installClaimLock = Any()
+
+    private fun newInstallClaim(
+        state: UpdateState,
+        file: File,
+    ): InstallClaimPolicy.Claim = synchronized(installClaimLock) {
+        InstallClaimPolicy.claim(
+            installClaimGeneration.incrementAndGet(),
+            state, file, lastRelease,
+        )
+    }
+
+    private fun invalidateInstallClaim() {
+        synchronized(installClaimLock) {
+            installClaimGeneration.incrementAndGet()
+        }
+    }
+
+    /**
+     * Publish [next] only while [claim] is still live
+     * (checked + written under the claim lock, so a
+     * dismiss in the race window wins). [beforePublish]
+     * runs inside the same locked step (kept-file
+     * bookkeeping / the Bad-verdict delete).
+     */
+    private fun publishIfClaimLive(
+        claim: InstallClaimPolicy.Claim,
+        next: UpdateState,
+        beforePublish: () -> Unit = {},
+    ): Boolean = synchronized(installClaimLock) {
+        if (!InstallClaimPolicy.isLive(
+                claim, installClaimGeneration.get(),
+                _state.value, lastRelease,
+            )
+        ) {
+            false
+        } else {
+            beforePublish()
+            _state.value = next
+            true
+        }
+    }
+
+    /**
+     * Post-commit publish: after Installing is
+     * committed the claim state no longer matches, so
+     * a launch-failure Failed may publish only over
+     * that exact Installing state.
+     */
+    private fun publishIfState(
+        expected: UpdateState,
+        next: UpdateState,
+        beforePublish: () -> Unit = {},
+    ): Boolean = synchronized(installClaimLock) {
+        if (_state.value != expected) {
+            false
+        } else {
+            beforePublish()
+            _state.value = next
+            true
+        }
+    }
+
     /**
      * Called every time the app comes back to the foreground
      * (MainActivity observes ON_RESUME). This is the fix for the stuck
@@ -2703,53 +2820,121 @@ class UpdateViewModel(
         val context = getApplication<Application>()
         if (!context.packageManager.canRequestPackageInstalls()) return
         if (!validating.compareAndSet(false, true)) return
+        // v4.44: settings-return gets the same claim
+        // token + space check as installUpdate. A
+        // Later during validation invalidates the
+        // claim: no publish, no delete, no launch.
+        val claimedRelease = lastRelease
+        val claim = newInstallClaim(pending, pending.file)
         // Verification hashes the whole APK — never on the UI thread.
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 if (!pending.file.exists()) {
-                    _state.value = UpdateState.Failed(
-                        text(R.string.err_update_gone),
-                        canRetry = true,
-                    )
+                    publishIfClaimLive(
+                        claim,
+                        UpdateState.Failed(
+                            text(R.string.err_update_gone),
+                            canRetry = true,
+                        ),
+                    ) { keptInstallFile = null }
                     return@launch
                 }
-                val check = validateApk(context, pending.file, lastRelease)
+                val check = validateApk(
+                    context, pending.file, claimedRelease,
+                )
                 if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
-                    pending.file.delete()
-                    _state.value = UpdateState.Failed(
-                        check.verdict.message.resolve(context),
-                        canRetry = true,
-                    )
+                    publishIfClaimLive(
+                        claim,
+                        UpdateState.Failed(
+                            check.verdict.message
+                                .resolve(context),
+                            canRetry = true,
+                        ),
+                    ) {
+                        keptInstallFile = null
+                        if (InstallClaimPolicy.fileMatches(
+                                claim, pending.file,
+                            )
+                        ) {
+                            pending.file.delete()
+                        }
+                    }
                     return@launch
                 }
                 if (check.verdict is
                     UpdateLogic.ApkVerdict.Unverifiable
                 ) {
-                    keptInstallFile = pending.file
-                    _state.value = UpdateState.Failed(
-                        check.verdict.message.resolve(context),
-                        canRetry = true,
-                    )
+                    publishIfClaimLive(
+                        claim,
+                        UpdateState.Failed(
+                            check.verdict.message
+                                .resolve(context),
+                            canRetry = true,
+                        ),
+                    ) { keptInstallFile = pending.file }
                     return@launch
                 }
-                _state.value = UpdateState.Installing(
+                // v4.44 space check (was missing here):
+                // same floor as installUpdate.
+                if (!InstallHotfixPolicy.installSpaceOk(
+                        availableBytes(context),
+                        pending.file.length(),
+                    )
+                ) {
+                    publishIfClaimLive(
+                        claim,
+                        UpdateState.Failed(
+                            context.getString(
+                                R.string
+                                    .err_update_install_no_space,
+                                UpdateLogic.formatBytes(
+                                    pending.file.length(),
+                                ),
+                                UpdateLogic.formatBytes(
+                                    availableBytes(context),
+                                ),
+                            ),
+                            canRetry = true,
+                        ),
+                    ) { keptInstallFile = pending.file }
+                    return@launch
+                }
+                // Permission re-read live at commit: if it
+                // was revoked during validation, stay in
+                // NeedsPermission, launch nothing.
+                if (!context.packageManager
+                        .canRequestPackageInstalls()
+                ) {
+                    return@launch
+                }
+                val installing = UpdateState.Installing(
                     pending.file, pending.versionName,
                 )
+                if (!publishIfClaimLive(claim, installing) {
+                        keptInstallFile = pending.file
+                    }
+                ) {
+                    return@launch
+                }
                 try {
-                    keptInstallFile = pending.file
                     installDefaultRoute(
                         context, pending.file,
                         pending.versionName,
                     )
                 } catch (_: Exception) {
-                    settings.clearInstallAttempt()
-                    keptInstallFile = pending.file
-                    _state.value = UpdateState.Failed(
-                        text(
-                            R.string.err_update_installer_failed,
+                    publishIfState(
+                        installing,
+                        UpdateState.Failed(
+                            text(
+                                R.string
+                                    .err_update_installer_failed,
+                            ),
+                            canRetry = true,
                         ),
-                        canRetry = true,
-                    )
+                    ) {
+                        settings.clearInstallAttempt()
+                        keptInstallFile = pending.file
+                    }
                 }
             } finally {
                 validating.set(false)
@@ -2878,34 +3063,41 @@ class UpdateViewModel(
      * until the next download replaces it, and re-validated before use.
      */
     fun dismiss() {
-        if (_state.value is UpdateState.Installing) {
-            // Android's confirmation/result is still coming;
-            // hiding must not pretend the install is over.
-            _downloadDialogHidden.value = true
-        } else if (_state.value is UpdateState.Downloading) {
-            _downloadDialogHidden.value = true
-        } else {
-            // v4.20: dismissing Checking cancels its result;
-            // the dialog must not pop back on its own.
-            // v4.30: and cancels the job itself; the
-            // overall deadline bounds the blocking read.
-            if (_state.value is UpdateState.Checking) {
-                checkGeneration.incrementAndGet()
-                checkJob?.cancel()
-                checkJob = null
+        // v4.44: Later invalidates any install claim
+        // atomically with the state write — a
+        // validation finishing after this publishes
+        // nothing, deletes nothing, launches nothing.
+        synchronized(installClaimLock) {
+            installClaimGeneration.incrementAndGet()
+            if (_state.value is UpdateState.Installing) {
+                // Android's confirmation/result is still coming;
+                // hiding must not pretend the install is over.
+                _downloadDialogHidden.value = true
+            } else if (_state.value is UpdateState.Downloading) {
+                _downloadDialogHidden.value = true
+            } else {
+                // v4.20: dismissing Checking cancels its result;
+                // the dialog must not pop back on its own.
+                // v4.30: and cancels the job itself; the
+                // overall deadline bounds the blocking read.
+                if (_state.value is UpdateState.Checking) {
+                    checkGeneration.incrementAndGet()
+                    checkJob?.cancel()
+                    checkJob = null
+                }
+                // "Later" also drops a foreground park: the
+                // parked transfer must not resume itself
+                // after the user said not now (v4.38). The
+                // kept .part stays for a manual Download.
+                foregroundParkedRelease = null
+                // v4.41: "Later" also unregisters the
+                // gate wake — a network change must not
+                // auto-start a transfer the user just
+                // put off (the kept .part/pending stay
+                // for a manual Download / next launch).
+                unregisterGateWake()
+                _state.value = UpdateState.Idle
             }
-            // "Later" also drops a foreground park: the
-            // parked transfer must not resume itself
-            // after the user said not now (v4.38). The
-            // kept .part stays for a manual Download.
-            foregroundParkedRelease = null
-            // v4.41: "Later" also unregisters the
-            // gate wake — a network change must not
-            // auto-start a transfer the user just
-            // put off (the kept .part/pending stay
-            // for a manual Download / next launch).
-            unregisterGateWake()
-            _state.value = UpdateState.Idle
         }
     }
 

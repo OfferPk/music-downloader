@@ -111,8 +111,9 @@ class AsalGapsV442SliceATest {
                 options = "opt",
             ),
         )
-        // Busy owner: even the same pair overflows.
-        assertFalse(
+        // Busy owner, same pair: v4.44 claim merges
+        // stricter flags instead of overflowing.
+        assertTrue(
             WaitingSlot.claim(
                 flow,
                 wifi(
@@ -262,8 +263,9 @@ class AsalGapsV442SliceATest {
                 assertTrue(name, src.contains("GateWaitingDialog("))
                 assertTrue(
                     name,
+                    // v4.44: exact job, not unnamed cancel.
                     src.contains(
-                        "onCancelWaiting = { viewModel.cancelWaiting() }",
+                        "viewModel.cancelWaiting(job)",
                     ),
                 )
                 // No gate dialog dismiss cancels any more.
@@ -340,10 +342,10 @@ class AsalGapsV442SliceATest {
         assertFalse(
             worker.contains("pendingDownloads.isNotBlank()"),
         )
-        val app = source("MusicApp.kt")
-        assertTrue(app.contains("HeldGate.SCHEDULE"))
-        assertTrue(app.contains("HeldGate.WIFI"))
-        assertTrue(app.contains("HeldGate.BUDGET"))
+        val engine = source("download/DownloadEngine.kt")
+        assertTrue(engine.contains("HeldGate.SCHEDULE"))
+        assertTrue(engine.contains("HeldGate.WIFI"))
+        assertTrue(engine.contains("HeldGate.BUDGET"))
     }
 
     // ---- Enh 2: one sensitive-link policy ----

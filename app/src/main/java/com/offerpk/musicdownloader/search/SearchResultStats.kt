@@ -84,29 +84,48 @@ object SearchResultStats {
     }
 
     /**
-     * Fold fetched [stats] into [results] by video id, then
-     * re-sort by views: a fresher view count can move a song
-     * up, and a count that only arrives now lifts its song
-     * out of the unknown tail. A null in [stats] never erases
-     * a number already known.
+     * Fold fetched [stats] into [results] by video id, in
+     * place (v4.44): the order the user first saw is frozen,
+     * so a stats batch filling in likes/dates/views never
+     * moves a row under their thumb. Re-sorting happens
+     * only on a new search or a sort-chip tap, where the
+     * user asked for a new order. A null in [stats] never
+     * erases a number already known.
      */
     fun merge(
         results: List<SearchResult>,
         stats: Map<String, VideoStats>,
     ): List<SearchResult> {
         if (stats.isEmpty()) return results
-        return sortedByViews(
-            results.map { result ->
-                val fetched = stats[result.videoId]
-                    ?: return@map result
-                result.copy(
-                    viewCount = fetched.viewCount ?: result.viewCount,
-                    likeCount = fetched.likeCount ?: result.likeCount,
-                    uploadDateMs = fetched.uploadDateMs
-                        ?: result.uploadDateMs,
-                )
-            },
-        )
+        return results.map { result ->
+            val fetched = stats[result.videoId]
+                ?: return@map result
+            result.copy(
+                viewCount = fetched.viewCount ?: result.viewCount,
+                likeCount = fetched.likeCount ?: result.likeCount,
+                uploadDateMs = fetched.uploadDateMs
+                    ?: result.uploadDateMs,
+            )
+        }
+    }
+
+    /**
+     * The frozen first-paint order applied to fresh result
+     * objects (v4.44): rows keep the places [frozenIds]
+     * gave them while their numbers update. Only used
+     * when the membership is unchanged; a different set
+     * of ids is a different list and returns null so the
+     * caller sorts it as new.
+     */
+    fun applyFrozenOrder(
+        frozenIds: List<String>,
+        results: List<SearchResult>,
+    ): List<SearchResult>? {
+        if (frozenIds.size != results.size) return null
+        val byId = results.associateBy { it.videoId }
+        if (byId.size != results.size) return null
+        if (frozenIds.any { it !in byId }) return null
+        return frozenIds.map { byId.getValue(it) }
     }
 
     /**

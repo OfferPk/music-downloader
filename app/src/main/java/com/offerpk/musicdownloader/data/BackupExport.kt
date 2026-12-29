@@ -408,19 +408,45 @@ fun parseBackupSongKey(key: String): Pair<String, String>? {
 }
 
 /**
+ * Ids whose playlist key is present but carries an
+ * unknown section (v4.44): the key exists, so the
+ * member is NOT a legacy ids-only member and must
+ * never claim any copy on the phone. Only a member
+ * with no key at all is legacy.
+ */
+fun backupLibraryUnknownKeyIds(
+    songKeys: List<String>,
+): Set<String> = songKeys.mapNotNull { key ->
+    if (parseBackupSongKey(key) != null) {
+        null
+    } else {
+        key.substringAfter(':', "")
+            .takeIf { it.isNotBlank() }
+    }
+}.toSet()
+
+/**
  * Library members (v4.24): category-exact keys plus any
  * legacy ids-only member not already represented by a
  * key. One duplicate copy carrying keys must not make
- * the other copy's ids-only members vanish.
+ * the other copy's ids-only members vanish. A member
+ * whose key is present-but-unknown (v4.44) is dropped,
+ * never read as legacy: legacy is only a truly absent
+ * key.
  */
 fun backupLibraryMemberKeys(
     library: BackupLibrary,
 ): List<String> {
-    val keyedIds = library.songKeys.mapNotNull {
+    val validKeys = library.songKeys.filter {
+        parseBackupSongKey(it) != null
+    }
+    val keyedIds = validKeys.mapNotNull {
         parseBackupSongKey(it)?.second
     }.toSet()
-    return library.songKeys + library.songVideoIds
-        .filter { it !in keyedIds }
+    val unknownKeyIds =
+        backupLibraryUnknownKeyIds(library.songKeys)
+    return validKeys + library.songVideoIds
+        .filter { it !in keyedIds && it !in unknownKeyIds }
         .map { ":$it" }
 }
 
@@ -578,37 +604,27 @@ fun podcastSubscriptionsOverflow(
  * Which backup subscriptions are genuinely new on this phone:
  * canonicalised, de-duplicated, capped, and never one the phone
  * already has — import adds, it never overwrites or removes.
- * Pure, so the rule is unit-tested.
+ * Duplicates of a NEW show merge most-restrictive first
+ * (v4.44: auto AND, Wi-Fi OR, through the same
+ * [restrictiveBackupByUrl] the existing-show merge uses),
+ * so a loose first row can never win over a restrictive
+ * duplicate; order is first appearance, and the cap
+ * applies after the merge. Preview, summary and owner
+ * all read this one list. Pure, so the rule is tested.
  */
 fun podcastSubscriptionsToAdd(
     existingUrls: Set<String>,
     backup: List<BackupPodcastSubscription>,
-): List<BackupPodcastSubscription> {
-    val seen = existingUrls.toMutableSet()
-    return backup.asSequence().mapNotNull { sub ->
-        // Strict sanitizer (v3.73): control/NUL characters
-        // or an overlong URL in a hand-edited backup row
-        // reject that row outright — a real channel/playlist
-        // URL never carries them, and canonicalising around
-        // embedded junk could bless a different feed.
-        if (sub.url.length > 2048 ||
-            sub.url.any { it.code < 32 || it.code == 127 }
-        ) {
-            return@mapNotNull null
+): List<BackupPodcastSubscription> =
+    restrictiveBackupByUrl(backup).values
+        .filter { it.url !in existingUrls }
+        .map {
+            it.copy(addedAtMs = it.addedAtMs.coerceAtLeast(0L))
         }
-        val url = com.offerpk.musicdownloader.download
-            .PodcastSubscriptionPlanner
-            .normalizeSubscriptionUrl(sub.url) ?: return@mapNotNull null
-        if (!seen.add(url)) return@mapNotNull null
-        sub.copy(
-            url = url,
-            addedAtMs = sub.addedAtMs.coerceAtLeast(0L),
+        .take(
+            (MAX_BACKUP_PODCAST_SUBSCRIPTIONS -
+                existingUrls.size).coerceAtLeast(0),
         )
-    }.take(
-        (MAX_BACKUP_PODCAST_SUBSCRIPTIONS - existingUrls.size)
-            .coerceAtLeast(0),
-    ).toList()
-}
 
 /**
  * Backup rows by canonical URL for the restrictive merge
@@ -640,6 +656,12 @@ fun restrictiveBackupByUrl(
                     sub.autoDownload,
                 autoWifiOnly = prev.autoWifiOnly ||
                     sub.autoWifiOnly,
+                // Earliest real add time wins (v4.44):
+                // a duplicate row with 0 must not erase
+                // the show's actual added-at.
+                addedAtMs = listOf(
+                    prev.addedAtMs, sub.addedAtMs,
+                ).filter { it > 0L }.minOrNull() ?: 0L,
             )
         }
     }
@@ -986,6 +1008,33 @@ data class ImportResult(
      * the manager, so undo survives closing the summary.
      */
     val undoJournal: RestoreUndoJournal? = null,
+    /**
+     * Whether [undoJournal] really landed on disk
+     * (v4.44). False when the journal write (or the
+     * clear of the previous journal for a no-change
+     * restore) failed: the summary must say the undo
+     * was not saved, and whatever older journal is
+     * still on disk must never be presented as this
+     * restore's undo. The in-memory [undoJournal]
+     * itself stays usable from the summary.
+     */
+    val undoJournalPersisted: Boolean = true,
+) {
+    /** Summary must disclose a journal that did not land. */
+    val undoJournalNotSaved: Boolean
+        get() = !undoJournalPersisted
+}
+
+/**
+ * One journal persist attempt's truth (v4.44): the
+ * journal assembled for this restore and whether it
+ * really landed (or, for a no-change restore, whether
+ * the previous journal really cleared). A failed
+ * write never masquerades as a saved undo.
+ */
+data class UndoJournalPersistOutcome(
+    val journal: RestoreUndoJournal?,
+    val persisted: Boolean,
 )
 
 /**
@@ -1708,7 +1757,10 @@ object BackupPrivacyMerge {
  * count merged) and every field clamped to exactly what
  * [BackupFormat.parse] accepts, so the round-trip verifier
  * still proves the file restores. Nothing is invented:
- * unknown category becomes absent (legacy), never Songs.
+ * a present-but-unknown category song is dropped and
+ * counted (v4.44), never rewritten as absent (legacy)
+ * and never as Songs — absent is only a backup that
+ * truly predates categories.
  */
 object BackupExportSnapshot {
 
@@ -1733,6 +1785,19 @@ object BackupExportSnapshot {
             song.videoId, BackupImportPolicy.MAX_ID_CHARS,
         )
         if (videoId.isEmpty()) return null
+        // Present-but-unknown section (v4.44): drop the
+        // row. Rewriting it to null made the exported
+        // file read as a legacy pre-category backup,
+        // whose rows claim any copy on import — a
+        // section mix. Null stays legacy only when the
+        // row truly carried no category.
+        if (song.category != null &&
+            ContentCategory.parseStrict(
+                song.category.trim(),
+            ) == null
+        ) {
+            return null
+        }
         val durationSec = song.durationSec
             .coerceIn(0L, 7L * 24 * 3600)
         val durationMs = durationSec * 1000L
@@ -2020,26 +2085,47 @@ object BackupExportSnapshot {
         }
         val librariesByName =
             LinkedHashMap<String, BackupLibrary>()
+        // Present-but-unknown member keys per playlist
+        // (v4.44): those ids are stripped from the
+        // legacy ids list too, across duplicate-copy
+        // merges, so they can never claim any copy.
+        // An id with a valid key in any copy stays.
+        val unknownKeyIdsByName =
+            mutableMapOf<String, MutableSet<String>>()
         for (raw in data.libraries) {
             val name = clean(
                 raw.name, BackupImportPolicy.MAX_NAME_CHARS,
             )
             if (name.isEmpty()) continue
+            val cleanedKeys = raw.songKeys.map {
+                clean(
+                    it,
+                    BackupImportPolicy.MAX_ID_CHARS + 16,
+                )
+            }
+            unknownKeyIdsByName
+                .getOrPut(name.lowercase()) { mutableSetOf() }
+                .addAll(
+                    backupLibraryUnknownKeyIds(cleanedKeys),
+                )
+            val keys = cleanedKeys
+                .filter { parseBackupSongKey(it) != null }
+                .distinct()
+                .take(BackupImportPolicy.MAX_IDS_PER_LIBRARY)
+            val keyedIds = keys.mapNotNull {
+                parseBackupSongKey(it)?.second
+            }.toSet()
+            val unknownIds =
+                unknownKeyIdsByName[name.lowercase()]
+                    .orEmpty()
             val ids = raw.songVideoIds
                 .map {
                     clean(it, BackupImportPolicy.MAX_ID_CHARS)
                 }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .take(BackupImportPolicy.MAX_IDS_PER_LIBRARY)
-            val keys = raw.songKeys
-                .map {
-                    clean(
-                        it,
-                        BackupImportPolicy.MAX_ID_CHARS + 16,
-                    )
+                .filter {
+                    it.isNotEmpty() &&
+                        (it !in unknownIds || it in keyedIds)
                 }
-                .filter { parseBackupSongKey(it) != null }
                 .distinct()
                 .take(BackupImportPolicy.MAX_IDS_PER_LIBRARY)
             val library = BackupLibrary(
@@ -2079,13 +2165,57 @@ object BackupExportSnapshot {
             .take(BackupImportPolicy.MAX_SONGS)
         val outLibraries = librariesByName.values.toList()
             .take(BackupImportPolicy.MAX_LIBRARIES)
+            .map { library ->
+                // A duplicate copy's unknown key (v4.44)
+                // also strips the ids-only copy's legacy
+                // claim for that member.
+                val unknownIds = unknownKeyIdsByName[
+                    library.name.lowercase(),
+                ].orEmpty()
+                if (unknownIds.isEmpty()) {
+                    library
+                } else {
+                    val keyedIds = library.songKeys
+                        .mapNotNull {
+                            parseBackupSongKey(it)?.second
+                        }.toSet()
+                    library.copy(
+                        songVideoIds = library.songVideoIds
+                            .filter {
+                                it !in unknownIds ||
+                                    it in keyedIds
+                            },
+                    )
+                }
+            }
         // Duplicate counts (v4.24): valid input rows
         // minus merged output rows. Bookmarks over cap:
         // merged marks kept at cap while input carried
         // more distinct-window marks than the cap.
+        // Present-but-unknown rows dropped + counted
+        // (v4.44), never merged into the duplicate
+        // count and never rewritten as legacy-absent.
+        fun hasUnknownCategory(song: BackupSong): Boolean =
+            song.category != null &&
+                ContentCategory.parseStrict(
+                    song.category.trim(),
+                ) == null
+        val droppedUnknownSongs = data.songs.count {
+            clean(it.videoId, BackupImportPolicy.MAX_ID_CHARS)
+                .isNotEmpty() && hasUnknownCategory(it)
+        }
+        val droppedUnknownBookmarks = data.songs
+            .filter { !hasUnknownCategory(it) }
+            .sumOf { song ->
+                song.bookmarks.count { mark ->
+                    ContentCategory.parseStrict(
+                        mark.category.trim(),
+                    ) == null
+                }
+            }
         val validSongRows = data.songs.count {
             clean(it.videoId, BackupImportPolicy.MAX_ID_CHARS)
-                .isNotEmpty()
+                .isNotEmpty() && !hasUnknownCategory(it)
         }
         val validLibraryRows = data.libraries.count {
             clean(it.name, BackupImportPolicy.MAX_NAME_CHARS)
@@ -2116,10 +2246,15 @@ object BackupExportSnapshot {
             ),
             songs = outSongs,
             libraries = outLibraries,
+            // Duplicate subscriptions merge restrictive
+            // (v4.44), never first-row-wins.
             podcastSubscriptions = data.podcastSubscriptions
-                ?.distinctBy { it.url },
-            droppedUnknownCategorySongs = 0,
-            droppedUnknownCategoryBookmarks = 0,
+                ?.let {
+                    restrictiveBackupByUrl(it).values.toList()
+                },
+            droppedUnknownCategorySongs = droppedUnknownSongs,
+            droppedUnknownCategoryBookmarks =
+                droppedUnknownBookmarks,
             duplicateSongRowsMerged =
                 (validSongRows - outSongs.size)
                     .coerceAtLeast(0),
@@ -2518,12 +2653,26 @@ object BackupExportVerifier {
         fun canonicalSubs(
             subs: List<BackupPodcastSubscription>?,
         ): Map<String, BackupPodcastSubscription>? =
-            subs?.associateBy { it.url }?.mapValues {
-                it.value.copy(
-                    addedAtMs = it.value.addedAtMs
-                        .coerceAtLeast(0L),
-                )
-            }
+            // Duplicates canonicalise through the same
+            // restrictive merge as export/import
+            // (v4.44), never last-row-wins.
+            subs?.let { rows ->
+                // Rows the restrictive merge cannot
+                // normalise still compare by raw URL, so
+                // a toggle loss on them is caught too.
+                val merged = restrictiveBackupByUrl(rows)
+                merged + rows.filter {
+                    com.offerpk.musicdownloader.download
+                        .PodcastSubscriptionPlanner
+                        .normalizeSubscriptionUrl(it.url) ==
+                        null
+                }.associateBy { it.url }
+            }?.mapValues {
+                    it.value.copy(
+                        addedAtMs = it.value.addedAtMs
+                            .coerceAtLeast(0L),
+                    )
+                }
         val expectedSubs = canonicalSubs(
             expected.podcastSubscriptions,
         )
@@ -3303,6 +3452,7 @@ object BackupFormat {
             val keysArray = obj.optJSONArray(KEY_SONG_KEYS)
                 ?: JSONArray()
             val keys = mutableListOf<String>()
+            val rawKeys = mutableListOf<String>()
             val seenKeys = mutableSetOf<String>()
             for (j in 0 until minOf(
                 keysArray.length(),
@@ -3312,15 +3462,26 @@ object BackupFormat {
                     keysArray.opt(j),
                     BackupImportPolicy.MAX_ID_CHARS + 16,
                 )
+                rawKeys += key
                 if (parseBackupSongKey(key) != null &&
                     seenKeys.add(key)
                 ) {
                     keys += key
                 }
             }
+            // Present-but-unknown member key (v4.44):
+            // strip its legacy id too — only a truly
+            // absent key reads as legacy ids-only.
+            val unknownKeyIds =
+                backupLibraryUnknownKeyIds(rawKeys)
+            val keyedIds = keys.mapNotNull {
+                parseBackupSongKey(it)?.second
+            }.toSet()
             libraries += BackupLibrary(
                 name = name,
-                songVideoIds = ids,
+                songVideoIds = ids.filter {
+                    it !in unknownKeyIds || it in keyedIds
+                },
                 songKeys = keys,
                 customArtworkFileName = CustomArtwork.sanitizedBackupFileName(
                     obj.optString(KEY_CUSTOM_ARTWORK_FILE),
@@ -3813,6 +3974,19 @@ object BackupFormat {
 }
 
 /**
+ * One export's document plus what was honestly left
+ * out of it (v4.44): present-but-unknown section
+ * songs/bookmarks are dropped and counted, never
+ * carried as legacy-absent. Counts only — no title,
+ * id or section name rides along.
+ */
+data class BackupExportResult(
+    val json: String,
+    val droppedUnknownCategorySongs: Int = 0,
+    val droppedUnknownCategoryBookmarks: Int = 0,
+)
+
+/**
  * Reads/writes backups against the real repositories. The UI only has to
  * hand [exportJson]'s result to a file/share sheet and feed a picked
  * file's text to [importJson], then show the [ImportResult].
@@ -3925,9 +4099,19 @@ class BackupManager(
 
     /** Builds the backup JSON for everything currently in the database. */
     suspend fun exportJson(): String =
+        exportJsonWithResult().json
+
+    /**
+     * Export plus the honest dropped counts (v4.44):
+     * present-but-unknown section rows are left out
+     * of the file and counted here so the caller can
+     * say so, instead of the file silently carrying
+     * them as legacy-absent.
+     */
+    suspend fun exportJsonWithResult(): BackupExportResult =
         operationMutex.withLock { exportJsonLocked() }
 
-    private suspend fun exportJsonLocked(): String {
+    private suspend fun exportJsonLocked(): BackupExportResult {
         val lyricsBySongId = lyricsRepository?.all()
             ?.associateBy { it.songId } ?: emptyMap()
         val bookmarksBySongId = bookmarkRepository?.all()
@@ -4062,7 +4246,13 @@ class BackupManager(
         )
         val json = BackupFormat.toJson(data)
         verifyExport(json, data)
-        return json
+        return BackupExportResult(
+            json = json,
+            droppedUnknownCategorySongs =
+                data.droppedUnknownCategorySongs,
+            droppedUnknownCategoryBookmarks =
+                data.droppedUnknownCategoryBookmarks,
+        )
     }
 
     /**
@@ -4277,7 +4467,19 @@ class BackupManager(
      * [password] and wipes it after the call.
      */
     suspend fun exportEncryptedJson(password: CharArray): String =
-        EncryptedBackupCrypto.encrypt(exportJson(), password)
+        exportEncryptedJsonWithResult(password).json
+
+    /** Encrypted export with the same dropped counts. */
+    suspend fun exportEncryptedJsonWithResult(
+        password: CharArray,
+    ): BackupExportResult {
+        val result = exportJsonWithResult()
+        return result.copy(
+            json = EncryptedBackupCrypto.encrypt(
+                result.json, password,
+            ),
+        )
+    }
 
     /**
      * Decrypts an encrypted envelope and merges it exactly like
@@ -4810,7 +5012,7 @@ class BackupManager(
         suspend fun persistJournal(
             clearMarker: Boolean,
             replaceEmpty: Boolean,
-        ): RestoreUndoJournal? {
+        ): UndoJournalPersistOutcome {
             val journalSongs = mutableListOf<SongUndoEntry>()
             journalBefore.forEach { (songId, before) ->
                 val now = songRepository.getSongById(songId)
@@ -4858,25 +5060,43 @@ class BackupManager(
                     journalStore?.clearInProgress()
                     journalStore?.completeRestoreSnapshot()
                 }
-                return null
+                return UndoJournalPersistOutcome(
+                    journal = null, persisted = true,
+                )
             }
+            // Persist truth (v4.44): the outcome says
+            // whether the journal (or the previous
+            // journal's clear) really landed. The
+            // marker clears only on a landed write;
+            // on failure it stays, and the summary
+            // discloses that this restore's undo was
+            // not saved instead of presenting the
+            // older on-disk journal as this restore's.
             val store = journalStore
-            if (store != null) {
-                if (store.writeJournal(journal)) {
-                    if (clearMarker) {
-                        store.clearInProgress()
-                        store.completeRestoreSnapshot()
-                    }
+            val persisted = if (store != null) {
+                val landed = store.writeJournal(journal)
+                if (landed && clearMarker) {
+                    store.clearInProgress()
+                    store.completeRestoreSnapshot()
                 }
+                landed
+            } else if (settings != null) {
+                val written = if (journal != null) {
+                    RestoreUndoJournalCodec.encode(journal)
+                } else {
+                    ""
+                }
+                settings.restoreUndoJournalRaw = written
+                settings.restoreUndoJournalRaw == written
             } else {
-                settings?.restoreUndoJournalRaw =
-                    if (journal != null) {
-                        RestoreUndoJournalCodec.encode(journal)
-                    } else {
-                        ""
-                    }
+                // Nowhere to save: a real journal is
+                // not persisted; an empty replace has
+                // nothing anywhere to clear.
+                journal == null
             }
-            return journal
+            return UndoJournalPersistOutcome(
+                journal = journal, persisted = persisted,
+            )
         }
 
         // Checkpoint (v4.41): journal the landed phases
@@ -4897,7 +5117,7 @@ class BackupManager(
             }
         }
 
-        val journal = try {
+        val journalOutcome = try {
         preResolved.forEach { (backupSong, resolved) ->
             // Re-read the row: an earlier backup row for the
             // same song may already have merged into it.
@@ -5394,7 +5614,9 @@ class BackupManager(
             metadataRestored = metadataRestored,
             bookmarksRestored = bookmarksRestored,
             bookmarksForMissingSongs = bookmarksForMissingSongs,
-            undoJournal = journal,
+            undoJournal = journalOutcome.journal,
+            undoJournalPersisted =
+                journalOutcome.persisted,
         )
     }
 

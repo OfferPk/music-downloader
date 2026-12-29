@@ -53,12 +53,25 @@ internal object LibrarySearchText {
     /**
      * The one folding pass behind [normalize] and
      * [normalizeWithMap], so the two can never drift.
-     * Decomposition runs per original character (not over
-     * the whole string) so every folded character knows
-     * its source index; both sides of a match fold the
-     * same way, so matching behaviour is unchanged.
+     * Decomposition runs per original code point (not
+     * over the whole string) so every folded character
+     * knows its source index; both sides of a match fold
+     * the same way, so matching behaviour is unchanged.
      * When [indexMap] is given it receives one original
      * index per character of the returned text.
+     *
+     * v4.44: compatibility decomposition (NFKC, then the
+     * canonical split the mark-stripping below needs —
+     * together NFKD) runs before the fold, per code
+     * point, so stylized mathematical letters (𝗗𝗶𝗹,
+     * a surrogate pair each), fullwidth letters and
+     * Arabic presentation forms (ﻧﻌﺖ) fold to the plain
+     * letters a typed query carries, and a plain title
+     * is found by a stylized query too. Every character
+     * a compatibility form expands into (ﬁ -> fi) maps
+     * back to that one source code point, so highlight
+     * spans stay exact and the stored title is never
+     * rewritten.
      */
     private fun fold(
         text: String,
@@ -70,9 +83,12 @@ internal object LibrarySearchText {
             folded.append(ch)
             rawMap.add(sourceIndex)
         }
-        for ((sourceIndex, original) in text.withIndex()) {
+        var sourceIndex = 0
+        while (sourceIndex < text.length) {
+            val codePoint = text.codePointAt(sourceIndex)
             val decomposed = Normalizer.normalize(
-                original.toString(), Normalizer.Form.NFD,
+                String(Character.toChars(codePoint)),
+                Normalizer.Form.NFKD,
             )
             for (ch in decomposed) {
                 when {
@@ -114,6 +130,7 @@ internal object LibrarySearchText {
                     else -> emit(' ', sourceIndex)
                 }
             }
+            sourceIndex += Character.charCount(codePoint)
         }
         // Collapse whitespace runs to one space and trim,
         // carrying the source index of the first space of

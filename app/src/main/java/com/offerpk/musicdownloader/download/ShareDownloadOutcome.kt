@@ -212,3 +212,21 @@ object QueueDedupe {
                 it[2] == category && it[3] == options
         }
 }
+
+/**
+ * Share network truth (v4.44): a captive portal or an
+ * unvalidated network is NOT online. The share sheet
+ * used to read only NET_CAPABILITY_INTERNET, so a
+ * hotel/cafe captive page counted as online and the
+ * job submitted as if data could flow (no Wi-Fi-only
+ * hold, instant failure). Online requires INTERNET
+ * + VALIDATED and no captive portal — anything else
+ * takes the honest offline held path.
+ */
+object ShareNetworkPolicy {
+    fun isOnline(
+        hasInternet: Boolean,
+        validated: Boolean,
+        captivePortal: Boolean,
+    ): Boolean = hasInternet && validated && !captivePortal
+}

@@ -24,6 +24,17 @@ import com.offerpk.musicdownloader.data.Song
 const val EXTRA_OPEN_CAR_MODE =
     "com.offerpk.musicdownloader.extra.OPEN_CAR_MODE"
 
+/**
+ * Intent extra (v4.44): open straight into Now Playing.
+ * Sent only by the media session activity (notification /
+ * lock screen tap while a session lives) and by the
+ * home-screen widget body while it shows a live track.
+ * Navigation only — it never starts, stops or switches
+ * playback, and the empty widget never sends it.
+ */
+const val EXTRA_OPEN_NOW_PLAYING =
+    "com.offerpk.musicdownloader.extra.OPEN_NOW_PLAYING"
+
 /** Which list of the selected section the dashboard shows. */
 enum class CarListKind { FAVOURITES, RECENT, ALL }
 

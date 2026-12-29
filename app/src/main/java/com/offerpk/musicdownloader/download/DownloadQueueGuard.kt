@@ -186,7 +186,7 @@ object DownloadQueueGuard {
         !isTerminal(state)
 
     /**
-     * Clear a dismissible state (Done/Error/held/Duplicate) to
+     * Clear a dismissible state (Done/Error/Duplicate) to
      * Idle, but only the exact state observed: if another
      * thread already replaced it — a new download starting, a
      * gate holding a fresh link — that newer state wins and
@@ -199,7 +199,13 @@ object DownloadQueueGuard {
     ): Boolean {
         val current = flow.value
         if (current is DownloadState.Downloading ||
-            current is DownloadState.FetchingInfo
+            current is DownloadState.FetchingInfo ||
+            // v4.44: a gate-waiting job is never cleared
+            // by a dismiss/reset — that silently deleted
+            // the held download (and skipped the held
+            // overflow drain). Only the exact Cancel
+            // (WaitingSlot.cancelJob) ends it.
+            WaitingSlot.isWaiting(current)
         ) {
             return false
         }

@@ -39,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,8 +51,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -160,30 +163,58 @@ fun CarModeScreen(
     // shown or counted, and one-tap Auto-DJ plans only
     // tracks that can really play — same truth as
     // Android Auto. Reference imports stay playable.
-    val songs = remember(songs) {
-        songs.filter { song ->
-            com.offerpk.musicdownloader.data
-                .LibraryImportPlanner
-                .isReferencePath(song.filePath) ||
-                java.io.File(song.filePath).let {
-                    it.isFile && it.length() > 0L
-                }
+    // v4.44: the file checks run on IO, never the main
+    // thread. While a recheck runs, the previous playable
+    // list stays on screen; before the first check lands
+    // the screen says it is checking instead of claiming
+    // an empty library.
+    val librarySongs = songs
+    var playableSongs by remember {
+        mutableStateOf<List<Song>?>(null)
+    }
+    LaunchedEffect(librarySongs) {
+        playableSongs = kotlinx.coroutines.withContext(
+            kotlinx.coroutines.Dispatchers.IO,
+        ) {
+            librarySongs.filter { song ->
+                com.offerpk.musicdownloader.data
+                    .LibraryImportPlanner
+                    .isReferencePath(song.filePath) ||
+                    java.io.File(song.filePath).let {
+                        it.isFile && it.length() > 0L
+                    }
+            }
         }
     }
+    val checkingTracks = playableSongs == null
+    val songs = playableSongs ?: emptyList()
+    // Null until the user picks: the opening section/list
+    // follows the playable library once it lands, exactly
+    // as the synchronous check used to decide it.
     var sectionName by rememberSaveable {
-        mutableStateOf(
-            initialCarState(songs, currentSong?.category).section.name,
-        )
+        mutableStateOf<String?>(null)
     }
     var listKindName by rememberSaveable {
-        mutableStateOf(
-            initialCarState(songs, currentSong?.category).listKind.name,
-        )
+        mutableStateOf<String?>(null)
+    }
+    // Decided once, when the first check lands: a later
+    // library change must not move the dashboard to a
+    // different section under the driver.
+    val initialState = remember(playableSongs != null) {
+        playableSongs?.let {
+            initialCarState(it, currentSong?.category)
+        }
     }
     val state = CarDashboardState(
-        section = ContentCategory.fromName(sectionName),
+        section = sectionName?.let {
+            ContentCategory.fromName(it)
+        } ?: initialState?.section
+            ?: ContentCategory.entries.firstOrNull {
+                it.name == currentSong?.category
+            } ?: ContentCategory.SONGS,
         listKind = CarListKind.entries
             .firstOrNull { it.name == listKindName }
+            ?: initialState?.listKind
             ?: CarListKind.FAVOURITES,
     )
     val visible = remember(songs, state) {
@@ -452,8 +483,11 @@ fun CarModeScreen(
                             // Count inside the merged name
                             // (v3.74): TalkBack hears section
                             // and how many tracks, one stop.
-                            contentDescription =
+                            contentDescription = if (checkingTracks) {
+                                carTalkBack(label)
+                            } else {
                                 carTalkBack(label) + ", " + count
+                            }
                         }
                     val tabContent: @Composable () -> Unit = {
                         Column(
@@ -473,10 +507,14 @@ fun CarModeScreen(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = stringResource(
-                                    R.string.auto_track_count,
-                                    count,
-                                ),
+                                text = if (checkingTracks) {
+                                    "…"
+                                } else {
+                                    stringResource(
+                                        R.string.auto_track_count,
+                                        count,
+                                    )
+                                },
                                 fontSize =
                                     tabSizes.sectionCountSp.sp,
                                 maxLines = 1,
@@ -516,8 +554,12 @@ fun CarModeScreen(
                         .heightIn(min = CarControlSizes.LIST_TAB_HEIGHT_DP.dp)
                         .semantics {
                             this.selected = selected
-                            contentDescription = carTalkBack(label) +
-                                ", " + counts.countFor(kind)
+                            contentDescription = if (checkingTracks) {
+                                carTalkBack(label)
+                            } else {
+                                carTalkBack(label) +
+                                    ", " + counts.countFor(kind)
+                            }
                         }
                     val tabContent: @Composable () -> Unit = {
                         Column(
@@ -537,7 +579,11 @@ fun CarModeScreen(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = "${counts.countFor(kind)}",
+                                text = if (checkingTracks) {
+                                    "…"
+                                } else {
+                                    "${counts.countFor(kind)}"
+                                },
                                 fontSize =
                                     tabSizes.listCountSp.sp,
                                 maxLines = 1,
@@ -567,7 +613,34 @@ fun CarModeScreen(
             item { nowPlayingCard() }
         }
 
-        if (visible.isEmpty()) {
+        if (checkingTracks) {
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement =
+                        Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .heightIn(
+                            min = CarControlSizes
+                                .MIN_TOUCH_DP.dp,
+                        )
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.car_checking_tracks,
+                        ),
+                        style = MaterialTheme.typography
+                            .titleMedium,
+                    )
+                }
+            }
+        } else if (visible.isEmpty()) {
             item {
                 Text(
                     text = stringResource(

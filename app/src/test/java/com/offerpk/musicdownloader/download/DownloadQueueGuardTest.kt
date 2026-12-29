@@ -138,18 +138,20 @@ class DownloadQueueGuardTest {
     // --- Reset race (v2.98) ---
 
     @Test
-    fun resetClearsDismissedDoneAndHeldStates() {
+    fun resetClearsDismissedDoneButNeverWaiting() {
         val done = MutableStateFlow<DownloadState>(
             DownloadState.Done("song"),
         )
         assertTrue(DownloadQueueGuard.resetStateIfUnchanged(done))
         assertEquals(DownloadState.Idle, done.value)
 
+        // v4.44: a gate-waiting job is never cleared by
+        // reset/dismiss — only its exact Cancel ends it.
         val held = MutableStateFlow<DownloadState>(
             DownloadState.QueuedForWifi("https://example.com/a"),
         )
-        assertTrue(DownloadQueueGuard.resetStateIfUnchanged(held))
-        assertEquals(DownloadState.Idle, held.value)
+        assertFalse(DownloadQueueGuard.resetStateIfUnchanged(held))
+        assertTrue(held.value is DownloadState.QueuedForWifi)
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.data
 
 import android.content.Context
+import com.offerpk.musicdownloader.ai.AiVault
 import java.io.File
 
 /**
@@ -201,26 +202,81 @@ object PendingAiTagMarksPolicy {
         // unknown categories never survive a decode.
         return merge(emptyList(), marks, nowMs)
     }
+
+    /**
+     * Byte bound for the marks file (v4.44): MAX_MARKS
+     * lines of a clean id + section + timestamp are
+     * far below this; anything larger is corrupt or
+     * hostile and is never read whole into memory.
+     */
+    const val MAX_FILE_BYTES: Long = 1024L * 1024L
+
+    /**
+     * Strict whole-file validity (v4.44), the vault
+     * schema check: every non-blank line is exactly
+     * one well-formed mark (clean id, real section,
+     * real timestamp) and the line count is bounded.
+     * One malformed line makes the file corrupt, so
+     * it is quarantined and the last-good `.bak`
+     * serves — marks are never silently dropped line
+     * by line and then overwritten as if the smaller
+     * set were the truth. Expired marks are still
+     * well-formed; expiry is a read-time prune.
+     */
+    fun isValidEncoded(text: String): Boolean {
+        if (text.length > MAX_FILE_BYTES) return false
+        if (text.isBlank()) return true
+        val lines = text.lineSequence()
+            .filter { it.isNotBlank() }.toList()
+        if (lines.size > MAX_MARKS) return false
+        return lines.all { line ->
+            val parts = line.trim().split("\t")
+            parts.size == 3 &&
+                BackupMissingDownloadPlanner
+                    .isCleanYouTubeVideoId(parts[0].trim()) &&
+                ContentCategory.parseStrict(
+                    parts[1].trim(),
+                ) != null &&
+                (parts[2].trim().toLongOrNull()
+                    ?.let { it >= 0L } == true)
+        }
+    }
 }
 
 /**
  * Phone-only file store for [PendingAiTagMark]s, in
  * noBackupFilesDir so Android auto-backup and the app's
- * own backup both stay free of it. Writes land by
- * temp-file rename; every operation is serialised on
- * one shared lock because the download offer and the
- * landing check hold different store instances.
+ * own backup both stay free of it. Every operation is
+ * serialised on one shared lock because the download
+ * offer and the landing check hold different store
+ * instances.
+ *
+ * Fail-closed file handling (v4.44) through [AiVault]:
+ * bounded read (never an unbounded readText), strict
+ * whole-file validity, corrupt main/.bak quarantined
+ * aside (bytes preserved, never silently overwritten)
+ * with the last-good `.bak` serving, and writes by
+ * fsynced unique-temp rename with last-good rotation
+ * — never a fixed temp name and never a truncating
+ * direct-write fallback. A mutator that finds the
+ * record unreadable AND still in place (quarantine
+ * could not preserve it) refuses: add reports
+ * writeOk=false, remove/spend change nothing. Only
+ * once corrupt bytes are safely quarantined aside
+ * may a fresh set land; the quarantined copy stays.
  */
-class PendingAiTagMarksStore(context: Context) {
+class PendingAiTagMarksStore internal constructor(
+    private val file: File,
+) {
 
-    private val file = File(
-        context.noBackupFilesDir, FILE_NAME,
+    constructor(context: Context) : this(
+        File(context.noBackupFilesDir, FILE_NAME),
     )
 
     fun load(
         nowMs: Long = System.currentTimeMillis(),
     ): List<PendingAiTagMark> = synchronized(LOCK) {
-        loadLocked(nowMs, prune = true)
+        loadLocked(nowMs, prune = true).marks
     }
 
     /**
@@ -247,13 +303,25 @@ class PendingAiTagMarksStore(context: Context) {
     ): AddResult = synchronized(LOCK) {
         val nowMs = System.currentTimeMillis()
         if (added.isEmpty()) {
+            val current = loadLocked(nowMs, prune = true)
             return AddResult(
-                loadLocked(nowMs, prune = true), 0,
-                writeOk = true,
+                current.marks, 0,
+                writeOk = current.writable,
+            )
+        }
+        val current = loadLocked(nowMs)
+        if (!current.writable) {
+            // Fail closed (v4.44): the existing record
+            // is unreadable and still in place; adding
+            // would overwrite marks we cannot see.
+            return AddResult(
+                marks = current.marks,
+                requested = added.size,
+                writeOk = false,
             )
         }
         val merged = PendingAiTagMarksPolicy.merge(
-            loadLocked(nowMs), added, nowMs,
+            current.marks, added, nowMs,
         )
         val writeOk = writeLocked(merged)
         // On a failed write the marks on disk are the
@@ -262,7 +330,7 @@ class PendingAiTagMarksStore(context: Context) {
             marks = if (writeOk) {
                 merged
             } else {
-                loadLocked(nowMs)
+                loadLocked(nowMs).marks
             },
             requested = added.size,
             writeOk = writeOk,
@@ -275,14 +343,20 @@ class PendingAiTagMarksStore(context: Context) {
     ): List<PendingAiTagMark> = synchronized(LOCK) {
         val nowMs = System.currentTimeMillis()
         if (pairs.isEmpty()) {
-            return loadLocked(nowMs, prune = true)
+            return loadLocked(nowMs, prune = true).marks
         }
+        val current = loadLocked(nowMs)
+        if (!current.writable) return current.marks
         val kept = PendingAiTagMarksPolicy.remaining(
-            loadLocked(nowMs), pairs,
+            current.marks, pairs,
         )
         // Failed write = marks stay on disk; return
         // what is really stored, not the intention.
-        if (writeLocked(kept)) kept else loadLocked(nowMs)
+        if (writeLocked(kept)) {
+            kept
+        } else {
+            loadLocked(nowMs).marks
+        }
     }
 
     /**
@@ -290,7 +364,8 @@ class PendingAiTagMarksStore(context: Context) {
      * cancelled (v4.43): exact pairs only, marks
      * created after the terminal moment untouched,
      * expired marks pruned in the same write.
-     * Returns how many marks were spent.
+     * Returns how many marks were spent. An
+     * unreadable record spends nothing (v4.44).
      */
     fun spend(
         pairs: Set<Pair<String, String>>,
@@ -298,80 +373,116 @@ class PendingAiTagMarksStore(context: Context) {
     ): Int = synchronized(LOCK) {
         if (pairs.isEmpty()) return 0
         val current = loadLocked(terminalAtMs)
+        if (!current.writable) return 0
         val spent = PendingAiTagMarksPolicy.spendable(
-            current, pairs, terminalAtMs,
+            current.marks, pairs, terminalAtMs,
         )
         if (spent.isEmpty()) return 0
         val kept = PendingAiTagMarksPolicy.afterSpend(
-            current, pairs, terminalAtMs,
+            current.marks, pairs, terminalAtMs,
         )
         if (writeLocked(kept)) spent.size else 0
     }
 
+    /**
+     * One checked read: the marks that may be trusted
+     * plus whether a mutator may write over the
+     * record. [writable] is false only when something
+     * exists but none of it could be read AND the
+     * corrupt bytes are still in place (quarantine
+     * could not preserve them aside).
+     */
+    private data class CheckedMarks(
+        val marks: List<PendingAiTagMark>,
+        val writable: Boolean,
+    )
+
     private fun loadLocked(
         nowMs: Long = System.currentTimeMillis(),
         prune: Boolean = false,
-    ): List<PendingAiTagMark> {
-        if (!file.isFile) return emptyList()
-        val decoded = runCatching {
-            PendingAiTagMarksPolicy.decode(
-                file.readText(), nowMs,
+    ): CheckedMarks {
+        // Bounded + strict (v4.44): an oversize or
+        // malformed file quarantines and the .bak
+        // serves; it is never read whole and never
+        // decoded line-by-line into a smaller truth.
+        if (file.isFile &&
+            file.length() >
+            PendingAiTagMarksPolicy.MAX_FILE_BYTES
+        ) {
+            // readOutcome's own cap is larger; refuse
+            // past the marks bound before reading.
+            AiVault.quarantine(file)
+        }
+        val outcome = AiVault.readOutcome(file) { text ->
+            PendingAiTagMarksPolicy.isValidEncoded(text)
+        }
+        val checked = when (outcome) {
+            is AiVault.ReadOutcome.Text -> CheckedMarks(
+                marks = PendingAiTagMarksPolicy.decode(
+                    outcome.text, nowMs,
+                ),
+                writable = true,
             )
-        }.getOrDefault(emptyList())
-        if (prune) {
+            AiVault.ReadOutcome.Absent -> CheckedMarks(
+                marks = emptyList(), writable = true,
+            )
+            AiVault.ReadOutcome.Unreadable -> CheckedMarks(
+                marks = emptyList(),
+                // Corrupt bytes quarantined aside =
+                // preserved, a fresh set may land.
+                // Still in place = refuse to overwrite
+                // a record we cannot see.
+                writable = !file.isFile &&
+                    !File(file.parentFile, "$FILE_NAME.bak")
+                        .isFile,
+            )
+        }
+        if (prune && checked.writable) {
             // Persist the expiry prune (v4.43) so a
             // stale mark cannot sit in the file and
             // tag a manual download months later even
-            // if no other write ever happens. A failed
-            // prune write is harmless: decode already
-            // refused the expired marks above.
-            val raw = runCatching {
-                PendingAiTagMarksPolicy.decode(file.readText())
-            }.getOrDefault(emptyList())
-            if (raw.size != decoded.size) {
-                writeLocked(decoded)
+            // if no other write ever happens. Only a
+            // readable record is pruned; a failed
+            // prune write is harmless because decode
+            // already refused the expired marks.
+            val raw = when (outcome) {
+                is AiVault.ReadOutcome.Text ->
+                    PendingAiTagMarksPolicy.decode(
+                        outcome.text,
+                    )
+                else -> checked.marks
+            }
+            if (raw.size != checked.marks.size) {
+                writeLocked(checked.marks)
             }
         }
-        return decoded
+        return checked
     }
 
     /**
-     * Write + read-back verify (v4.37): true only when
-     * the file on disk decodes to exactly [marks].
+     * Vault write + read-back verify (v4.44): fsynced
+     * unique-temp rename, last-good `.bak` rotation,
+     * corrupt main quarantined instead of poisoned
+     * over the `.bak`, and never a truncating direct
+     * write. True only when the file on disk decodes
+     * to exactly [marks].
      */
     private fun writeLocked(
         marks: List<PendingAiTagMark>,
     ): Boolean {
-        val written = runCatching {
-            file.parentFile?.mkdirs()
-            val temp = File(file.parentFile, "$FILE_NAME.tmp")
-            temp.writeText(
-                PendingAiTagMarksPolicy.encode(marks),
-            )
-            if (!temp.renameTo(file)) {
-                // Rename refused (cross-filesystem cannot
-                // happen in one dir, but stay truthful):
-                // fall back to a direct write of the same
-                // bounded content, never a partial merge.
-                file.writeText(
-                    PendingAiTagMarksPolicy.encode(marks),
-                )
-                temp.delete()
+        val text = PendingAiTagMarksPolicy.encode(marks)
+        if (!AiVault.write(file, text) { candidate ->
+                PendingAiTagMarksPolicy
+                    .isValidEncoded(candidate)
             }
-        }.isSuccess
-        // Verify against the raw decode: the kept set
-        // may legitimately hold a mark the expiry
-        // filter would drop on a later read.
-        val onDisk = runCatching {
-            if (file.isFile) {
-                PendingAiTagMarksPolicy.decode(
-                    file.readText(),
-                )
-            } else {
-                emptyList()
-            }
-        }.getOrDefault(emptyList())
-        return written && onDisk == marks
+        ) {
+            return false
+        }
+        val onDisk = AiVault.read(file) { candidate ->
+            PendingAiTagMarksPolicy.isValidEncoded(candidate)
+        } ?: return marks.isEmpty() && !file.isFile
+        return PendingAiTagMarksPolicy.decode(onDisk) ==
+            marks
     }
 
     companion object {

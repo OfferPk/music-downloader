@@ -67,6 +67,7 @@ import com.offerpk.musicdownloader.podcast.PodcastLanguage
 import com.offerpk.musicdownloader.podcast.PodcastUrduController
 import com.offerpk.musicdownloader.playback.CarConnectSettings
 import com.offerpk.musicdownloader.playback.EXTRA_OPEN_CAR_MODE
+import com.offerpk.musicdownloader.playback.EXTRA_OPEN_NOW_PLAYING
 import com.offerpk.musicdownloader.playback.carOpenOnLaunch
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchResultsPolicy
@@ -155,6 +156,12 @@ class MainActivity : ComponentActivity() {
     // also starts is the separate auto-play setting's decision.
     private var openCarModeRequest by mutableStateOf(false)
 
+    // Notification / lock-screen / live-widget body tap
+    // (v4.44): land on Now Playing for the session that
+    // is already there. Navigation only — playback is
+    // never started, stopped or switched by this.
+    private var openNowPlayingRequest by mutableStateOf(false)
+
     private val bluetoothPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
             // Asked once, whatever the answer: a denial must not turn
@@ -187,6 +194,7 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
         handleShortcutIntent(intent)
         handleCarModeIntent(intent)
+        handleNowPlayingIntent(intent)
         requestNotificationPermissionOnce()
         setContent {
             // Theme Studio (v2.81): read once from settings, then
@@ -219,6 +227,10 @@ class MainActivity : ComponentActivity() {
                     onCarModeRequestConsumed = {
                         openCarModeRequest = false
                     },
+                    openNowPlayingRequest = openNowPlayingRequest,
+                    onNowPlayingRequestConsumed = {
+                        openNowPlayingRequest = false
+                    },
                 )
             }
         }
@@ -232,12 +244,27 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
         handleShortcutIntent(intent)
         handleCarModeIntent(intent)
+        handleNowPlayingIntent(intent)
     }
 
     /** A car-connect open request: show the dashboard, play nothing. */
     private fun handleCarModeIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_OPEN_CAR_MODE, false) == true) {
             openCarModeRequest = true
+        }
+    }
+
+    /**
+     * A session-activity / live-widget open request: show
+     * Now Playing, play nothing. The empty widget never
+     * sends this extra, so it still opens the app only.
+     */
+    private fun handleNowPlayingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(
+                EXTRA_OPEN_NOW_PLAYING, false,
+            ) == true
+        ) {
+            openNowPlayingRequest = true
         }
     }
 
@@ -376,6 +403,8 @@ private fun MainScreen(
     onShortcutConsumed: () -> Unit,
     openCarModeRequest: Boolean,
     onCarModeRequestConsumed: () -> Unit,
+    openNowPlayingRequest: Boolean = false,
+    onNowPlayingRequestConsumed: () -> Unit = {},
 ) {
     val libraryViewModel: LibraryViewModel = viewModel(factory = factory)
     val downloadViewModel: DownloadViewModel = viewModel(factory = factory)
@@ -733,15 +762,13 @@ private fun MainScreen(
     ) {
         intake.readyItems.forEach { item ->
             val url = item.normalizedUrl ?: return@forEach
-            val category = intake.category ?: item.titleHint
-                .takeIf { it.isNotBlank() }
-                ?.let {
-                    com.offerpk.musicdownloader.data
-                        .ContentCategoryClassifier.classify(it)
-                }?.takeIf {
-                    it != com.offerpk.musicdownloader.data
-                        .ContentCategory.SONGS
-                }
+            // v4.44: explicit batch category unchanged;
+            // otherwise only unambiguous segmented-hint
+            // evidence routes — conflicting Naat/Qawwali
+            // evidence is null (real title classifies).
+            val category = intake.category ?:
+                com.offerpk.musicdownloader.download
+                    .BatchLinkIntake.hintCategory(item.titleHint)
             when (item.platform) {
                 com.offerpk.musicdownloader.download
                     .BatchPlatform.TIKTOK ->
@@ -1114,6 +1141,21 @@ private fun MainScreen(
         showAiHome = false
         openLibraryId = null
         onCarModeRequestConsumed()
+    }
+
+    // A notification / live-widget open request (v4.44):
+    // land on Now Playing and leave the car dashboard.
+    // Playback is untouched. A live preview keeps its own
+    // screen (it is the player for that stream, and
+    // closing it must not reveal a stale Now Playing
+    // underneath), so the request is simply consumed.
+    LaunchedEffect(openNowPlayingRequest) {
+        if (!openNowPlayingRequest) return@LaunchedEffect
+        showCarMode = false
+        if (preview == null) {
+            showNowPlaying = true
+        }
+        onNowPlayingRequestConsumed()
     }
 
     // Opened while already connected to the car (or the
@@ -2028,11 +2070,15 @@ private fun MainScreen(
                                 job.url, job.category, job.options,
                                 retryGrant, job.gateOverrideAtMs,
                                 wifiOnly = job.wifiOnly,
+                                aiOrigin = job.aiOrigin,
+                                manualAsk = true,
                             )
                             "tiktok" -> tiktokViewModel.download(
                                 job.url, job.category, job.options,
                                 retryGrant, job.gateOverrideAtMs,
                                 wifiOnly = job.wifiOnly,
+                                aiOrigin = job.aiOrigin,
+                                manualAsk = true,
                             )
                             // v4.31: a failed Instagram/web job
                             // retries on the shared-audio path
@@ -2061,6 +2107,8 @@ private fun MainScreen(
                                         gateOverrideAtMs =
                                             job.gateOverrideAtMs,
                                         wifiOnly = job.wifiOnly,
+                                        aiOrigin = job.aiOrigin,
+                                        manualAsk = true,
                                     )
                             } else {
                                 downloadViewModel
@@ -2113,23 +2161,11 @@ private fun MainScreen(
                     onDownloadWaitingNow = { waiting ->
                         when (waiting.owner) {
                             "facebook" ->
-                                facebookViewModel.downloadNowAnyway(
-                                    waiting.url, waiting.category,
-                                    waiting.options,
-                                    wifiOnly = waiting.wifiOnly,
-                                )
+                                facebookViewModel.downloadNowAnyway(waiting)
                             "tiktok" ->
-                                tiktokViewModel.downloadNowAnyway(
-                                    waiting.url, waiting.category,
-                                    waiting.options,
-                                    wifiOnly = waiting.wifiOnly,
-                                )
+                                tiktokViewModel.downloadNowAnyway(waiting)
                             else ->
-                                downloadViewModel.downloadNowAnyway(
-                                    waiting.url, waiting.category,
-                                    waiting.options,
-                                    wifiOnly = waiting.wifiOnly,
-                                )
+                                downloadViewModel.downloadNowAnyway(waiting)
                         }
                     },
                     onCancelWaiting = { waiting ->

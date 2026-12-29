@@ -49,6 +49,7 @@ import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.ai.AiDailySongsWork
 import com.offerpk.musicdownloader.download.PodcastDownloadManager
+import com.offerpk.musicdownloader.download.PodcastSubscriptionManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
@@ -251,6 +252,13 @@ fun NetworkBackupSection(
     // the interrupted-restore banner. Both are read off the
     // UI thread (journal file IO + legacy migration).
     var undoAvailable by remember { mutableStateOf(false) }
+    // v4.44: this restore's journal did not land, so
+    // the older journal still on disk is NOT this
+    // restore's undo and the banner must not present
+    // it as such for the rest of this session.
+    var suppressStaleUndoBanner by remember {
+        mutableStateOf(false)
+    }
     var interruptedRestore by remember {
         mutableStateOf<RestoreJournalStore.InProgress?>(null)
     }
@@ -271,7 +279,8 @@ fun NetworkBackupSection(
             val state = withContext(Dispatchers.IO) {
                 manager.restoreJournalState()
             }
-            undoAvailable = state?.undoAvailable == true
+            undoAvailable = state?.undoAvailable == true &&
+                !suppressStaleUndoBanner
             interruptedRestore = state?.inProgress
             interruptedExport = withContext(Dispatchers.IO) {
                 manager.exportInProgress()
@@ -409,14 +418,40 @@ fun NetworkBackupSection(
         runCatching {
             PodcastDownloadManager.pauseActiveIfMetered()
         }
+        // v4.44: a restore/undo that leaves the
+        // backlog-prefetch opt-in ON triggers prefetch
+        // now, not at the next podcast check. The
+        // opt-in, battery and Wi-Fi gates are read
+        // fresh inside runBacklogPrefetch; manual
+        // downloads are untouched.
+        if (settings.podcastBacklogPrefetchEnabled) {
+            runCatching {
+                PodcastSubscriptionManager
+                    .runBacklogPrefetch()
+            }
+        }
+        // v4.44: a restore/undo may have changed the app
+        // language; the home-screen widget re-renders in
+        // it at once instead of keeping the old language
+        // until the next track change.
+        runCatching {
+            com.offerpk.musicdownloader.widget
+                .NowPlayingWidgetBridge.forceRender(context)
+        }
         pokeHeldDownloads()
     }
 
     fun showImportSummary(result: ImportResult) {
+        // Journal truth first (v4.44), before the
+        // journal-UI refresh can read the older
+        // on-disk journal and offer it as this
+        // restore's undo.
+        suppressStaleUndoBanner =
+            result.undoJournalNotSaved
+        summaryUndoJournal = result.undoJournal
         // Restored preferences take effect now, not next launch:
         // refresh the switches above and the download queue.
         refreshSettingsUi()
-        summaryUndoJournal = result.undoJournal
         summaryMissingPlan = null
         val summaryText = listOf(
             context.getString(
@@ -511,6 +546,22 @@ fun NetworkBackupSection(
         ) {
             "\n" + context.getString(
                 R.string.backup_auto_backup_folder_pending,
+            )
+        } else {
+            ""
+        } + if (result.undoJournalNotSaved) {
+            // v4.44: say it plainly — the undo was not
+            // saved. With a journal in hand it can
+            // still be undone from this summary now;
+            // without one, the older undo could not be
+            // cleared and is hidden, not relabelled.
+            "\n" + context.getString(
+                if (result.undoJournal != null) {
+                    R.string.backup_summary_undo_not_saved
+                } else {
+                    R.string
+                        .backup_summary_undo_not_cleared
+                },
             )
         } else {
             ""
@@ -652,17 +703,22 @@ fun NetworkBackupSection(
                         interruptedExport = marker
                         return@launch
                     }
-                    val text = if (password == null) {
+                    val exportResult = if (password == null) {
                         // v3.97: JSON build + SHA-256 off Main.
                         withContext(Dispatchers.Default) {
-                            backupManager.exportJson()
+                            backupManager
+                                .exportJsonWithResult()
                         }
                     } else {
                         // PBKDF2 is deliberately slow; off the UI thread.
                         withContext(Dispatchers.Default) {
-                            backupManager.exportEncryptedJson(password)
+                            backupManager
+                                .exportEncryptedJsonWithResult(
+                                    password,
+                                )
                         }
                     }
+                    val text = exportResult.json
                     withContext(Dispatchers.IO) {
                         val stream = context.contentResolver
                             .openOutputStream(uri)
@@ -715,6 +771,39 @@ fun NetworkBackupSection(
                         },
                         Toast.LENGTH_SHORT,
                     ).show()
+                    // Dropped-count truth (v4.44): rows
+                    // whose section was unknown were
+                    // left out of this backup and
+                    // counted, never carried as legacy.
+                    // They stay on the phone; say so.
+                    if (exportResult
+                            .droppedUnknownCategorySongs > 0 ||
+                        exportResult
+                            .droppedUnknownCategoryBookmarks > 0
+                    ) {
+                        summary = listOfNotNull(
+                            exportResult
+                                .droppedUnknownCategorySongs
+                                .takeIf { it > 0 }?.let {
+                                    context.getString(
+                                        R.string
+                                            .backup_export_unknown_category_dropped,
+                                        it,
+                                    )
+                                },
+                            exportResult
+                                .droppedUnknownCategoryBookmarks
+                                .takeIf { it > 0 }?.let {
+                                    context.getString(
+                                        R.string
+                                            .backup_export_unknown_bookmarks_dropped,
+                                        it,
+                                    )
+                                },
+                        ).joinToString("\n")
+                        summaryUndoJournal = null
+                        summaryMissingPlan = null
+                    }
                 } catch (e: CancellationException) {
                     // Cancellation is not a backup
                     // failure (v4.41): rethrow, never
