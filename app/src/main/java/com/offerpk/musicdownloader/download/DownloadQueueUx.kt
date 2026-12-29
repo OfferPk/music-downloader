@@ -55,6 +55,107 @@ object DownloadQueueUx {
             it.category == category && it.options == options
     }
 
+    /**
+     * Move-to-front button visibility (v4.38): the job
+     * already first in line has nowhere to move, so its
+     * button hides instead of offering a no-op tap.
+     * [position] is the 1-based place in line; null
+     * (place not numbered) keeps the button, matching
+     * the pre-v4.38 behaviour for unnumbered cards.
+     */
+    fun showMoveToFront(job: Job, position: Int?): Boolean =
+        canMoveToFront(job) && position != 1
+
+    /**
+     * Podcast move-to-front visibility (v4.38): only a
+     * really-queued episode that is not already the
+     * first queued episode. [queuedIndex] counts QUEUED
+     * episodes only — waiting episodes ahead in saved
+     * order are gate-held, not a place in this line.
+     */
+    fun showPodcastMoveToFront(
+        isQueued: Boolean,
+        queuedIndex: Int,
+    ): Boolean = isQueued && queuedIndex > 0
+
+    /**
+     * Queue category filter (v4.38), display-only: it
+     * hides cards, never jobs. Bulk actions and their
+     * counts always stay on the whole list, so a filter
+     * can never shrink what Cancel-all / Retry-all /
+     * Clear really touches. Podcast is its own filter,
+     * never folded into a song category.
+     */
+    enum class CategoryFilter {
+        ALL, SONGS, NAAT, QAWWALI, AUTO, PODCAST,
+    }
+
+    /** Does a song-engine card show under [filter]? */
+    fun matchesFilter(
+        filter: CategoryFilter,
+        category: ContentCategory?,
+    ): Boolean = when (filter) {
+        CategoryFilter.ALL -> true
+        CategoryFilter.SONGS ->
+            category == ContentCategory.SONGS
+        CategoryFilter.NAAT ->
+            category == ContentCategory.NAAT
+        CategoryFilter.QAWWALI ->
+            category == ContentCategory.QAWWALI
+        CategoryFilter.AUTO -> category == null
+        CategoryFilter.PODCAST -> false
+    }
+
+    /** Does a podcast card show under [filter]? */
+    fun matchesPodcastFilter(
+        filter: CategoryFilter,
+    ): Boolean =
+        filter == CategoryFilter.ALL ||
+            filter == CategoryFilter.PODCAST
+
+    /**
+     * Chip counts (v4.38): how many cards each filter
+     * would show. [categories] is every song-engine
+     * card on screen (snapshot + waiting + held);
+     * [podcastCount] is the podcast cards. ALL is the
+     * sum, so the chips always add up to the screen.
+     */
+    fun filterCounts(
+        categories: List<ContentCategory?>,
+        podcastCount: Int,
+    ): Map<CategoryFilter, Int> {
+        val counts = CategoryFilter.entries.associateWith {
+            filter ->
+            when (filter) {
+                CategoryFilter.ALL ->
+                    categories.size + podcastCount
+                CategoryFilter.PODCAST -> podcastCount
+                else -> categories.count {
+                    matchesFilter(filter, it)
+                }
+            }
+        }
+        return counts
+    }
+
+    /** Active-download bar truth (v4.38). */
+    enum class ActiveProgress { DETERMINATE, INDETERMINATE }
+
+    /**
+     * An active job whose percent is not known yet
+     * (-1 / NaN) gets an indeterminate bar — never a
+     * frozen 0% bar that looks stuck, and never a
+     * made-up percent. A known percent (even past
+     * 100 from a noisy tick) is determinate; the
+     * caller clamps the fraction.
+     */
+    fun activeProgress(percent: Float): ActiveProgress =
+        if (percent.isNaN() || percent < 0f) {
+            ActiveProgress.INDETERMINATE
+        } else {
+            ActiveProgress.DETERMINATE
+        }
+
     data class Summary(
         val activeCount: Int,
         val queuedCount: Int,

@@ -2448,6 +2448,20 @@
     <string name="downloads_cancel_all_held_title">Cancel all saved links?</string>
     <string name="downloads_cancel_all_held_body">%1$d saved link(s) waiting behind another job will be removed. The download running now, queued downloads and waiting downloads keep going, and no files are deleted.</string>
     <string name="downloads_cancel_all_held_confirm">Cancel saved links</string>
+    <string name="downloads_filter_all">All</string>
+    <string name="downloads_filter_empty">Nothing in this section right now. Your other downloads are still here — tap All to see everything.</string>
+    <string name="downloads_feedback_moved_front">Moved to the front of the queue</string>
+    <string name="downloads_held_number">Saved link %1$d of %2$d</string>
+    <string name="downloads_a11y_move_front">Move to front: %1$s</string>
+    <string name="downloads_a11y_cancel">Cancel download: %1$s</string>
+    <string name="downloads_a11y_retry">Retry download: %1$s</string>
+    <string name="downloads_a11y_copy_link">Copy link: %1$s</string>
+    <string name="downloads_a11y_download_now">Download now anyway: %1$s</string>
+    <string name="downloads_a11y_start_saved">Start saved link: %1$s</string>
+    <string name="downloads_a11y_cancel_saved">Cancel saved link: %1$s</string>
+    <string name="downloads_a11y_podcast_cancel">Cancel podcast download: %1$s</string>
+    <string name="downloads_a11y_podcast_dismiss">Clear failed podcast: %1$s</string>
+    <string name="downloads_a11y_podcast_cap_cancel">Stop auto-download for: %1$s</string>
     <string name="downloads_feedback_held_cancelled">%1$d saved link(s) cancelled</string>
     <string name="downloads_queue_position">Number %1$d in the download queue</string>
     <string name="downloads_retry_countdown_seconds">Waiting to retry — about %1$d second(s) left</string>
@@ -2477,4 +2491,14 @@
     <string name="settings_reset_failed">Reset could not be saved. Please try again.</string>
     <string name="tools_lyrics_size_title">Lyrics text size</string>
     <string name="tools_lyrics_size_sub">Small, medium, large or extra large, remembered</string>
+    <string name="pc_filter_all">All (%1$d)</string>
+    <string name="pc_filter_unplayed">Unplayed (%1$d)</string>
+    <string name="pc_filter_downloaded">Downloaded (%1$d)</string>
+    <string name="pc_filter_empty">No episodes in this view yet. Your episodes are still under All.</string>
+    <string name="radio_buffering">Buffering…</string>
+    <string name="sleep_finish_track">Then finish this track</string>
+    <string name="sleep_finish_track_desc">When the timer ends, the current song finishes first, then playback pauses. Radio and podcasts pause when the timer ends.</string>
+    <string name="sleep_combined_label">Sleep in %1$s, then finish this track</string>
+    <string name="notif_cancel_update">Cancel update download</string>
+    <string name="err_update_foreground_parked">The update download could not start in the background, so it is paused safely. The part already downloaded is kept — tap Retry to continue it.</string>
 </resources>

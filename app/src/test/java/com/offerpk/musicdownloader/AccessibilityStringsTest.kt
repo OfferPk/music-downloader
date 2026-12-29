@@ -442,4 +442,80 @@ class AccessibilityStringsTest {
             }
         }
     }
+
+    @Test
+    fun urduBatchGLatinUiWordsStayGone() {
+        // v4.38 Batch G: 46 Urdu strings whose Latin UI
+        // words (Details, Library, Settings, key, Skip…)
+        // became the existing Urdu terms. Brand/format
+        // words (Wi-Fi, Gemini, API, Auto-DJ) may stay;
+        // the translated UI words may not return.
+        val ur = parse(
+            stringsFile("src/main/res/values-ur/strings.xml"),
+        )
+        val batchG = listOf(
+            "share_waiting_wifi",
+            "err_downloader_updating_try_again",
+            "err_could_not_download_video",
+            "err_tt_unsupported",
+            "err_could_not_download_song",
+            "err_download_failed_connection",
+            "err_download_generic",
+            "err_download_save_path",
+            "err_update_signer_unreadable",
+            "diagnostics_title",
+            "diagnostics_signer_mismatch",
+            "diagnostics_cache_unknown",
+            "diagnostics_db_ok",
+            "diagnostics_db_problem",
+            "diagnostics_db_unknown",
+            "discover_no_packs",
+            "repair_guide_forbidden",
+            "tools_play_song_first",
+            "tools_equalizer_title",
+            "tools_lyrics_title",
+            "tools_bluetooth_title",
+            "tools_remix_title",
+            "tools_radio_title",
+            "tools_autodj_title",
+            "autodj_title",
+            "autodj_note",
+            "ai_settings_desc",
+            "ai_key_label",
+            "ai_key_saved",
+            "ai_key_not_saved",
+            "ai_key_save",
+            "ai_key_test",
+            "ai_key_delete",
+            "ai_key_testing",
+            "ai_key_ok",
+            "ai_key_invalid",
+            "ai_key_network",
+            "ai_key_deleted",
+            "ai_key_save_failed",
+            "pc_ai_desc",
+            "ai_downloads_desc",
+            "ai_more_wifi",
+            "ai_more_off",
+            "default100_note",
+            "default100_in_library",
+            "default100_reset",
+        )
+        assertEquals(46, batchG.size)
+        val latinUiWord = Regex(
+            "\\b(Details|Library|Settings|settings|key|Skip|" +
+                "Remove|Preview|Download|Discover|section|" +
+                "Equalizer|Lyrics|Bluetooth|Remix|Lab|World|" +
+                "Live|Radio|Cache|Diagnostics|Retry|Default|" +
+                "Songs|Naat|Qawwali|backup|log|screenshot|" +
+                "Only|only|Now|Playing|Pro)\\b",
+        )
+        val offenders = batchG.filter { key ->
+            latinUiWord.containsMatchIn(ur[key].orEmpty())
+        }
+        assertEquals(
+            "Batch G Latin UI words returned",
+            emptyList<String>(), offenders,
+        )
+    }
 }

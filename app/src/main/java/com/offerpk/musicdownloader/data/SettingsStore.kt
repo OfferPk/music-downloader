@@ -1470,19 +1470,42 @@ class SettingsStore(context: Context) {
     val sleepTimerTotalMs: Long
         get() = prefs.getLong(KEY_SLEEP_TIMER_TOTAL_MS, 0L)
 
-    /** Save deadline + total in one edit, never half a timer. */
-    fun saveSleepTimer(deadlineMs: Long, totalMs: Long) {
+    /**
+     * Combined sleep (v4.38): when the duration runs
+     * out, finish the current library track before
+     * pausing instead of pausing mid-track. Persisted
+     * with the deadline/total in the same edit, and
+     * just as device-local: never in backup/restore,
+     * cleared with the timer, and classified in the
+     * Playback settings-reset group (the deadline and
+     * total themselves stay never-reset armed state).
+     */
+    val sleepTimerFinishTrack: Boolean
+        get() = prefs.getBoolean(
+            KEY_SLEEP_TIMER_FINISH_TRACK, false,
+        )
+
+    /** Save deadline + total + flag in one edit, never half a timer. */
+    fun saveSleepTimer(
+        deadlineMs: Long,
+        totalMs: Long,
+        finishTrack: Boolean = false,
+    ) {
         prefs.edit()
             .putLong(KEY_SLEEP_TIMER_DEADLINE_MS, deadlineMs)
             .putLong(KEY_SLEEP_TIMER_TOTAL_MS, totalMs)
+            .putBoolean(
+                KEY_SLEEP_TIMER_FINISH_TRACK, finishTrack,
+            )
             .apply()
     }
 
-    /** Forget any armed duration sleep timer (both keys). */
+    /** Forget any armed duration sleep timer (all keys). */
     fun clearSleepTimer() {
         prefs.edit()
             .remove(KEY_SLEEP_TIMER_DEADLINE_MS)
             .remove(KEY_SLEEP_TIMER_TOTAL_MS)
+            .remove(KEY_SLEEP_TIMER_FINISH_TRACK)
             .apply()
     }
 
@@ -1759,6 +1782,8 @@ class SettingsStore(context: Context) {
             "sleep_timer_deadline_ms_v1"
         const val KEY_SLEEP_TIMER_TOTAL_MS =
             "sleep_timer_total_ms_v1"
+        const val KEY_SLEEP_TIMER_FINISH_TRACK =
+            "sleep_timer_finish_track_v1"
         const val KEY_PODCAST_LANGUAGE = "podcast_language_v1"
         const val KEY_PODCAST_URDU_VOLUME = "podcast_urdu_volume_v1"
         const val KEY_PODCAST_BACKLOG_PREFETCH =

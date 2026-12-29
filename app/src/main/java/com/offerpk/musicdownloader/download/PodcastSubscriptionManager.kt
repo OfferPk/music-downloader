@@ -1,6 +1,10 @@
 package com.offerpk.musicdownloader.download
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.PowerManager
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -449,6 +453,34 @@ object PodcastSubscriptionManager {
         } ?: false
 
     /**
+     * Battery-saver queue-gate (v4.38): saver on and not
+     * charging = no new prefetch queues. Read fresh each
+     * trigger; an unreadable state never blocks (the
+     * opt-in + Wi-Fi gates still hold). Manual and
+     * auto-download paths never consult this.
+     */
+    fun prefetchBatteryAllows(): Boolean {
+        val context = appContext ?: return true
+        val saverOn = runCatching {
+            (context.getSystemService(Context.POWER_SERVICE)
+                as? PowerManager)?.isPowerSaveMode
+        }.getOrNull() ?: false
+        if (!saverOn) return true
+        val status = runCatching {
+            context.registerReceiver(
+                null,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            )?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        }.getOrNull() ?: -1
+        val charging =
+            status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+        return PodcastPrefetchBatteryPolicy.mayQueuePrefetch(
+            batterySaverOn = true, charging = charging,
+        )
+    }
+
+    /**
      * Backlog prefetch (v4.37): opt-in, default off.
      * Queues each followed show's oldest unplayed,
      * not-yet-downloaded episode — one per show, flood
@@ -463,6 +495,10 @@ object PodcastSubscriptionManager {
      */
     fun runBacklogPrefetch() {
         if (downloadEngine == null) return
+        // v4.38 battery-saver gate: queue nothing new
+        // while saver is on and unplugged; already-queued
+        // episodes are never cancelled or deleted.
+        if (!prefetchBatteryAllows()) return
         val episodes = PodcastDownloadManager.episodes.value
         val ids = PodcastSubscriptionPlanner
             .backlogPrefetchIds(
@@ -522,7 +558,11 @@ object PodcastSubscriptionManager {
             if (!sub.autoDownload) {
                 // Prefetch-only promotion (v4.37):
                 // Wi-Fi-only forced, auto gates apply.
-                if (prefetch) {
+                // v4.38: the battery-saver gate holds
+                // here too — it is still a prefetch queue,
+                // not auto-download; the held marker stays
+                // for a later trigger, nothing is cleared.
+                if (prefetch && prefetchBatteryAllows()) {
                     PodcastDownloadManager
                         .queueEpisodeDownload(
                             id, forceWifiOnly = true,

@@ -413,11 +413,20 @@ class AsalGapsV430Test {
         }
         assertEquals("https://example.com/live", healed?.streamUrl)
         assertNull(RadioBrowser.fetchByUuid("../evil") { "[]" })
+        // v4.38: the heal moved from the radio screen
+        // into PlaybackService so a background favourite
+        // heals too; the screen must not race it.
         val screen = source(
             "src/main/java/com/offerpk/musicdownloader/" +
                 "ui/ToolsStudioNewScreens.kt",
         )
-        assertTrue(screen.contains("shouldHealFavourite"))
-        assertTrue(screen.contains("fetchByUuid"))
+        assertFalse(screen.contains("shouldHealFavourite"))
+        assertFalse(screen.contains("fetchByUuid"))
+        val service = source(
+            "src/main/java/com/offerpk/musicdownloader/" +
+                "playback/PlaybackService.kt",
+        )
+        assertTrue(service.contains("shouldHealFavourite"))
+        assertTrue(service.contains("fetchByUuid"))
     }
 }

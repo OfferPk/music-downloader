@@ -416,6 +416,29 @@ object PodcastUrduPolicy {
 
     private const val CHARS_PER_SECOND = 12f
 
+    /**
+     * Speed changed mid-sentence (v4.38): re-rate the
+     * sentence that is speaking NOW at the new speed.
+     * Android TTS rate changes do not reach an utterance
+     * already speaking, so the current sentence restarts
+     * at the new rate. A finished sentence is never
+     * repeated for a speed change, a different sentence
+     * is the normal shouldSpeak path, and a float wobble
+     * below the offered speed steps changes nothing.
+     */
+    fun shouldReRate(
+        lastSpeed: Float,
+        speed: Float,
+        index: Int,
+        speakingIndex: Int,
+        doneIndex: Int,
+        isPlaying: Boolean,
+    ): Boolean = isPlaying &&
+        index >= 0 &&
+        index == speakingIndex &&
+        index != doneIndex &&
+        kotlin.math.abs(speed - lastSpeed) >= 0.05f
+
     /** Honest end states; every one keeps the original playable. */
     enum class Fallback {
         /** Urdu voice is speaking. */

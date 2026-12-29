@@ -1218,6 +1218,22 @@ object RadioBrowser {
     val HEALABLE_ERROR_CODES: Set<Int> =
         setOf(2003, 2004, 2005)
 
+    /**
+     * Remember one spent heal attempt (v4.38), bounded
+     * so a long-lived service cannot grow the set
+     * forever: the oldest keys fall off first. Pure —
+     * the caller owns the set.
+     */
+    fun rememberHealAttempt(
+        attemptedKeys: Set<String>,
+        key: String,
+        cap: Int = 20,
+    ): Set<String> {
+        if (cap <= 0) return emptySet()
+        return (attemptedKeys + key).toList()
+            .takeLast(cap).toSet()
+    }
+
     /** Bounded https GET of a directory URL. Throws on failure. */
     private fun httpGet(url: String): String {
         require(url.startsWith("https://", ignoreCase = true)) {
@@ -1304,4 +1320,127 @@ object RadioBrowser {
 
     private fun enc(value: String): String =
         URLEncoder.encode(value, "UTF-8")
+}
+
+/**
+ * Service-side favourite heal decisions (v4.38).
+ *
+ * The heal used to live on the radio screen, so a dead
+ * favourite playing in the background (screen off, car,
+ * another tab) failed forever until the user opened
+ * that one screen. [com.offerpk.musicdownloader.playback.PlaybackService]
+ * now owns it; every decision that can be pure lives
+ * here so it is unit-tested without a player:
+ *  - which favourite (if any) an error belongs to —
+ *    favourite only, matched by uuid or by the exact
+ *    dead stream URL, never a browse station;
+ *  - whether a healed answer may still be applied to
+ *    the player — only while the SAME item with the
+ *    SAME dead URI is current, so a station switch
+ *    during the directory fetch is never hijacked;
+ *  - what applying means for play intent — a station
+ *    the user paused during the fetch is healed in
+ *    place and stays paused, never force-played.
+ */
+object RadioHealPolicy {
+
+    /** What applying a healed station does to playback. */
+    enum class ApplyAction {
+        /** Same item/URI, user still wants play: play. */
+        PLAY_HEALED,
+
+        /**
+         * Same item/URI but paused meanwhile: swap the
+         * healed item in and stay paused, so the next
+         * play press uses the live URL.
+         */
+        STAY_PAUSED_HEALED,
+
+        /**
+         * The player moved on (or the answer is not a
+         * different URL): favourites may still merge
+         * the fresh URL, the player is never touched.
+         */
+        MERGE_ONLY,
+    }
+
+    /**
+     * The favourite an errored radio item belongs to,
+     * or null when it is not a favourite (browse/recent
+     * stations never heal). Matches the uuid inside
+     * the media id, or the exact stream URL for a
+     * favourite saved under a different uuid for the
+     * same stream. A uuid-less favourite cannot be
+     * fetched by uuid, so it never heals.
+     */
+    fun favouriteForError(
+        favourites: List<RadioStation>,
+        mediaId: String?,
+        currentUri: String?,
+    ): RadioStation? {
+        if (!StreamRecoveryPolicy.isRadioMediaId(mediaId)) {
+            return null
+        }
+        val uuid = mediaId!!
+            .removePrefix(StreamRecoveryPolicy.RADIO_PREFIX)
+        return favourites.firstOrNull { favourite ->
+            favourite.uuid.isNotBlank() &&
+                (favourite.uuid == uuid ||
+                    (currentUri != null &&
+                        favourite.streamUrl == currentUri))
+        }
+    }
+
+    /**
+     * May [healed] replace the player item now? Only
+     * when the current item and URI are still exactly
+     * the errored ones and the healed URL is a real,
+     * different stream URL.
+     */
+    fun applyAction(
+        errorMediaId: String?,
+        errorUri: String?,
+        currentMediaId: String?,
+        currentUri: String?,
+        healed: RadioStation?,
+        playWhenReady: Boolean,
+    ): ApplyAction {
+        if (healed == null ||
+            healed.streamUrl.isBlank() ||
+            healed.streamUrl == errorUri ||
+            currentMediaId == null ||
+            currentMediaId != errorMediaId ||
+            currentUri == null ||
+            currentUri != errorUri
+        ) {
+            return ApplyAction.MERGE_ONLY
+        }
+        return if (playWhenReady) {
+            ApplyAction.PLAY_HEALED
+        } else {
+            ApplyAction.STAY_PAUSED_HEALED
+        }
+    }
+
+    /**
+     * The station to play after a heal: the saved
+     * favourite's own name/country/tags/language with
+     * only the stream facts refreshed — the same merge
+     * [RadioBrowser.refreshFavourites] applies to the
+     * stored row, so screen, notification and storage
+     * never disagree about which station this is.
+     */
+    fun healedStation(
+        favourite: RadioStation,
+        healed: RadioStation,
+    ): RadioStation = favourite.copy(
+        streamUrl = healed.streamUrl,
+        favicon = healed.favicon ?: favourite.favicon,
+        bitrate = if (healed.bitrate > 0) {
+            healed.bitrate
+        } else {
+            favourite.bitrate
+        },
+        codec = healed.codec.ifBlank { favourite.codec },
+    )
 }

@@ -351,6 +351,8 @@ fun NowPlayingScreen(
     sleepRemainingMs: Long? = null,
     sleepEndOfTrack: Boolean = false,
     onSleepEndOfTrack: () -> Unit = {},
+    sleepFinishTrack: Boolean = false,
+    onSetSleepFinishTrack: (Boolean) -> Unit = {},
     // Extend an armed duration timer by 10 minutes (v4.34).
     onExtendSleepTimer: () -> Unit = {},
     // Sleep dim opt-in (v4.35): window brightness only
@@ -1444,6 +1446,21 @@ fun NowPlayingScreen(
                             Text(
                                 stringResource(
                                     R.string.sleep_extend_10,
+                                ),
+                            )
+                        },
+                    )
+                }
+                if (sleepTimerMinutes != null && !sleepEndOfTrack) {
+                    FilterChip(
+                        selected = sleepFinishTrack,
+                        onClick = {
+                            onSetSleepFinishTrack(!sleepFinishTrack)
+                        },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.sleep_finish_track,
                                 ),
                             )
                         },

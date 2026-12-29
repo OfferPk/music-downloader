@@ -550,6 +550,7 @@ private fun MainScreen(
     val sleepTimerMinutes by playerViewModel.sleepTimerMinutes.collectAsStateWithLifecycle()
     val sleepRemainingMs by playerViewModel.sleepRemainingMs.collectAsStateWithLifecycle()
     val sleepEndOfTrack by playerViewModel.sleepEndOfTrack.collectAsStateWithLifecycle()
+    val sleepFinishTrack by playerViewModel.sleepFinishTrack.collectAsStateWithLifecycle()
     LaunchedEffect(sleepRemainingMs) {
         val remaining = sleepRemainingMs
         if (remaining != null && remaining in 1..3_500L) {
@@ -1688,6 +1689,10 @@ private fun MainScreen(
                 onShowLyrics = { showLyrics = true },
                 onSetSleepTimer = { playerViewModel.setSleepTimer(it) },
                 onSleepEndOfTrack = { playerViewModel.setSleepEndOfTrack() },
+                sleepFinishTrack = sleepFinishTrack,
+                onSetSleepFinishTrack = {
+                    playerViewModel.setSleepFinishTrack(it)
+                },
                 onExtendSleepTimer = { playerViewModel.extendSleepTimer(10) },
                 sleepDimEnabled = sleepDimEnabled,
                 onSetSleepDim = {

@@ -84,4 +84,32 @@ class QueueCardLabelTest {
         )
         assertNull(QueueCardLabel.label("", null, null))
     }
+
+    @Test fun categoryPillNamesOwnSectionNeverMixed() {
+        // v4.38 pill: each section its own, Auto neutral,
+        // unknown owner no pill, podcast its own pill and
+        // never a ContentCategory.
+        assertEquals(
+            QueueCardLabel.Pill.SONGS,
+            QueueCardLabel.pill("youtube", ContentCategory.SONGS),
+        )
+        assertEquals(
+            QueueCardLabel.Pill.NAAT,
+            QueueCardLabel.pill("facebook", ContentCategory.NAAT),
+        )
+        assertEquals(
+            QueueCardLabel.Pill.QAWWALI,
+            QueueCardLabel.pill("tiktok", ContentCategory.QAWWALI),
+        )
+        assertEquals(
+            QueueCardLabel.Pill.AUTO,
+            QueueCardLabel.pill("youtube", null),
+        )
+        assertNull(QueueCardLabel.pill("podcast", ContentCategory.SONGS))
+        assertNull(QueueCardLabel.pill("", null))
+        assertEquals(
+            QueueCardLabel.Pill.PODCAST,
+            QueueCardLabel.podcastPill(),
+        )
+    }
 }

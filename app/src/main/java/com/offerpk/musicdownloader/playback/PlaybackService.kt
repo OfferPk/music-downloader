@@ -213,6 +213,28 @@ class PlaybackService : MediaLibraryService() {
         connectivityHold.reset()
     }
 
+    // Radio favourite heal (v4.38): owned here, not by
+    // the radio screen, so a dead favourite heals in
+    // the background too. One attempt per dead URL
+    // (attempted keys, bounded), one fetch in flight;
+    // the attempt burns only when the directory
+    // actually answered, so an offline error keeps the
+    // heal for later. Decisions: RadioHealPolicy.
+    private var radioHealAttemptedKeys: Set<String> =
+        emptySet()
+    private var radioHealInFlightKey: String? = null
+    private var radioHealJob: Job? = null
+
+    /**
+     * Healed station waiting for the next extras
+     * publish (v4.38): controllers learn the live URL
+     * from the merged bundle, bound to its media id.
+     * Cleared right after publishing — the session
+     * keeps the bundle until the next publish replaces
+     * it, and a stale heal never rides a later bundle.
+     */
+    private var healedRadioStation: RadioStation? = null
+
     /**
      * N-times / infinite repeat counter, owned here in the service so
      * it keeps counting with the screen locked, the app backgrounded,
@@ -2252,6 +2274,24 @@ class PlaybackService : MediaLibraryService() {
                     nowPlaying.title,
                 )
             }
+            // Healed favourite (v4.38): the live station
+            // after a service-side heal, media-id bound
+            // like the ICY title. A controller showing
+            // this station can adopt the fresh URL; any
+            // other station ignores it.
+            healedRadioStation?.let { healed ->
+                putString(
+                    EXTRA_RADIO_HEALED_MEDIA_ID,
+                    healed.radioMediaId(),
+                )
+                putString(
+                    EXTRA_RADIO_HEALED_STREAM_URL,
+                    healed.streamUrl,
+                )
+                putString(
+                    EXTRA_RADIO_HEALED_NAME, healed.name,
+                )
+            }
             // Headset resume offer (v4.35): the interrupted
             // track and how long the tap window has left,
             // so an in-app chip can show the same offer the
@@ -2291,6 +2331,178 @@ class PlaybackService : MediaLibraryService() {
         if (radioNowPlaying == null) return
         radioNowPlaying = null
         publishSessionExtras()
+    }
+
+    /**
+     * Radio favourite heal (v4.38), service-side: a
+     * favourited station whose saved stream URL died
+     * (definitive dead-stream codes only, see
+     * [RadioBrowser.shouldHealFavourite]) is refreshed
+     * by uuid once per dead URL and replayed — in the
+     * background, screen off, or in the car, not only
+     * while the radio screen happens to be open (the
+     * old UI heal raced the screen lifecycle and a
+     * background favourite simply stayed dead).
+     *
+     * Returns true when this error is owned by the
+     * heal (fetch started, or the same heal already in
+     * flight) so the caller skips the skip/stop path;
+     * false leaves the existing error handling exact.
+     * Browse/recent stations never heal — favourite
+     * only, matched fresh from stored favourites.
+     */
+    private fun maybeHealRadioFavourite(
+        errorCode: Int,
+        errorMediaId: String?,
+    ): Boolean {
+        if (!StreamRecoveryPolicy.isRadioMediaId(errorMediaId)) {
+            return false
+        }
+        val errorUri = player.currentMediaItem
+            ?.localConfiguration?.uri?.toString()
+        val favourites = RadioBrowser.decodeStations(
+            app.settings.radioFavouritesRaw,
+        )
+        val favourite = RadioHealPolicy.favouriteForError(
+            favourites, errorMediaId, errorUri,
+        ) ?: return false
+        if (!RadioBrowser.shouldHealFavourite(
+                favourite,
+                isFavourite = true,
+                attemptedKeys = radioHealAttemptedKeys,
+                errorCode = errorCode,
+            )
+        ) {
+            return false
+        }
+        val key = RadioBrowser.healAttemptKey(favourite)
+            ?: return false
+        if (radioHealInFlightKey == key) {
+            // The same dead URL already has its one
+            // fetch running; a repeat error while it
+            // flies must not start a second one or fall
+            // through to stop/skip under it.
+            return true
+        }
+        radioHealInFlightKey = key
+        radioHealJob?.cancel()
+        radioHealJob = serviceScope.launch {
+            val healed = withContext(Dispatchers.IO) {
+                runCatching {
+                    RadioBrowser.fetchByUuid(favourite.uuid)
+                }.getOrNull()
+            }
+            radioHealInFlightKey = null
+            radioHealJob = null
+            if (healed == null) {
+                // The directory never answered (offline
+                // or uuid unknown): the attempt is NOT
+                // burned, the heal stays available for a
+                // later play press. Stop paused with the
+                // plain radio face, exactly like the
+                // error path's STOP.
+                stopAfterFailedRadioHeal(errorMediaId)
+                return@launch
+            }
+            // Directory answered: this dead URL has had
+            // its one heal, even if the answer carries
+            // the same (still dead) URL — no loop.
+            radioHealAttemptedKeys =
+                RadioBrowser.rememberHealAttempt(
+                    radioHealAttemptedKeys, key,
+                )
+            // Fresh favourites merge: re-read storage at
+            // apply time so a favourite added/removed
+            // during the fetch is never resurrected or
+            // lost; refresh only rewrites the matching
+            // row's stream facts, membership untouched.
+            val freshFavourites = RadioBrowser
+                .decodeStations(
+                    app.settings.radioFavouritesRaw,
+                )
+            val merged = RadioBrowser.refreshFavourites(
+                freshFavourites, listOf(healed),
+            )
+            if (merged != freshFavourites) {
+                app.settings.radioFavouritesRaw =
+                    RadioBrowser.encodeStations(merged)
+            }
+            val healedStation = RadioHealPolicy
+                .healedStation(favourite, healed)
+            // Revalidate before touching the player:
+            // same item, same dead URI, and the user's
+            // play intent as it stands NOW.
+            val currentItem = player.currentMediaItem
+            when (
+                RadioHealPolicy.applyAction(
+                    errorMediaId = errorMediaId,
+                    errorUri = errorUri,
+                    currentMediaId = currentItem?.mediaId,
+                    currentUri = currentItem
+                        ?.localConfiguration?.uri?.toString(),
+                    healed = healed,
+                    playWhenReady = player.playWhenReady,
+                )
+            ) {
+                RadioHealPolicy.ApplyAction.PLAY_HEALED,
+                RadioHealPolicy.ApplyAction
+                    .STAY_PAUSED_HEALED,
+                -> {
+                    val index = player.currentMediaItemIndex
+                    player.replaceMediaItem(
+                        index,
+                        healedStation.toRadioMediaItem(),
+                    )
+                    player.seekToDefaultPosition()
+                    player.prepare()
+                    if (player.playWhenReady) {
+                        player.play()
+                    } else {
+                        // Paused during the fetch: healed
+                        // in place, never force-played.
+                        player.pause()
+                    }
+                    healedRadioStation = healedStation
+                    publishSessionExtras()
+                    healedRadioStation = null
+                    refreshCustomLayout()
+                    publishWidgetState()
+                }
+                RadioHealPolicy.ApplyAction.MERGE_ONLY -> {
+                    // Player moved on, or the directory
+                    // still lists the dead URL: the
+                    // favourites merge above is the whole
+                    // heal. If the dead station is still
+                    // current, land paused like STOP.
+                    if (player.currentMediaItem?.mediaId ==
+                        errorMediaId
+                    ) {
+                        stopAfterFailedRadioHeal(errorMediaId)
+                    }
+                }
+            }
+        }
+        publishWidgetState()
+        return true
+    }
+
+    /**
+     * A heal that could not revive the station lands
+     * exactly where the plain error path's STOP lands:
+     * paused, neutral AI outcome, truthful radio face.
+     * Only while the dead station is still current —
+     * a station the user already replaced is theirs.
+     */
+    private fun stopAfterFailedRadioHeal(
+        errorMediaId: String?,
+    ) {
+        if (player.currentMediaItem?.mediaId != errorMediaId) {
+            return
+        }
+        aiPlayedSegments.clear()
+        player.pause()
+        refreshCustomLayout()
+        publishWidgetState()
     }
 
     private fun applyRepeatAction(action: RepeatModeAction) {
@@ -3576,6 +3788,19 @@ class PlaybackService : MediaLibraryService() {
                 publishWidgetState()
                 return
             }
+            // Radio favourite heal (v4.38): a dead
+            // favourite stream (2003/2004/2005 only —
+            // network loss already held above, live-edge
+            // already recovered above) refreshes by uuid
+            // here in the service, background included.
+            // One attempt per dead URL; the library error
+            // budget below is not spent on it.
+            if (maybeHealRadioFavourite(
+                    error.errorCode, errorMediaId,
+                )
+            ) {
+                return
+            }
             // A queued file is corrupt or unreadable: skip it
             // instead of stopping the music mid-drive — but a
             // queue that was paused (a restored session loads
@@ -4633,6 +4858,14 @@ class PlaybackService : MediaLibraryService() {
             "radio_now_playing_media_id"
         const val EXTRA_RADIO_NOW_PLAYING_TITLE =
             "radio_now_playing_title"
+
+        /** Session-extras keys for a healed favourite (v4.38). */
+        const val EXTRA_RADIO_HEALED_MEDIA_ID =
+            "radio_healed_media_id"
+        const val EXTRA_RADIO_HEALED_STREAM_URL =
+            "radio_healed_stream_url"
+        const val EXTRA_RADIO_HEALED_NAME =
+            "radio_healed_name"
 
         /**
          * Headset resume offer (v4.35): the notification

@@ -19,11 +19,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentPaste
@@ -78,6 +79,8 @@ import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.PodcastDownloadStatus
 import com.offerpk.musicdownloader.download.PodcastEpisode
+import com.offerpk.musicdownloader.download.PodcastEpisodeFilter
+import com.offerpk.musicdownloader.download.PodcastEpisodeFilterPlanner
 import com.offerpk.musicdownloader.download.PodcastEpisodePlanner
 import com.offerpk.musicdownloader.download.PodcastState
 import com.offerpk.musicdownloader.download.PodcastSubscription
@@ -205,12 +208,21 @@ fun PodcastScreen(
         )
     }
     val urduState by urduController.state.collectAsState()
+    val podcastListState = rememberLazyListState()
     val urduLanguageAnchor = remember { BringIntoViewRequester() }
     LaunchedEffect(urduLandingRequest) {
         if (urduLandingRequest > 0) {
             podcastLanguage = PodcastLanguage.URDU
             app?.settings?.podcastLanguage = PodcastLanguage.URDU
             kotlinx.coroutines.delay(60)
+            // v4.38 LazyColumn: the language card (item
+            // index 4 — title, AI card, link, paste/play
+            // above it, all unconditional) may not be
+            // composed yet, so scroll it into composition
+            // first, then the anchor settles it exactly.
+            runCatching {
+                podcastListState.animateScrollToItem(4)
+            }
             runCatching { urduLanguageAnchor.bringIntoView() }
             onUrduLandingRequestConsumed()
         }
@@ -226,6 +238,11 @@ fun PodcastScreen(
         mutableStateOf(false)
     }
     var cleanupConfirm by remember { mutableStateOf(false) }
+    // Episode filter chips (v4.38): display-only, the
+    // whole list still drives storage/cleanup/delete.
+    var episodeFilter by rememberSaveable {
+        mutableStateOf<PodcastEpisodeFilter>(PodcastEpisodeFilter.ALL)
+    }
     var unsubscribeConfirmUrl by remember { mutableStateOf<String?>(null) }
 
     val resolving = state is PodcastState.Resolving
@@ -320,409 +337,483 @@ fun PodcastScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+    // Single LazyColumn (v4.38): episode and
+    // subscription cards compose only near the screen,
+    // with stable keys. Every other block is one item;
+    // storage, cleanup and delete stay whole-list.
+    LazyColumn(
+        state = podcastListState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(
-            text = stringResource(R.string.pc_title),
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.semantics { heading() },
-        )
-
-        PodcastAiCard(
-            episodes = episodes,
-            subscriptions = subscriptions,
-            engineReady = ready,
-            onListen = { viewModel.play(it) },
-        )
-
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it },
-            label = { Text(stringResource(R.string.pc_hint)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            OutlinedButton(
-                onClick = {
-                    val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
-                    if (pasted.isNotEmpty()) url = pasted
-                },
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ContentPaste,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.download_paste),
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-            Button(
-                onClick = {
-                    // Speed persists across podcasts: a fresh link
-                    // starts at the last chosen speed, not silently
-                    // back at 1x because a preview/song reset it.
-                    savedPodcast?.let {
-                        transport?.setPlaybackSpeed(
-                            StreamRecoveryPolicy.sanitizeSpeed(
-                                it.speed, SavedPodcast.SPEEDS,
-                            ),
-                        )
-                    }
-                    viewModel.play(url)
-                },
-                enabled = url.isNotBlank() && ready && !resolving,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.pc_play))
-            }
-        }
-
-        // Language select: original voice / Urdu. Urdu is machine
-        // translation of the captions read aloud — said plainly,
-        // never sold as dubbing. The anchor box is the exact
-        // landing for AI-home / Tools deep links (v3.70).
-        Box(
-            modifier = Modifier.bringIntoViewRequester(
-                urduLanguageAnchor,
-            ),
-        ) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.pc_lang_title),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    FilterChip(
-                        selected =
-                            podcastLanguage == PodcastLanguage.ORIGINAL,
-                        onClick = {
-                            podcastLanguage = PodcastLanguage.ORIGINAL
-                            app?.settings?.podcastLanguage =
-                                PodcastLanguage.ORIGINAL
-                            urduController.stop()
-                        },
-                        label = {
-                            Text(
-                                stringResource(R.string.pc_lang_original),
-                            )
-                        },
-                    )
-                    FilterChip(
-                        selected =
-                            podcastLanguage == PodcastLanguage.URDU,
-                        onClick = {
-                            podcastLanguage = PodcastLanguage.URDU
-                            app?.settings?.podcastLanguage =
-                                PodcastLanguage.URDU
-                            playingTrack?.let { track ->
-                                urduController.start(
-                                    track.videoId, urduVolumeChoice,
-                                )
-                            }
-                        },
-                        label = {
-                            Text(stringResource(R.string.pc_lang_urdu))
-                        },
-                    )
-                }
-                if (podcastLanguage == PodcastLanguage.URDU) {
-                    FlowRow(
-                        horizontalArrangement =
-                            Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        PodcastOriginalVolume.entries.forEach { choice ->
-                            FilterChip(
-                                selected = urduVolumeChoice == choice,
-                                onClick = {
-                                    urduVolumeChoice = choice
-                                    app?.settings
-                                        ?.podcastUrduOriginalVolume =
-                                        choice
-                                    urduController
-                                        .setVolumeChoice(choice)
-                                },
-                                label = {
-                                    Text(
-                                        stringResource(
-                                            if (choice ==
-                                                PodcastOriginalVolume.MUTED
-                                            ) {
-                                                R.string
-                                                    .pc_urdu_volume_muted
-                                            } else {
-                                                R.string.pc_urdu_volume_low
-                                            },
-                                        ),
-                                    )
-                                },
-                            )
-                        }
-                    }
-                    Text(
-                        text = stringResource(R.string.pc_lang_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color =
-                            MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    PodcastUrduStatus(
-                        state = urduState,
-                        onDownloadModel = {
-                            urduController.downloadModel()
-                        },
-                        onInstallVoice = {
-                            runCatching {
-                                context.startActivity(
-                                    PodcastUrduSpeaker
-                                        .installVoiceIntent(),
-                                )
-                            }.isSuccess
-                        },
-                    )
-                }
-            }
-        }
-        }
-
-        // Episode manager actions for the pasted link.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            OutlinedButton(
-                onClick = { viewModel.addEpisode(url) },
-                enabled = url.isNotBlank(),
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.pc_add_episode))
-            }
-            OutlinedButton(
-                onClick = { viewModel.addAndDownloadEpisode(url) },
-                enabled = url.isNotBlank() && ready,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.pc_download_episode))
-            }
-        }
-        episodeError?.let { error ->
-            StatusCard(
-                icon = {
-                    Icon(
-                        imageVector = Icons.Filled.ErrorOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                },
-                text = error,
-                actionLabel = stringResource(R.string.library_cancel),
-                onAction = { viewModel.clearEpisodeError() },
+        item(key = "title") {
+            Text(
+                text = stringResource(R.string.pc_title),
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
             )
         }
-
-        // Resume offer: a podcast was left part-way through.
-        val saved = savedPodcast
-        if (state is PodcastState.Idle && saved != null && saved.isResumable()) {
+        item(key = "ai") {
+            PodcastAiCard(
+                episodes = episodes,
+                subscriptions = subscriptions,
+                engineReady = ready,
+                onListen = { viewModel.play(it) },
+            )
+        }
+        item(key = "url") {
+            OutlinedTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = { Text(stringResource(R.string.pc_hint)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        item(key = "pastePlay") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
+                        if (pasted.isNotEmpty()) url = pasted
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentPaste,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.download_paste),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+                Button(
+                    onClick = {
+                        // Speed persists across podcasts: a fresh link
+                        // starts at the last chosen speed, not silently
+                        // back at 1x because a preview/song reset it.
+                        savedPodcast?.let {
+                            transport?.setPlaybackSpeed(
+                                StreamRecoveryPolicy.sanitizeSpeed(
+                                    it.speed, SavedPodcast.SPEEDS,
+                                ),
+                            )
+                        }
+                        viewModel.play(url)
+                    },
+                    enabled = url.isNotBlank() && ready && !resolving,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.pc_play))
+                }
+            }
+        }
+        item(key = "language") {
+            // Language select: original voice / Urdu. Urdu is machine
+            // translation of the captions read aloud — said plainly,
+            // never sold as dubbing. The anchor box is the exact
+            // landing for AI-home / Tools deep links (v3.70).
+            Box(
+                modifier = Modifier.bringIntoViewRequester(
+                    urduLanguageAnchor,
+                ),
+            ) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.pc_resume_title),
+                        text = stringResource(R.string.pc_lang_title),
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    if (saved.title.isNotBlank()) {
-                        Text(
-                            text = saved.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        FilterChip(
+                            selected =
+                                podcastLanguage == PodcastLanguage.ORIGINAL,
+                            onClick = {
+                                podcastLanguage = PodcastLanguage.ORIGINAL
+                                app?.settings?.podcastLanguage =
+                                    PodcastLanguage.ORIGINAL
+                                urduController.stop()
+                            },
+                            label = {
+                                Text(
+                                    stringResource(R.string.pc_lang_original),
+                                )
+                            },
+                        )
+                        FilterChip(
+                            selected =
+                                podcastLanguage == PodcastLanguage.URDU,
+                            onClick = {
+                                podcastLanguage = PodcastLanguage.URDU
+                                app?.settings?.podcastLanguage =
+                                    PodcastLanguage.URDU
+                                playingTrack?.let { track ->
+                                    urduController.start(
+                                        track.videoId, urduVolumeChoice,
+                                    )
+                                }
+                            },
+                            label = {
+                                Text(stringResource(R.string.pc_lang_urdu))
+                            },
                         )
                     }
-                    Text(
-                        text = if (saved.durationMs > 0) {
-                            stringResource(R.string.pc_left_at_of, formatDurationMillis(saved.positionMs), formatDurationMillis(saved.durationMs))
-                        } else {
-                            stringResource(R.string.pc_left_at, formatDurationMillis(saved.positionMs))
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Button(
-                            onClick = {
-                                url = saved.url
-                                transport?.setPlaybackSpeed(saved.speed)
-                                viewModel.play(saved.url, saved.positionMs)
-                            },
-                            enabled = ready && !resolving,
-                            modifier = Modifier.weight(1f),
+                    if (podcastLanguage == PodcastLanguage.URDU) {
+                        FlowRow(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(stringResource(R.string.pc_resume))
+                            PodcastOriginalVolume.entries.forEach { choice ->
+                                FilterChip(
+                                    selected = urduVolumeChoice == choice,
+                                    onClick = {
+                                        urduVolumeChoice = choice
+                                        app?.settings
+                                            ?.podcastUrduOriginalVolume =
+                                            choice
+                                        urduController
+                                            .setVolumeChoice(choice)
+                                    },
+                                    label = {
+                                        Text(
+                                            stringResource(
+                                                if (choice ==
+                                                    PodcastOriginalVolume.MUTED
+                                                ) {
+                                                    R.string
+                                                        .pc_urdu_volume_muted
+                                                } else {
+                                                    R.string.pc_urdu_volume_low
+                                                },
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
                         }
-                        OutlinedButton(
-                            onClick = {
-                                clearSavedPodcast(prefs)
-                                savedPodcast = null
+                        Text(
+                            text = stringResource(R.string.pc_lang_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color =
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        PodcastUrduStatus(
+                            state = urduState,
+                            onDownloadModel = {
+                                urduController.downloadModel()
                             },
-                            modifier = Modifier.weight(1f),
+                            onInstallVoice = {
+                                runCatching {
+                                    context.startActivity(
+                                        PodcastUrduSpeaker
+                                            .installVoiceIntent(),
+                                    )
+                                }.isSuccess
+                            },
+                        )
+                    }
+                }
+            }
+            }
+        }
+        item(key = "episodeActions") {
+            // Episode manager actions for the pasted link.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { viewModel.addEpisode(url) },
+                    enabled = url.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.pc_add_episode))
+                }
+                OutlinedButton(
+                    onClick = { viewModel.addAndDownloadEpisode(url) },
+                    enabled = url.isNotBlank() && ready,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.pc_download_episode))
+                }
+            }
+        }
+        if (episodeError != null) item(key = "episodeError") {
+            episodeError?.let { error ->
+                StatusCard(
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Filled.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    text = error,
+                    actionLabel = stringResource(R.string.library_cancel),
+                    onAction = { viewModel.clearEpisodeError() },
+                )
+            }
+        }
+        if (state is PodcastState.Idle &&
+            savedPodcast?.isResumable() == true
+        ) item(key = "resume") {
+            // Resume offer: a podcast was left part-way through.
+            val saved = savedPodcast
+            if (state is PodcastState.Idle && saved != null && saved.isResumable()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.pc_resume_title),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        if (saved.title.isNotBlank()) {
+                            Text(
+                                text = saved.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = if (saved.durationMs > 0) {
+                                stringResource(R.string.pc_left_at_of, formatDurationMillis(saved.positionMs), formatDurationMillis(saved.durationMs))
+                            } else {
+                                stringResource(R.string.pc_left_at, formatDurationMillis(saved.positionMs))
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(stringResource(R.string.pc_start_over))
+                            Button(
+                                onClick = {
+                                    url = saved.url
+                                    transport?.setPlaybackSpeed(saved.speed)
+                                    viewModel.play(saved.url, saved.positionMs)
+                                },
+                                enabled = ready && !resolving,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(stringResource(R.string.pc_resume))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    clearSavedPodcast(prefs)
+                                    savedPodcast = null
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(stringResource(R.string.pc_start_over))
+                            }
                         }
                     }
                 }
             }
         }
-
-        // Status.
-        when (val s = state) {
-            PodcastState.Idle -> {
-                Text(
-                    text = stringResource(R.string.pc_idle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            is PodcastState.Resolving -> StatusCard(
-                icon = { CircularProgressIndicator(modifier = Modifier.size(24.dp)) },
-                text = stringResource(R.string.pc_resolving),
-            )
-            is PodcastState.Playing -> {
-                val track = s.track
-                PodcastNowPlayingCard(
-                    track = track,
-                    isPlaying = isPlaying,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    speed = speed,
-                    onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                    onSeek = { target ->
-                        playerViewModel.seekTo(target)
-                        // Persist the seek at once: leaving the tab
-                        // or the app dying right after a jump must
-                        // resume from the jumped-to point, not the
-                        // last periodic save.
-                        val clamped = StreamRecoveryPolicy.clampSeek(
-                            target, durationMs,
-                        )
-                        if (clamped >= SAVE_MIN_POSITION_MS &&
-                            !(durationMs > 0 &&
-                                clamped >=
-                                durationMs -
-                                SavedPodcast.RESUME_END_MARGIN_MS)
-                        ) {
-                            val toSave = SavedPodcast(
-                                url = track.watchUrl,
-                                title = track.title,
-                                positionMs = clamped,
-                                durationMs = durationMs,
-                                speed = speed,
-                            )
-                            writeSavedPodcast(prefs, toSave)
-                            savedPodcast = toSave
-                            lastSavedPositionMs = clamped
-                        }
-                    },
-                    onJump = { deltaMs ->
-                        if (transport != null) {
-                            transport.seekBy(deltaMs)
-                        } else {
-                            playerViewModel.seekTo(
-                                (positionMs + deltaMs).coerceIn(
-                                    0L,
-                                    durationMs.coerceAtLeast(0L),
-                                ),
-                            )
-                        }
-                    },
-                    onSpeedSelected = { selected ->
-                        transport?.setPlaybackSpeed(selected)
-                        // Keep the saved speed in step, so a later
-                        // resume comes back at this speed.
-                        prefs.edit().putFloat(
-                            KEY_SPEED,
-                            StreamRecoveryPolicy.sanitizeSpeed(
-                                selected, SavedPodcast.SPEEDS,
-                            ),
-                        ).apply()
-                        savedPodcast = savedPodcast?.copy(speed = selected)
-                    },
-                    onStop = {
-                        // Save the resume point before stopping, so
-                        // reopening the tab offers to continue here.
-                        if (positionMs >= SAVE_MIN_POSITION_MS &&
-                            !(durationMs > 0 &&
-                                positionMs >=
-                                durationMs - SavedPodcast.RESUME_END_MARGIN_MS)
-                        ) {
-                            val toSave = SavedPodcast(
-                                url = track.watchUrl,
-                                title = track.title,
-                                positionMs = positionMs,
-                                durationMs = durationMs,
-                                speed = speed,
-                            )
-                            writeSavedPodcast(prefs, toSave)
-                            savedPodcast = toSave
-                        }
-                        playerViewModel.stopPodcast()
-                        viewModel.clear()
-                    },
-                )
-            }
-            is PodcastState.Error -> StatusCard(
-                icon = {
-                    Icon(
-                        imageVector = Icons.Filled.ErrorOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
+        item(key = "status") {
+            // Status.
+            when (val s = state) {
+                PodcastState.Idle -> {
+                    Text(
+                        text = stringResource(R.string.pc_idle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                },
-                text = s.message,
-                details = s.details,
-                actionLabel = stringResource(R.string.library_cancel),
-                onAction = { viewModel.clearError() },
+                }
+                is PodcastState.Resolving -> StatusCard(
+                    icon = { CircularProgressIndicator(modifier = Modifier.size(24.dp)) },
+                    text = stringResource(R.string.pc_resolving),
+                )
+                is PodcastState.Playing -> {
+                    val track = s.track
+                    PodcastNowPlayingCard(
+                        track = track,
+                        isPlaying = isPlaying,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        speed = speed,
+                        onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                        onSeek = { target ->
+                            playerViewModel.seekTo(target)
+                            // Persist the seek at once: leaving the tab
+                            // or the app dying right after a jump must
+                            // resume from the jumped-to point, not the
+                            // last periodic save.
+                            val clamped = StreamRecoveryPolicy.clampSeek(
+                                target, durationMs,
+                            )
+                            if (clamped >= SAVE_MIN_POSITION_MS &&
+                                !(durationMs > 0 &&
+                                    clamped >=
+                                    durationMs -
+                                    SavedPodcast.RESUME_END_MARGIN_MS)
+                            ) {
+                                val toSave = SavedPodcast(
+                                    url = track.watchUrl,
+                                    title = track.title,
+                                    positionMs = clamped,
+                                    durationMs = durationMs,
+                                    speed = speed,
+                                )
+                                writeSavedPodcast(prefs, toSave)
+                                savedPodcast = toSave
+                                lastSavedPositionMs = clamped
+                            }
+                        },
+                        onJump = { deltaMs ->
+                            if (transport != null) {
+                                transport.seekBy(deltaMs)
+                            } else {
+                                playerViewModel.seekTo(
+                                    (positionMs + deltaMs).coerceIn(
+                                        0L,
+                                        durationMs.coerceAtLeast(0L),
+                                    ),
+                                )
+                            }
+                        },
+                        onSpeedSelected = { selected ->
+                            transport?.setPlaybackSpeed(selected)
+                            // Keep the saved speed in step, so a later
+                            // resume comes back at this speed.
+                            prefs.edit().putFloat(
+                                KEY_SPEED,
+                                StreamRecoveryPolicy.sanitizeSpeed(
+                                    selected, SavedPodcast.SPEEDS,
+                                ),
+                            ).apply()
+                            savedPodcast = savedPodcast?.copy(speed = selected)
+                        },
+                        onStop = {
+                            // Save the resume point before stopping, so
+                            // reopening the tab offers to continue here.
+                            if (positionMs >= SAVE_MIN_POSITION_MS &&
+                                !(durationMs > 0 &&
+                                    positionMs >=
+                                    durationMs - SavedPodcast.RESUME_END_MARGIN_MS)
+                            ) {
+                                val toSave = SavedPodcast(
+                                    url = track.watchUrl,
+                                    title = track.title,
+                                    positionMs = positionMs,
+                                    durationMs = durationMs,
+                                    speed = speed,
+                                )
+                                writeSavedPodcast(prefs, toSave)
+                                savedPodcast = toSave
+                            }
+                            playerViewModel.stopPodcast()
+                            viewModel.clear()
+                        },
+                    )
+                }
+                is PodcastState.Error -> StatusCard(
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Filled.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    text = s.message,
+                    details = s.details,
+                    actionLabel = stringResource(R.string.library_cancel),
+                    onAction = { viewModel.clearError() },
+                )
+            }
+        }
+        item(key = "episodesTitle") {
+            // Episode manager: queue/status, resume, played state,
+            // storage per show. Separate from the library by design.
+            Text(
+                text = stringResource(R.string.pc_episodes_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
             )
         }
-
-        // Episode manager: queue/status, resume, played state,
-        // storage per show. Separate from the library by design.
-        Text(
-            text = stringResource(R.string.pc_episodes_title),
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.semantics { heading() },
-        )
         if (episodes.isEmpty()) {
+        item(key = "episodesEmpty") {
             Text(
                 text = stringResource(R.string.pc_episodes_empty),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        } else {
-            episodes.forEach { episode ->
+        }
+        }
+        if (episodes.isNotEmpty()) {
+            item(key = "episodeFilter") {
+                val counts = PodcastEpisodeFilterPlanner
+                    .counts(episodes)
+                FlowRow(
+                    horizontalArrangement =
+                        Arrangement.spacedBy(8.dp),
+                    verticalArrangement =
+                        Arrangement.spacedBy(4.dp),
+                ) {
+                    PodcastEpisodeFilter.entries.forEach { filter ->
+                        FilterChip(
+                            selected = episodeFilter == filter,
+                            onClick = { episodeFilter = filter },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        when (filter) {
+                                            PodcastEpisodeFilter.ALL ->
+                                                R.string.pc_filter_all
+                                            PodcastEpisodeFilter
+                                                .UNPLAYED ->
+                                                R.string
+                                                    .pc_filter_unplayed
+                                            PodcastEpisodeFilter
+                                                .DOWNLOADED ->
+                                                R.string
+                                                    .pc_filter_downloaded
+                                        },
+                                        counts.forFilter(filter),
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+            val visibleEpisodes = PodcastEpisodeFilterPlanner
+                .filter(episodes, episodeFilter)
+            if (visibleEpisodes.isEmpty()) {
+                item(key = "episodeFilterEmpty") {
+                    Text(
+                        text = stringResource(
+                            R.string.pc_filter_empty,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+            }
+            items(
+                visibleEpisodes,
+                key = { episode -> episode.id },
+            ) { episode ->
                 PodcastEpisodeCard(
                     episode = episode,
                     onPlay = {
@@ -752,7 +843,13 @@ fun PodcastScreen(
                     onDeleteDownload = { episodeToDelete = episode },
                 )
             }
-            val storage = PodcastEpisodePlanner.storageByShow(episodes)
+        }
+        val episodeStorage = PodcastEpisodePlanner
+            .storageByShow(episodes)
+        if (episodeStorage.isNotEmpty()) item(
+            key = "episodeStorage",
+        ) {
+            val storage = episodeStorage
             if (storage.isNotEmpty()) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -795,6 +892,10 @@ fun PodcastScreen(
                     }
                 }
             }
+        }
+        if (episodeToDelete != null) item(
+            key = "episodeDeleteDialog",
+        ) {
             // Delete only after explicit confirmation, and only
             // the episode file — never a library song.
             val deleting = episodeToDelete
@@ -844,145 +945,160 @@ fun PodcastScreen(
                 )
             }
         }
-
-
-        // Subscriptions (v2.84): follow a channel/playlist.
-        // Manual check + ~12h background check; honest note, no
-        // live-alert claim. Auto-download honours its Wi-Fi rule.
-        Text(
-            text = stringResource(R.string.pc_subs_title),
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.semantics { heading() },
-        )
-        OutlinedTextField(
-            value = subscriptionUrl,
-            onValueChange = {
-                subscriptionUrl = it
-                subscriptionBadLink = false
-                subscriptionCapReached = false
-            },
-            label = { Text(stringResource(R.string.pc_subs_hint)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Button(
-                onClick = {
-                    when (viewModel.subscribe(subscriptionUrl)) {
-                        com.offerpk.musicdownloader.download
-                            .PodcastSubscribeOutcome.ADDED,
-                        com.offerpk.musicdownloader.download
-                            .PodcastSubscribeOutcome
-                            .ALREADY_SUBSCRIBED -> {
-                            // subscribe() checks only the new one.
-                            subscriptionUrl = ""
-                        }
-                        com.offerpk.musicdownloader.download
-                            .PodcastSubscribeOutcome
-                            .CAP_REACHED ->
-                            subscriptionCapReached = true
-                        com.offerpk.musicdownloader.download
-                            .PodcastSubscribeOutcome
-                            .INVALID_LINK ->
-                            subscriptionBadLink = true
-                    }
+        item(key = "subsTitle") {
+            // Subscriptions (v2.84): follow a channel/playlist.
+            // Manual check + ~12h background check; honest note, no
+            // live-alert claim. Auto-download honours its Wi-Fi rule.
+            Text(
+                text = stringResource(R.string.pc_subs_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
+        item(key = "subsUrl") {
+            OutlinedTextField(
+                value = subscriptionUrl,
+                onValueChange = {
+                    subscriptionUrl = it
+                    subscriptionBadLink = false
+                    subscriptionCapReached = false
                 },
-                enabled = subscriptionUrl.isNotBlank(),
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.pc_subs_add))
-            }
-            OutlinedButton(
-                onClick = { viewModel.checkSubscriptionsNow() },
-                enabled = ready && !subscriptionChecking &&
-                    subscriptions.isNotEmpty(),
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    stringResource(
-                        if (subscriptionChecking) {
-                            R.string.pc_subs_checking
-                        } else {
-                            R.string.pc_subs_check_now
-                        },
-                    ),
-                )
-            }
-        }
-        if (subscriptionCapReached) {
-            Text(
-                text = stringResource(
-                    R.string.pc_subs_cap_reached,
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
+                label = { Text(stringResource(R.string.pc_subs_hint)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (subscriptionBadLink) {
-            Text(
-                text = stringResource(R.string.pc_subs_bad_link),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-        Text(
-            text = stringResource(R.string.pc_subs_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        // Backlog prefetch (v4.37): opt-in, default
-        // off; Wi-Fi-only always, existing gates hold.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics(mergeDescendants = true) {}
-                .toggleable(
-                    value = backlogPrefetch,
-                    role = Role.Switch,
-                    onValueChange = { enabled ->
-                        backlogPrefetch = enabled
-                        app?.settings
-                            ?.podcastBacklogPrefetchEnabled =
-                            enabled
-                        if (enabled) {
-                            viewModel.runBacklogPrefetch()
+        item(key = "subsButtons") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    onClick = {
+                        when (viewModel.subscribe(subscriptionUrl)) {
+                            com.offerpk.musicdownloader.download
+                                .PodcastSubscribeOutcome.ADDED,
+                            com.offerpk.musicdownloader.download
+                                .PodcastSubscribeOutcome
+                                .ALREADY_SUBSCRIBED -> {
+                                // subscribe() checks only the new one.
+                                subscriptionUrl = ""
+                            }
+                            com.offerpk.musicdownloader.download
+                                .PodcastSubscribeOutcome
+                                .CAP_REACHED ->
+                                subscriptionCapReached = true
+                            com.offerpk.musicdownloader.download
+                                .PodcastSubscribeOutcome
+                                .INVALID_LINK ->
+                                subscriptionBadLink = true
                         }
                     },
-                )
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+                    enabled = subscriptionUrl.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.pc_subs_add))
+                }
+                OutlinedButton(
+                    onClick = { viewModel.checkSubscriptionsNow() },
+                    enabled = ready && !subscriptionChecking &&
+                        subscriptions.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        stringResource(
+                            if (subscriptionChecking) {
+                                R.string.pc_subs_checking
+                            } else {
+                                R.string.pc_subs_check_now
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+        if (subscriptionCapReached) item(key = "subsCap") {
+            if (subscriptionCapReached) {
                 Text(
                     text = stringResource(
-                        R.string.pc_backlog_prefetch_title,
+                        R.string.pc_subs_cap_reached,
                     ),
                     style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text = stringResource(
-                        R.string.pc_backlog_prefetch_desc,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme
-                        .onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
-            Switch(
-                checked = backlogPrefetch,
-                onCheckedChange = null,
+        }
+        if (subscriptionBadLink) item(key = "subsBadLink") {
+            if (subscriptionBadLink) {
+                Text(
+                    text = stringResource(R.string.pc_subs_bad_link),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        item(key = "subsNote") {
+            Text(
+                text = stringResource(R.string.pc_subs_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        item(key = "prefetchToggle") {
+            // Backlog prefetch (v4.37): opt-in, default
+            // off; Wi-Fi-only always, existing gates hold.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {}
+                    .toggleable(
+                        value = backlogPrefetch,
+                        role = Role.Switch,
+                        onValueChange = { enabled ->
+                            backlogPrefetch = enabled
+                            app?.settings
+                                ?.podcastBacklogPrefetchEnabled =
+                                enabled
+                            if (enabled) {
+                                viewModel.runBacklogPrefetch()
+                            }
+                        },
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(
+                            R.string.pc_backlog_prefetch_title,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.pc_backlog_prefetch_desc,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = backlogPrefetch,
+                    onCheckedChange = null,
+                )
+            }
+        }
         if (subscriptions.isEmpty()) {
+        item(key = "subsEmpty") {
             Text(
                 text = stringResource(R.string.pc_subs_empty),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
         } else {
+        item(key = "subsSummary") {
             val nowMs = System.currentTimeMillis()
             val summary = PodcastSubscriptionPlanner
                 .checkSummary(subscriptions, nowMs)
@@ -994,7 +1110,9 @@ fun PodcastScreen(
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            subscriptionProgress?.let { progress ->
+        }
+        subscriptionProgress?.let { progress ->
+            item(key = "subsProgress") {
                 Text(
                     text = stringResource(
                         R.string.pc_subs_checking_one,
@@ -1006,7 +1124,11 @@ fun PodcastScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            subscriptions.forEach { subscription ->
+            }
+            items(
+                subscriptions,
+                key = { subscription -> subscription.url },
+            ) { subscription ->
                 PodcastSubscriptionCard(
                     subscription = subscription,
                     checkingThis = subscriptionProgress?.url ==
@@ -1033,114 +1155,127 @@ fun PodcastScreen(
                 )
             }
         }
-
-        // Played cleanup: only played downloaded episode files,
-        // only after explicit confirmation — never automatic.
+        // Played cleanup: only played downloaded episode
+        // files, only after explicit confirmation — never
+        // automatic, and always the WHOLE list (v4.38
+        // filter is display-only).
         val cleanupCandidates = PodcastSubscriptionPlanner
             .playedCleanupCandidates(episodes)
-        if (cleanupCandidates.isNotEmpty()) {
-            OutlinedButton(
-                onClick = { cleanupConfirm = true },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    stringResource(
-                        R.string.pc_cleanup_played,
-                        formatFileSize(
-                            PodcastSubscriptionPlanner
-                                .playedCleanupBytes(episodes),
-                        ),
-                    ),
-                )
-            }
-        }
-        unsubscribeConfirmUrl?.let { confirmUrl ->
-            ResponsiveAlertDialog(
-                onDismissRequest = { unsubscribeConfirmUrl = null },
-                title = {
-                    Text(stringResource(R.string.pc_subs_remove))
-                },
-                text = {
+        if (cleanupCandidates.isNotEmpty()) item(
+            key = "cleanup",
+        ) {
+            if (cleanupCandidates.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { cleanupConfirm = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(
                         stringResource(
-                            R.string.pc_unsubscribe_confirm_body,
-                        ),
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            viewModel.unsubscribe(confirmUrl)
-                            unsubscribeConfirmUrl = null
-                        },
-                    ) {
-                        Text(stringResource(R.string.pc_subs_remove))
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { unsubscribeConfirmUrl = null },
-                    ) {
-                        Text(stringResource(R.string.library_cancel))
-                    }
-                },
-            )
-        }
-        if (cleanupConfirm) {
-            ResponsiveAlertDialog(
-                onDismissRequest = { cleanupConfirm = false },
-                title = {
-                    Text(
-                        stringResource(
-                            R.string.pc_cleanup_confirm_title,
-                        ),
-                    )
-                },
-                text = {
-                    Text(
-                        stringResource(
-                            R.string.pc_cleanup_confirm_body,
-                            cleanupCandidates.size,
+                            R.string.pc_cleanup_played,
                             formatFileSize(
                                 PodcastSubscriptionPlanner
                                     .playedCleanupBytes(episodes),
                             ),
                         ),
                     )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            viewModel.cleanupPlayedEpisodes(
-                                confirmed = true,
-                            )
-                            cleanupConfirm = false
-                        },
-                    ) {
+                }
+            }
+        }
+        if (unsubscribeConfirmUrl != null) item(
+            key = "unsubscribeDialog",
+        ) {
+            unsubscribeConfirmUrl?.let { confirmUrl ->
+                ResponsiveAlertDialog(
+                    onDismissRequest = { unsubscribeConfirmUrl = null },
+                    title = {
+                        Text(stringResource(R.string.pc_subs_remove))
+                    },
+                    text = {
                         Text(
                             stringResource(
-                                R.string.pc_cleanup_confirm_yes,
+                                R.string.pc_unsubscribe_confirm_body,
                             ),
                         )
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { cleanupConfirm = false },
-                    ) {
-                        Text(stringResource(R.string.library_cancel))
-                    }
-                },
-            )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.unsubscribe(confirmUrl)
+                                unsubscribeConfirmUrl = null
+                            },
+                        ) {
+                            Text(stringResource(R.string.pc_subs_remove))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { unsubscribeConfirmUrl = null },
+                        ) {
+                            Text(stringResource(R.string.library_cancel))
+                        }
+                    },
+                )
+            }
+        }
+        if (cleanupConfirm) item(key = "cleanupDialog") {
+            if (cleanupConfirm) {
+                ResponsiveAlertDialog(
+                    onDismissRequest = { cleanupConfirm = false },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string.pc_cleanup_confirm_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string.pc_cleanup_confirm_body,
+                                cleanupCandidates.size,
+                                formatFileSize(
+                                    PodcastSubscriptionPlanner
+                                        .playedCleanupBytes(episodes),
+                                ),
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.cleanupPlayedEpisodes(
+                                    confirmed = true,
+                                )
+                                cleanupConfirm = false
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.pc_cleanup_confirm_yes,
+                                ),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { cleanupConfirm = false },
+                        ) {
+                            Text(stringResource(R.string.library_cancel))
+                        }
+                    },
+                )
+            }
+        }
+        item(key = "managerNote") {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.pc_manager_note),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = stringResource(R.string.pc_manager_note),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(16.dp),
-            )
-        }
     }
 }
 

@@ -417,4 +417,93 @@ class DownloadQueueUxTest {
         assertEquals(1, decoded.size)
         assertEquals("https://y/1", decoded[0].url)
     }
+
+    @Test
+    fun categoryFilterIsDisplayOnlyAndCountsAddUp() {
+        // v4.38: filter hides cards only; podcast never
+        // folds into a song category, Auto is its own.
+        val cats = listOf(
+            ContentCategory.SONGS, ContentCategory.SONGS,
+            ContentCategory.NAAT, null,
+        )
+        val counts = DownloadQueueUx.filterCounts(cats, 3)
+        assertEquals(7, counts[DownloadQueueUx.CategoryFilter.ALL])
+        assertEquals(2, counts[DownloadQueueUx.CategoryFilter.SONGS])
+        assertEquals(1, counts[DownloadQueueUx.CategoryFilter.NAAT])
+        assertEquals(0, counts[DownloadQueueUx.CategoryFilter.QAWWALI])
+        assertEquals(1, counts[DownloadQueueUx.CategoryFilter.AUTO])
+        assertEquals(3, counts[DownloadQueueUx.CategoryFilter.PODCAST])
+        assertTrue(
+            DownloadQueueUx.matchesFilter(
+                DownloadQueueUx.CategoryFilter.ALL, null,
+            ),
+        )
+        assertTrue(
+            !DownloadQueueUx.matchesFilter(
+                DownloadQueueUx.CategoryFilter.PODCAST,
+                ContentCategory.SONGS,
+            ),
+        )
+        assertTrue(
+            !DownloadQueueUx.matchesFilter(
+                DownloadQueueUx.CategoryFilter.SONGS, null,
+            ),
+        )
+        assertTrue(
+            DownloadQueueUx.matchesFilter(
+                DownloadQueueUx.CategoryFilter.AUTO, null,
+            ),
+        )
+        assertTrue(
+            DownloadQueueUx.matchesPodcastFilter(
+                DownloadQueueUx.CategoryFilter.PODCAST,
+            ),
+        )
+        assertTrue(
+            !DownloadQueueUx.matchesPodcastFilter(
+                DownloadQueueUx.CategoryFilter.NAAT,
+            ),
+        )
+    }
+
+    @Test
+    fun moveToFrontHidesAtPositionOne() {
+        val queued = Job(
+            "youtube", "u", JobStatus.QUEUED,
+            ContentCategory.NAAT,
+        )
+        assertTrue(!DownloadQueueUx.showMoveToFront(queued, 1))
+        assertTrue(DownloadQueueUx.showMoveToFront(queued, 2))
+        // Unnumbered keeps the old behaviour.
+        assertTrue(DownloadQueueUx.showMoveToFront(queued, null))
+        val backoff = queued.copy(retryWaiting = true)
+        assertTrue(!DownloadQueueUx.showMoveToFront(backoff, 3))
+        val active = queued.copy(status = JobStatus.ACTIVE)
+        assertTrue(!DownloadQueueUx.showMoveToFront(active, 3))
+        // Podcast: first queued hides, later queued shows,
+        // waiting/failed never show.
+        assertTrue(!DownloadQueueUx.showPodcastMoveToFront(true, 0))
+        assertTrue(DownloadQueueUx.showPodcastMoveToFront(true, 1))
+        assertTrue(!DownloadQueueUx.showPodcastMoveToFront(false, 2))
+    }
+
+    @Test
+    fun unknownPercentIsIndeterminateNeverFakeZero() {
+        assertEquals(
+            DownloadQueueUx.ActiveProgress.INDETERMINATE,
+            DownloadQueueUx.activeProgress(-1f),
+        )
+        assertEquals(
+            DownloadQueueUx.ActiveProgress.INDETERMINATE,
+            DownloadQueueUx.activeProgress(Float.NaN),
+        )
+        assertEquals(
+            DownloadQueueUx.ActiveProgress.DETERMINATE,
+            DownloadQueueUx.activeProgress(0f),
+        )
+        assertEquals(
+            DownloadQueueUx.ActiveProgress.DETERMINATE,
+            DownloadQueueUx.activeProgress(140f),
+        )
+    }
 }

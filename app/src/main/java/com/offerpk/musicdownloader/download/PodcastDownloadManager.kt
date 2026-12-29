@@ -465,6 +465,33 @@ object PodcastDownloadManager {
         )
     }
 
+    /**
+     * Move a waiting episode to the front of the
+     * podcast download queue (v4.38). Order only:
+     * status and every gate flag stay exactly as they
+     * were, and the queue re-check below runs the
+     * same Wi-Fi / budget / schedule / storage gates
+     * as any other start — moving can make an eligible
+     * episode start now, it can never make a held one
+     * bypass its hold. Returns true only when the
+     * order really changed, so the UI button can give
+     * honest feedback (already-first / not queued =
+     * false, nothing moved).
+     */
+    fun moveQueuedEpisodeToFront(id: String): Boolean {
+        var changed = false
+        updateEpisodes { current ->
+            val next = PodcastEpisodePlanner
+                .moveQueuedToFront(current, id)
+            changed = next !== current
+            next
+        }
+        if (changed) {
+            refreshEpisodeQueue()
+        }
+        return changed
+    }
+
     /** True while an episode waits for the scheduler window. */
     fun hasScheduleWaitingEpisode(): Boolean =
         _episodes.value.any {

@@ -141,7 +141,7 @@ object RadioListLogic {
 
 /** What the radio row/card must say right now (v3.82). */
 enum class RadioPlaybackUiState {
-    NONE, LOADING, PLAYING, PAUSED, FAILED,
+    NONE, LOADING, BUFFERING, PLAYING, PAUSED, FAILED,
 }
 
 object RadioPlaybackPolicy {
@@ -151,11 +151,24 @@ object RadioPlaybackPolicy {
     const val STATE_READY = 3
     const val STATE_ENDED = 4
 
+    /**
+     * Buffering truth (v4.38): [isPlaying] here is the
+     * controller's play-intent face (playWhenReady while
+     * buffering/ready), so BUFFERING without it is a
+     * station the user paused mid-buffer — that reads
+     * Paused, never "Connecting…" forever. BUFFERING
+     * with play intent after this station already
+     * reached READY once ([everReady]) is a rebuffer
+     * and says Buffering; before first READY it is the
+     * honest first Connecting. No state ever invents a
+     * percent — a live stream has no truthful one.
+     */
     fun state(
         hasStation: Boolean,
         playbackState: Int,
         isPlaying: Boolean,
         hasError: Boolean,
+        everReady: Boolean = false,
     ): RadioPlaybackUiState = when {
         !hasStation -> RadioPlaybackUiState.NONE
         hasError -> RadioPlaybackUiState.FAILED
@@ -169,6 +182,10 @@ object RadioPlaybackPolicy {
         playbackState == STATE_READY ||
             playbackState == STATE_IDLE ->
             RadioPlaybackUiState.PAUSED
+        playbackState == STATE_BUFFERING && !isPlaying ->
+            RadioPlaybackUiState.PAUSED
+        playbackState == STATE_BUFFERING && everReady ->
+            RadioPlaybackUiState.BUFFERING
         else -> RadioPlaybackUiState.LOADING
     }
 

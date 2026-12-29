@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.AndroidViewModel
@@ -21,6 +22,7 @@ import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.LocalizedMessage
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.download.DownloadService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -185,6 +187,109 @@ object UpdateTruthPolicy {
 }
 
 /**
+ * What the updater foreground lane shows (v4.38):
+ * one transfer's identity + progress, published by
+ * [UpdateViewModel] and read by DownloadService,
+ * which already keeps song/podcast downloads alive.
+ * The transfer itself, its .part resume, verification
+ * and install routes are untouched — the lane only
+ * keeps the process foreground and tells the truth
+ * in the notification, with a generation-safe cancel.
+ */
+data class UpdaterLaneStatus(
+    /** Transfer generation; a stale cancel never applies. */
+    val generation: Int,
+    val versionName: String,
+    /** Null = total unknown yet; never a fake 0%. */
+    val percent: Int?,
+    val doneBytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    /** Gate/retry pause wording, when paused. */
+    val pausedMessage: String? = null,
+)
+
+/** Pure updater-lane decisions (v4.38). */
+object UpdaterLanePolicy {
+
+    /** Lane status for a UI state, null when not transferring. */
+    fun statusFor(
+        state: UpdateState,
+        generation: Int,
+    ): UpdaterLaneStatus? =
+        (state as? UpdateState.Downloading)?.let {
+            UpdaterLaneStatus(
+                generation = generation,
+                versionName = it.versionName,
+                percent = it.percent,
+                doneBytes = it.doneBytes,
+                totalBytes = it.totalBytes,
+                pausedMessage = it.pausedMessage,
+            )
+        }
+
+    enum class StartDecision {
+        /** App foreground: bring the lane up, transfer. */
+        START_LANE_AND_TRANSFER,
+
+        /**
+         * App background: never start a foreground
+         * service from here and never transfer
+         * unprotected — park the .part exactly as it
+         * is and resume when the app returns.
+         */
+        PARK_UNTIL_FOREGROUND,
+    }
+
+    fun startDecision(
+        appForeground: Boolean,
+    ): StartDecision =
+        if (appForeground) {
+            StartDecision.START_LANE_AND_TRANSFER
+        } else {
+            StartDecision.PARK_UNTIL_FOREGROUND
+        }
+
+    enum class ParkAction {
+        /**
+         * The user just tapped Download and Android
+         * refused the lane: say so plainly with Retry;
+         * kept .part bytes stay for the retry.
+         */
+        FAIL_WITH_RETRY,
+
+        /**
+         * An automatic resume/gate wake could not get
+         * the lane: park quietly as Available, resume
+         * on return to foreground. Never a failure,
+         * never a delete.
+         */
+        PARK_QUIETLY,
+    }
+
+    fun parkAction(manualOverride: Boolean): ParkAction =
+        if (manualOverride) {
+            ParkAction.FAIL_WITH_RETRY
+        } else {
+            ParkAction.PARK_QUIETLY
+        }
+
+    /**
+     * A notification cancel applies only to the exact
+     * transfer generation it was posted for, and only
+     * while that transfer is really downloading — a
+     * stale notification can never kill a newer
+     * transfer, an install, or a finished download.
+     */
+    fun cancelApplies(
+        requestGeneration: Int,
+        currentGeneration: Int,
+        state: UpdateState,
+    ): Boolean =
+        requestGeneration == currentGeneration &&
+            state is UpdateState.Downloading
+}
+
+/**
  * In-app updates: check GitHub for a newer version, download the APK
  * inside the app, and hand it to the system installer.
  *
@@ -278,6 +383,18 @@ class UpdateViewModel(
     private var gateWakeCallback:
         ConnectivityManager.NetworkCallback? = null
     private var gateWakeRelease: LatestRelease? = null
+
+    /**
+     * Transfer parked because the updater foreground
+     * lane could not start from the background
+     * (v4.38): the .part and pending record stay
+     * exactly as they are, and onAppResumed resumes
+     * this exact release. Cleared by a manual
+     * download, cancel, or dismiss — the user's own
+     * choice always wins over the park.
+     */
+    private var foregroundParkedRelease: LatestRelease? =
+        null
 
     private fun unregisterGateWake() {
         val callback = gateWakeCallback ?: return
@@ -469,6 +586,20 @@ class UpdateViewModel(
         // session result here while this ViewModel lives;
         // the persisted attempt covers process death.
         InstallResultReceiver.listener = installListener
+        // Updater lane (v4.38): publish every Downloading
+        // state to DownloadService and own its cancel.
+        // Registered before resumePendingDownload so a
+        // resumed transfer is in the lane from its
+        // first byte.
+        laneCancelHandler = { generation ->
+            cancelFromNotification(generation)
+        }
+        viewModelScope.launch {
+            _state.collect { state ->
+                _laneStatus.value = UpdaterLanePolicy
+                    .statusFor(state, downloadGeneration.get())
+            }
+        }
         reconcileInstallAttempt()
         resumePendingDownload()
     }
@@ -478,6 +609,12 @@ class UpdateViewModel(
         if (InstallResultReceiver.listener === installListener) {
             InstallResultReceiver.listener = null
         }
+        // The transfer dies with viewModelScope; the
+        // lane must not claim it is still downloading.
+        // The kept .part + pending record resume it on
+        // the next launch, exactly as before.
+        _laneStatus.value = null
+        laneCancelHandler = null
         super.onCleared()
     }
 
@@ -757,6 +894,7 @@ class UpdateViewModel(
         ) return
         if (!downloadStarting.compareAndSet(false, true)) return
         keptInstallFile = null
+        foregroundParkedRelease = null
         lastRelease = release
         _downloadDialogHidden.value = false
         // Synchronous state too, so a check finishing in the
@@ -770,6 +908,84 @@ class UpdateViewModel(
         startDownload(release, manualOverride = true)
     }
 
+    /**
+     * Park a transfer that could not get the updater
+     * foreground lane (v4.38): .part bytes and the
+     * pending record stay exactly as they are. A
+     * manual tap that Android refused fails honestly
+     * with Retry; an automatic resume/gate wake parks
+     * quietly as Available and resumes on return to
+     * the foreground. Nothing is deleted either way.
+     */
+    private fun parkTransfer(
+        release: LatestRelease,
+        manualOverride: Boolean,
+    ) {
+        downloadStarting.set(false)
+        _laneStatus.value = null
+        when (UpdaterLanePolicy.parkAction(manualOverride)) {
+            UpdaterLanePolicy.ParkAction.FAIL_WITH_RETRY -> {
+                foregroundParkedRelease = null
+                _state.value = UpdateState.Failed(
+                    text(R.string.err_update_foreground_parked),
+                    canRetry = true,
+                )
+            }
+            UpdaterLanePolicy.ParkAction.PARK_QUIETLY -> {
+                foregroundParkedRelease = release
+                _downloadDialogHidden.value = true
+                _state.value = UpdateState.Available(
+                    release, sizeWarningFor(release),
+                )
+            }
+        }
+    }
+
+    /**
+     * Notification Cancel for the updater lane
+     * (v4.38), generation-safe: only the exact
+     * transfer the notification was posted for can be
+     * cancelled by it. Stopping parks the kept .part
+     * bytes (zero deletion — a later manual Download
+     * resumes from them) and clears the pending
+     * record so the cancelled transfer never
+     * auto-resumes itself on the next launch.
+     */
+    private fun cancelFromNotification(generation: Int) {
+        if (!UpdaterLanePolicy.cancelApplies(
+                generation,
+                downloadGeneration.get(),
+                _state.value,
+            )
+        ) {
+            return
+        }
+        unregisterGateWake()
+        foregroundParkedRelease = null
+        downloadGeneration.incrementAndGet()
+        downloadJob?.cancel()
+        downloadJob = null
+        try {
+            activeConnection?.disconnect()
+        } catch (_: Exception) {
+            // Already gone — cancelling is still complete.
+        }
+        activeConnection = null
+        clearPendingDownload()
+        _laneStatus.value = null
+        _downloadDialogHidden.value = true
+        val release = lastRelease
+        synchronized(stateGate) {
+            _state.value = if (release != null) {
+                UpdateState.Available(
+                    release, sizeWarningFor(release),
+                )
+            } else {
+                UpdateState.Idle
+            }
+        }
+    }
+
     private fun startDownload(
         release: LatestRelease,
         manualOverride: Boolean,
@@ -781,6 +997,44 @@ class UpdateViewModel(
         activeConnection = null
         downloadJob?.cancel()
         val generation = downloadGeneration.incrementAndGet()
+        // Updater foreground lane (v4.38): the transfer
+        // runs under DownloadService's foreground
+        // protection, started ONLY from the foreground.
+        // From the background (gate wake) or on an
+        // Android refusal, the .part parks exactly as
+        // it is — never an unprotected background
+        // transfer, never a delete, never a failure
+        // the user did not cause. Lane status is
+        // published before the service starts so the
+        // service never sees an idle lane and stops
+        // under the transfer it was started for.
+        if (UpdaterLanePolicy.startDecision(appForeground) ==
+            UpdaterLanePolicy.StartDecision
+                .PARK_UNTIL_FOREGROUND
+        ) {
+            parkTransfer(release, manualOverride)
+            return
+        }
+        _laneStatus.value = UpdaterLaneStatus(
+            generation = generation,
+            versionName = release.versionName,
+            percent = null,
+            totalBytes = release.apkSizeBytes,
+        )
+        try {
+            ContextCompat.startForegroundService(
+                getApplication(),
+                Intent(
+                    getApplication(),
+                    DownloadService::class.java,
+                ),
+            )
+        } catch (_: Exception) {
+            // Android refused the foreground start:
+            // park the .part, resume/retry honestly.
+            parkTransfer(release, manualOverride)
+            return
+        }
         downloadJob = viewModelScope.launch(Dispatchers.IO) {
             // Transfer is live and state is Downloading, which
             // guards re-entry from here (v3.98).
@@ -1755,6 +2009,7 @@ class UpdateViewModel(
     /** Stop a running APK download and forget it completely. */
     fun cancelDownload() {
         unregisterGateWake()
+        foregroundParkedRelease = null
         downloadGeneration.incrementAndGet()
         keptInstallFile = null
         val context = getApplication<Application>()
@@ -2056,6 +2311,28 @@ class UpdateViewModel(
         appForeground = true
         foregroundSinceMs = System.currentTimeMillis()
         onReturnedFromSettings()
+        // Updater lane park (v4.38): a transfer that
+        // could not start its foreground lane from the
+        // background resumes now that the app is in
+        // front — same release, same kept .part, same
+        // Wi-Fi/budget gates (a blocked gate re-parks
+        // on the network wake instead of forcing data).
+        val parked = foregroundParkedRelease
+        if (parked != null) {
+            foregroundParkedRelease = null
+            val available = _state.value as?
+                UpdateState.Available
+            if (available?.release == parked) {
+                if (autoGateBlocked(manualOverride = false)) {
+                    registerGateWake(parked)
+                } else {
+                    _downloadDialogHidden.value = true
+                    startDownload(
+                        parked, manualOverride = false,
+                    )
+                }
+            }
+        }
         // v3.92: returning to our app does NOT prove
         // the install died — Android keeps installing
         // in the background (Chief v3.80: Installing,
@@ -2416,6 +2693,11 @@ class UpdateViewModel(
                 checkJob?.cancel()
                 checkJob = null
             }
+            // "Later" also drops a foreground park: the
+            // parked transfer must not resume itself
+            // after the user said not now (v4.38). The
+            // kept .part stays for a manual Download.
+            foregroundParkedRelease = null
             _state.value = UpdateState.Idle
         }
     }
@@ -2643,5 +2925,28 @@ class UpdateViewModel(
         private const val AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
         /** settings.updateDownloadId value for our own transfer. */
         private const val OWN_DOWNLOAD_ID = 1L
+
+        /**
+         * Updater foreground-lane status (v4.38), read
+         * by DownloadService. Static because the
+         * service must observe it without owning a
+         * ViewModel; the live ViewModel publishes and
+         * clears it, and a cleared ViewModel leaves it
+         * null — never a stale "downloading" lane.
+         */
+        private val _laneStatus =
+            MutableStateFlow<UpdaterLaneStatus?>(null)
+        val laneStatus: StateFlow<UpdaterLaneStatus?> =
+            _laneStatus.asStateFlow()
+
+        /** Live ViewModel's generation-safe cancel. */
+        @Volatile
+        internal var laneCancelHandler: ((Int) -> Unit)? =
+            null
+
+        /** Notification cancel tap (generation-bound). */
+        fun requestLaneCancel(generation: Int) {
+            laneCancelHandler?.invoke(generation)
+        }
     }
 }

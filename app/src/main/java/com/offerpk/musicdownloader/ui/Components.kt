@@ -1372,6 +1372,22 @@ internal object MiniPlayerSwipePolicy {
 }
 
 /**
+ * Mini-player progress truth (v4.38): a known duration
+ * gives a clamped fraction; an unknown duration (0 or
+ * negative — a stream that has not reported its length)
+ * or a negative position gives null, and the bar hides
+ * instead of sitting at a fake 0%. Pure, so the rule is
+ * unit-tested without a player.
+ */
+internal object MiniProgressPolicy {
+    fun fraction(positionMs: Long, durationMs: Long): Float? {
+        if (durationMs <= 0L || positionMs < 0L) return null
+        return (positionMs.toFloat() / durationMs)
+            .coerceIn(0f, 1f)
+    }
+}
+
+/**
  * Slim bar above the bottom navigation: what is playing now + play/pause.
  * A 2dp progress bar across the top shows where the song is, and the
  * play/pause button is the same filled green circle as the big player —
@@ -1424,21 +1440,34 @@ fun MiniPlayer(
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         // v4.24: mini progress fills left-to-right in Urdu RTL.
-        MediaLtr {
-        LinearProgressIndicator(
-            progress = {
-                if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-                else 0f
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(3.dp)
-                // v4.22: decorative bar, not a bare-percent
-                // TalkBack stop.
-                .clearAndSetSemantics {},
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        // v4.38: the track is outlineVariant so the unfilled
+        // part is actually visible against the surfaceVariant
+        // ground (it used to be the same colour and vanished),
+        // and an unknown duration hides the bar — a same-height
+        // spacer keeps the layout from jumping when the length
+        // arrives. Still decorative for TalkBack (v4.22).
+        val miniFraction = MiniProgressPolicy.fraction(
+            positionMs, durationMs,
         )
+        if (miniFraction != null) {
+            MediaLtr {
+                LinearProgressIndicator(
+                    progress = { miniFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clearAndSetSemantics {},
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme
+                        .outlineVariant,
+                )
+            }
+        } else {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp),
+            )
         }
         val openLabel = stringResource(R.string.mini_player_open, LibrarySearchText.bidiIsolate(song.title))
         // Swipe direction follows the app's reading

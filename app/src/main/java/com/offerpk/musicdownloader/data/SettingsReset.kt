@@ -135,6 +135,11 @@ object SettingsResetPolicy {
                 "boost_speaker_db",
                 "boost_headphone_db",
                 "boost_car_db",
+                // Combined sleep finish-track flag
+                // (v4.38): a playback preference, reset
+                // with this group. The armed deadline /
+                // total stay never-reset state below.
+                "sleep_timer_finish_track_v1",
             )
         }
 
