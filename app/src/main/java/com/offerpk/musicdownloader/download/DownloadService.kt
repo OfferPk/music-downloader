@@ -29,7 +29,14 @@ import kotlinx.coroutines.launch
  * queue can pull the foreground protection out from under the
  * other. The queues stay isolated: the notification carries a
  * separate Cancel action per queue, and cancelling podcasts never
- * touches a song download (or the reverse).
+ * touches a song download (or the reverse). Each Cancel stops
+ * only the download running right now (v4.37) — queued and
+ * retry-waiting jobs survive and start in their turn; the old
+ * buttons cancelled the whole queue behind the running song.
+ * When the song queue drains while the app is not in the
+ * foreground, one coalesced summary notification reports the
+ * session's done/failed counts (never after a cancel-everything
+ * drain — see [DownloadSummaryPolicy]).
  *
  * Notification channel: the existing "downloads" (Download
  * Progress) channel is deliberately reused for podcast episodes
@@ -61,6 +68,11 @@ class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var observing = false
     private var lastNotificationKey: String? = null
+    // Song queue was busy at the last emission (v4.37):
+    // the busy -> idle edge is the drain the summary
+    // reports. Starts false so a podcast-only service
+    // start never summarises a session it did not see.
+    private var songsWereActive = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -73,19 +85,44 @@ class DownloadService : Service() {
         ).apply {
             description = getString(R.string.notif_download_progress)
         }
-        getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(channel)
+        val manager =
+            getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(channel)
+        // Completion summary (v4.37): its own channel at
+        // default importance so finishing while the app
+        // is away is noticeable, and silencing summaries
+        // never silences download progress (or reverse).
+        manager.createNotificationChannel(
+            NotificationChannel(
+                SUMMARY_CHANNEL_ID,
+                getString(R.string.notif_summary_channel),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description =
+                    getString(R.string.notif_summary_channel_desc)
+            },
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL -> {
-                DownloadQueue.cancelAll()
+                // Current only (v4.37): queued and
+                // retry-waiting songs survive.
+                DownloadQueue.cancelActiveAll()
                 refreshForeground()
                 return START_NOT_STICKY
             }
             ACTION_CANCEL_PODCAST -> {
-                PodcastDownloadManager.cancelAllPodcastDownloads()
+                // Current episode only (v4.37): queued
+                // episodes survive and the next one
+                // starts, exactly like cancelling the
+                // active episode on the podcast tab.
+                PodcastDownloadManager.status.value
+                    ?.activeId?.let { activeId ->
+                        PodcastDownloadManager
+                            .cancelEpisodeDownload(activeId)
+                    }
                 refreshForeground()
                 return START_NOT_STICKY
             }
@@ -105,6 +142,12 @@ class DownloadService : Service() {
                     PodcastDownloadManager.status,
                 ) { songs, podcast -> songs to podcast }
                     .collect { (songs, podcast) ->
+                        if (songs != null) {
+                            songsWereActive = true
+                        } else if (songsWereActive) {
+                            songsWereActive = false
+                            postSessionSummaryIfDue()
+                        }
                         if (songs == null && podcast == null) {
                             stopForeground(STOP_FOREGROUND_REMOVE)
                             stopSelf()
@@ -359,7 +402,7 @@ class DownloadService : Service() {
         if (songs != null) {
             builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                getString(R.string.download_cancel),
+                getString(R.string.notif_cancel_current),
                 PendingIntent.getService(
                     this,
                     1,
@@ -373,7 +416,7 @@ class DownloadService : Service() {
         if (podcast != null) {
             builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                getString(R.string.notif_cancel_podcast),
+                getString(R.string.notif_cancel_podcast_current),
                 PendingIntent.getService(
                     this,
                     2,
@@ -387,9 +430,70 @@ class DownloadService : Service() {
         return builder.build()
     }
 
+    /**
+     * Song queue drained (v4.37): consume the session
+     * counts either way (so they never replay), and
+     * post ONE coalesced summary — same notification
+     * id every time, replaced not stacked — only when
+     * [DownloadSummaryPolicy] says it is truthful and
+     * useful. Tap opens the app.
+     */
+    private fun postSessionSummaryIfDue() {
+        val counts = DownloadQueue.consumeSessionCounts()
+        if (!DownloadSummaryPolicy.shouldPost(
+                counts, AppForeground.isForeground,
+            )
+        ) {
+            return
+        }
+        val text = buildString {
+            append(
+                getString(
+                    R.string.notif_summary_done_failed,
+                    counts.done, counts.failed,
+                ),
+            )
+            if (counts.cancelled > 0) {
+                append(
+                    getString(
+                        R.string.notif_summary_cancelled,
+                        counts.cancelled,
+                    ),
+                )
+            }
+        }
+        val openApp = PendingIntent.getActivity(
+            this,
+            3,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(
+            this, SUMMARY_CHANNEL_ID,
+        )
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(
+                getString(R.string.notif_summary_title),
+            )
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setContentIntent(openApp)
+            .build()
+        runCatching {
+            getSystemService(NotificationManager::class.java)
+                .notify(SUMMARY_NOTIFICATION_ID, notification)
+        }
+    }
+
     companion object {
         private const val CHANNEL_ID = "downloads"
+        private const val SUMMARY_CHANNEL_ID = "download_summary"
         private const val NOTIFICATION_ID = 2001
+        private const val SUMMARY_NOTIFICATION_ID = 2002
         private const val ACTION_CANCEL =
             "com.offerpk.musicdownloader.action.CANCEL_DOWNLOADS"
         private const val ACTION_CANCEL_PODCAST =

@@ -221,6 +221,14 @@ class PodcastViewModel(
     fun setSubscriptionAutoWifiOnly(url: String, enabled: Boolean) =
         PodcastSubscriptionManager.setAutoWifiOnly(url, enabled)
 
+    /**
+     * Backlog prefetch trigger (v4.37): the toggle
+     * turning on asks at once; the manager re-reads
+     * the opt-in setting and every gate decides.
+     */
+    fun runBacklogPrefetch() =
+        PodcastSubscriptionManager.runBacklogPrefetch()
+
     /** Manual check now (background checks run ~every 12 hours). */
     fun checkSubscriptionsNow() {
         viewModelScope.launch {

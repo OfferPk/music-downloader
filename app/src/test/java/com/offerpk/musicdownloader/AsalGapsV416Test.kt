@@ -310,8 +310,10 @@ class AsalGapsV416Test {
             "src/main/java/com/offerpk/musicdownloader/" +
                 "ui/PodcastScreen.kt",
         ).readText()
+        // v4.37: backlog-prefetch toggle is the third
+        // one-stop switch row.
         assertEquals(
-            2,
+            3,
             src.split("semantics(mergeDescendants = true)")
                 .size - 1,
         )

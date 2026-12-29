@@ -1407,6 +1407,22 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit()
             .putString(KEY_PODCAST_URDU_VOLUME, value.stored).apply()
 
+    /**
+     * Podcast backlog prefetch (v4.37): opt-in, default
+     * OFF. When on, each followed show's oldest unplayed,
+     * not-yet-downloaded episode may queue by itself —
+     * Wi-Fi-only always, under the existing budget /
+     * scheduler / storage / flood-cap gates, podcast
+     * queue only. Off (the default) queues nothing.
+     */
+    var podcastBacklogPrefetchEnabled: Boolean
+        get() = prefs.getBoolean(
+            KEY_PODCAST_BACKLOG_PREFETCH, false,
+        )
+        set(value) = prefs.edit()
+            .putBoolean(KEY_PODCAST_BACKLOG_PREFETCH, value)
+            .apply()
+
     var radioFavouritesRaw: String
         get() = prefs.getString(KEY_RADIO_FAVOURITES, "") ?: ""
         set(value) = prefs.edit()
@@ -1745,6 +1761,8 @@ class SettingsStore(context: Context) {
             "sleep_timer_total_ms_v1"
         const val KEY_PODCAST_LANGUAGE = "podcast_language_v1"
         const val KEY_PODCAST_URDU_VOLUME = "podcast_urdu_volume_v1"
+        const val KEY_PODCAST_BACKLOG_PREFETCH =
+            "podcast_backlog_prefetch_enabled"
         const val KEY_AMBIENT_VOLUMES = "ambient_volumes_v1"
         const val KEY_DEFAULT100_HIDDEN = "default100_hidden_ids_v1"
         const val KEY_RESTORE_UNDO_JOURNAL = "restore_undo_journal_v1"

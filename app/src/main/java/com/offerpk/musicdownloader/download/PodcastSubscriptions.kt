@@ -555,6 +555,97 @@ object PodcastSubscriptionPlanner {
             .map { it.id }
     }
 
+    /**
+     * Backlog prefetch (v4.37), pure: which episodes may
+     * queue by themselves when the opt-in setting is on.
+     * Per followed show at most ONE — its oldest unplayed,
+     * not-yet-downloaded episode (oldest by added time,
+     * list order breaking ties) — and only while that
+     * show has no auto episode already queued / waiting /
+     * downloading, so a show never runs ahead of itself.
+     * Played, downloaded, queued, failed and cap-held
+     * episodes are all skipped (cap-held already has its
+     * own promotion promise), as is any episode with no
+     * subscription provenance — a manual episode never
+     * prefetches, and no other category is reachable
+     * here at all. The same flood caps as auto-download
+     * bound the batch: at most [AUTO_QUEUE_PER_CHECK]
+     * per trigger and [AUTO_QUEUE_GLOBAL] auto episodes
+     * active in total. Toggle off = nothing, always.
+     * The caller queues Wi-Fi-only forced + autoQueued,
+     * so budget / scheduler / storage gates all apply.
+     */
+    fun backlogPrefetchIds(
+        episodes: List<PodcastEpisode>,
+        subscriptions: List<PodcastSubscription>,
+        enabled: Boolean,
+        existingAutoActive: Int,
+    ): List<String> {
+        if (!enabled) return emptyList()
+        val room = (AUTO_QUEUE_GLOBAL - existingAutoActive)
+            .coerceAtLeast(0)
+        if (room == 0) return emptyList()
+        val followed = subscriptions
+            .map { it.url }
+            .filter { it.isNotBlank() }
+            .toSet()
+        if (followed.isEmpty()) return emptyList()
+        val activeStatuses = setOf(
+            PodcastDownloadStatus.QUEUED,
+            PodcastDownloadStatus.WAITING_WIFI,
+            PodcastDownloadStatus.WAITING_BUDGET,
+            PodcastDownloadStatus.WAITING_SCHEDULE,
+            PodcastDownloadStatus.DOWNLOADING,
+        )
+        val showsBusy = episodes
+            .filter {
+                it.autoQueued &&
+                    it.status in activeStatuses &&
+                    it.sourceSubscriptionUrl in followed
+            }
+            .map { it.sourceSubscriptionUrl }
+            .toSet()
+        return episodes.withIndex()
+            .filter { (_, episode) ->
+                episode.sourceSubscriptionUrl in followed &&
+                    episode.sourceSubscriptionUrl !in showsBusy &&
+                    !episode.played &&
+                    !episode.capHeld &&
+                    episode.status ==
+                    PodcastDownloadStatus.NOT_DOWNLOADED
+            }
+            .groupBy { it.value.sourceSubscriptionUrl }
+            .values
+            .map { rows ->
+                rows.minWithOrNull(
+                    compareBy<IndexedValue<PodcastEpisode>> {
+                        it.value.addedAtMs
+                    }.thenBy { it.index },
+                )!!
+            }
+            .sortedWith(
+                compareBy<IndexedValue<PodcastEpisode>> {
+                    it.value.addedAtMs
+                }.thenBy { it.index },
+            )
+            .take(minOf(AUTO_QUEUE_PER_CHECK, room))
+            .map { it.value.id }
+    }
+
+    /**
+     * Cap-held stale rule (v4.37): a held marker is stale
+     * only when its show is gone, or auto-download is off
+     * AND backlog prefetch is off. A prefetch-only show
+     * (auto off, prefetch on) keeps its held promise and
+     * promotes Wi-Fi-only instead of being cleared.
+     */
+    fun capHeldStale(
+        subscription: PodcastSubscription?,
+        backlogPrefetchEnabled: Boolean,
+    ): Boolean = subscription == null ||
+        (!subscription.autoDownload &&
+            !backlogPrefetchEnabled)
+
     /** Count of auto episodes occupying cap slots. */
     fun autoActiveCount(episodes: List<PodcastEpisode>): Int =
         episodes.count {

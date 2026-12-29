@@ -424,6 +424,8 @@ private fun shareOutcomeMessage(
     ShareDownloadOutcome.WAITING_SCHEDULE ->
         R.string.share_waiting_schedule
     ShareDownloadOutcome.HELD_SAVED -> R.string.share_held_saved
+    ShareDownloadOutcome.HELD_REFUSED_FULL ->
+        R.string.share_held_full
     ShareDownloadOutcome.CHECKING_DUPLICATE ->
         R.string.share_checking_duplicate
     ShareDownloadOutcome.PAUSED_NOT_SAVED ->

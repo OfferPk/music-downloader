@@ -308,12 +308,12 @@ class AccessibilityStringsTest {
 
     @Test
     fun identicalEnglishUrduRatchet() {
-        // 65 keys are legitimately identical today (brand,
-        // format labels, EN file itself Roman Urdu; v3.76
-        // took the 34 identical tools_* titles to Urdu
-        // script). The ratchet stops a NEW untranslated
-        // string landing silently: fix an old one or
-        // allowlist with reason.
+        // 36 keys are legitimately identical today (brand,
+        // format labels and proper nouns only; v4.37
+        // Batch F took the last 116 Roman-only strings to
+        // Urdu script, aap-form). The ratchet stops a NEW
+        // untranslated string landing silently: fix an old
+        // one or allowlist with reason.
         val en = parse(stringsFile("src/main/res/values/strings.xml"))
         val ur = parse(
             stringsFile("src/main/res/values-ur/strings.xml"),
@@ -321,7 +321,19 @@ class AccessibilityStringsTest {
         val identical = en.keys.filter { en[it] == ur[it] }
         assertTrue(
             "new identical EN/UR strings: $identical",
-            identical.size <= 41,
+            identical.size <= 36,
+        )
+        // v4.37: no Roman-only Urdu string may return —
+        // every values-ur string either carries Urdu
+        // script or is one of the 36 identical
+        // format/brand/proper-noun strings above.
+        val urduScript = Regex("[\u0600-\u06FF]")
+        val romanOnly = ur.keys.filter {
+            !urduScript.containsMatchIn(ur[it].orEmpty())
+        }
+        assertTrue(
+            "new Roman-only Urdu strings: $romanOnly",
+            romanOnly.size <= 36,
         )
         // v4.14: every tum-form imperative, not only karo.
         // Quoted voice hints are commands the user speaks,

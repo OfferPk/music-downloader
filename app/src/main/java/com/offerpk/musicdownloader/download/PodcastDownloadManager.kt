@@ -64,6 +64,16 @@ object PodcastDownloadManager {
      */
     @Volatile
     var onAutoSlotFreed: (() -> Unit)? = null
+
+    /**
+     * Episode-finished hook (v4.37): set by the
+     * subscription manager so backlog prefetch can
+     * queue the show's next oldest unplayed episode
+     * when one finishes (or is marked played). Null =
+     * no prefetch; playback itself never queues here.
+     */
+    @Volatile
+    var onEpisodeFinished: (() -> Unit)? = null
     private val downloadGate = PodcastDownloadGate()
     // v4.30 stall watchdog state for the active episode.
     private var stallJob: Job? = null
@@ -720,8 +730,15 @@ object PodcastDownloadManager {
     }
 
     fun setEpisodePlayed(id: String, played: Boolean) {
+        val wasPlayed = _episodes.value
+            .firstOrNull { it.id == id }?.played == true
         updateEpisodes { current ->
             PodcastEpisodePlanner.setPlayed(current, id, played)
+        }
+        // Marking played is a finish for prefetch
+        // purposes (v4.37); unmarking never queues.
+        if (played && !wasPlayed) {
+            onEpisodeFinished?.invoke()
         }
     }
 
@@ -765,6 +782,11 @@ object PodcastDownloadManager {
             PodcastEpisodePlanner.updatePosition(
                 current, id, positionMs, durationMs,
             )
+        }
+        // First finish transition only (v4.37): backlog
+        // prefetch may queue the next oldest unplayed.
+        if (finished && !episode.played) {
+            onEpisodeFinished?.invoke()
         }
     }
 

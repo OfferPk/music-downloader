@@ -115,6 +115,8 @@ enum class DownloadAnchor {
     QUALITY, AUTO_BACKUP, ENCRYPTED_BACKUP, UPDATE, BATTERY,
     // v4.36: exact landings for the new settings doors.
     LANGUAGE, SMART_SHUFFLE, AUTO_RESUME,
+    // v4.37: auto-start share downloads landing.
+    AUTO_START_SHARE,
 }
 
 object DownloadAnchors {
@@ -133,6 +135,7 @@ object DownloadAnchors {
         "language" to DownloadAnchor.LANGUAGE,
         "smart_shuffle" to DownloadAnchor.SMART_SHUFFLE,
         "auto_resume" to DownloadAnchor.AUTO_RESUME,
+        "auto_start_share" to DownloadAnchor.AUTO_START_SHARE,
     )
 
     fun forEntry(entry: ToolsEntry): DownloadAnchor? =
@@ -389,6 +392,31 @@ object ToolsCatalog {
             ToolsDestination.DOWNLOAD_TAB,
             "auto resume session restore last queue position reopen wapas jahan chora بحال آخری قطار",
         ),
+        // v4.37: the last settings search could not find —
+        // auto-start share (exact anchor on the Download
+        // tab), sleep dim and the lyrics TalkBack/size
+        // choices (Now Playing / lyrics sheet, as always).
+        // English + Roman Urdu + Urdu script keywords.
+        ToolsEntry(
+            "auto_start_share", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "auto start share shared link download automatically khud shuru share karein شیئر خود شروع لنک ڈاؤن لوڈ",
+        ),
+        ToolsEntry(
+            "sleep_dim", ToolsGroup.SETTINGS,
+            ToolsDestination.NOW_PLAYING_OR_LIBRARY,
+            "sleep dim screen dark brightness night neend andhera roshni مدھم اسکرین نیند روشنی",
+        ),
+        ToolsEntry(
+            "lyrics_talkback", ToolsGroup.SETTINGS,
+            ToolsDestination.NOW_PLAYING_OR_LIBRARY,
+            "lyrics talkback read aloud accessibility bol sunayen ٹاک بیک بول سنائیں",
+        ),
+        ToolsEntry(
+            "lyrics_size", ToolsGroup.SETTINGS,
+            ToolsDestination.NOW_PLAYING_OR_LIBRARY,
+            "lyrics text size font big small bol size bara chhota سائز بڑا چھوٹا متن بول",
+        ),
     )
 
     /**
@@ -489,6 +517,11 @@ private fun titleRes(id: String): Int = when (id) {
     "language" -> R.string.settings_app_language
     "smart_shuffle" -> R.string.settings_smart_shuffle
     "auto_resume" -> R.string.settings_auto_resume
+    // v4.37: each setting's own title, already EN + UR.
+    "auto_start_share" -> R.string.settings_auto_start_share
+    "sleep_dim" -> R.string.sleep_dim_label
+    "lyrics_talkback" -> R.string.lyrics_talkback_label
+    "lyrics_size" -> R.string.tools_lyrics_size_title
     else -> R.string.tools_hub_title
 }
 
@@ -537,6 +570,11 @@ private fun subtitleRes(id: String): Int = when (id) {
     "language" -> R.string.settings_app_language_desc
     "smart_shuffle" -> R.string.settings_smart_shuffle_desc
     "auto_resume" -> R.string.settings_auto_resume_desc
+    "auto_start_share" ->
+        R.string.settings_auto_start_share_desc
+    "sleep_dim" -> R.string.sleep_dim_note
+    "lyrics_talkback" -> R.string.lyrics_talkback_note
+    "lyrics_size" -> R.string.tools_lyrics_size_sub
     else -> R.string.tools_hub_sub
 }
 

@@ -196,6 +196,16 @@ fun DiagnosticsScreen(
                 settings.autoBackupLastSuccessAt,
                 lastAttemptAtMs =
                 settings.autoBackupLastAttemptAt,
+                prunedCount = com.offerpk.musicdownloader
+                    .data.AutoBackupPlan
+                    .pruneOutcomeFromStatus(
+                        settings.autoBackupLastStatus,
+                    )?.pruned ?: -1,
+                pruneFailedCount = com.offerpk
+                    .musicdownloader.data.AutoBackupPlan
+                    .pruneOutcomeFromStatus(
+                        settings.autoBackupLastStatus,
+                    )?.failures ?: -1,
             )
         }.getOrDefault(DiagnosticsReport.AutoBackupLine())
     }

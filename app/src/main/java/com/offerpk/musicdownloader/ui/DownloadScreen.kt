@@ -43,6 +43,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.SettingsResetGroup
+import com.offerpk.musicdownloader.data.SettingsResetStore
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SharedFileGuard
 import com.offerpk.musicdownloader.playback.parseSmartShuffleSeed
@@ -307,6 +310,103 @@ fun DownloadScreen(
     var smartShuffleSeedText by rememberSaveable {
         mutableStateOf(settings.smartShuffleSeed.toString())
     }
+
+    // Settings group reset + undo (v4.37): allow-list only
+    // (SettingsResetPolicy); the snapshot lives in memory
+    // for the undo window, never on disk or in backup.
+    val resetContext =
+        androidx.compose.ui.platform.LocalContext.current
+    var confirmResetGroup by remember {
+        mutableStateOf<SettingsResetGroup?>(null)
+    }
+    var resetBanner by remember {
+        mutableStateOf<SettingsResetBanner?>(null)
+    }
+    // Recompose keys: the AI card and the network/backup
+    // section hold their own switch state, so a reset or
+    // undo remounts exactly the affected section and it
+    // re-reads the stored values. Nothing else remounts.
+    var aiSettingsNonce by remember { mutableStateOf(0) }
+    var networkSettingsNonce by remember { mutableStateOf(0) }
+    LaunchedEffect(resetBanner) {
+        if (resetBanner != null) {
+            delay(5_000)
+            resetBanner = null
+        }
+    }
+
+    fun refreshSettingsUi(
+        group: SettingsResetGroup,
+        snapshot: Map<String, Any?>,
+        resetting: Boolean,
+    ) {
+        // Rows on this screen re-read their stored values.
+        btAutoplay = settings.bluetoothAutoplay
+        carOpenOnConnect = settings.carModeOpenOnBluetooth
+        autoResume = settings.autoResume
+        autoStartShare = settings.autoStartShareDownloads
+        smartShuffle = settings.smartShuffleEnabled
+        smartShuffleFixedSeed =
+            settings.smartShuffleFixedSeedEnabled
+        smartShuffleSeedText =
+            settings.smartShuffleSeed.toString()
+        when (group) {
+            SettingsResetGroup.DOWNLOADS_NETWORK -> {
+                // Quality state lives in the view model;
+                // setQuality refreshes it but also writes
+                // the keys, so absence is restored after.
+                viewModel.setQuality(settings.downloadQuality)
+                val materialised = listOf(
+                    "audio_format", "download_quality",
+                ).filter { resetting || it !in snapshot }
+                if (materialised.isNotEmpty()) {
+                    SettingsResetStore.removeRaw(
+                        resetContext, materialised,
+                    )
+                }
+                networkSettingsNonce++
+            }
+            SettingsResetGroup.AI -> aiSettingsNonce++
+            SettingsResetGroup.PODCAST_UI -> {
+                // Theme applies live through the caller,
+                // which also saves it; absence is restored
+                // after, exactly like quality above.
+                onThemeConfigChange(
+                    if (resetting) {
+                        ThemeStudioConfig.DEFAULT
+                    } else {
+                        ThemeStudioConfig.decode(
+                            snapshot["theme_studio_v1"]
+                                as? String ?: "",
+                        )
+                    },
+                )
+                if (resetting ||
+                    "theme_studio_v1" !in snapshot
+                ) {
+                    SettingsResetStore.removeRaw(
+                        resetContext,
+                        listOf("theme_studio_v1"),
+                    )
+                }
+            }
+            SettingsResetGroup.PLAYBACK -> Unit
+        }
+    }
+
+    fun resetGroupLabel(group: SettingsResetGroup): String =
+        resetContext.getString(
+            when (group) {
+                SettingsResetGroup.DOWNLOADS_NETWORK ->
+                    R.string.settings_reset_downloads
+                SettingsResetGroup.AI ->
+                    R.string.settings_reset_ai
+                SettingsResetGroup.PODCAST_UI ->
+                    R.string.settings_reset_podcast_ui
+                SettingsResetGroup.PLAYBACK ->
+                    R.string.settings_reset_playback
+            },
+        )
 
     Column(
         modifier = modifier
@@ -941,7 +1041,11 @@ fun DownloadScreen(
                 geminiSettingsAnchor,
             ),
         ) {
-            GeminiSettingsSection(settings = settings)
+            // key: an AI group reset/undo remounts the
+            // card so its switches re-read stored values.
+            key(aiSettingsNonce) {
+                GeminiSettingsSection(settings = settings)
+            }
         }
         // Theme Studio (v2.81): colours, mode, section accents.
         val themeAnchorLabel =
@@ -1054,6 +1158,9 @@ fun DownloadScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         SettingRow(
+            modifier = anchorModifier(
+                DownloadAnchor.AUTO_START_SHARE,
+            ),
             title = stringResource(R.string.settings_auto_start_share),
             description = stringResource(R.string.settings_auto_start_share_desc),
             checked = autoStartShare,
@@ -1067,6 +1174,178 @@ fun DownloadScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        // Settings group reset (v4.37): one group at a
+        // time, allow-list only, honest confirm, undo
+        // banner for about five seconds (the same inline
+        // pattern as the library move undo).
+        Text(
+            text = stringResource(R.string.settings_reset_title),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            text = stringResource(R.string.settings_reset_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SettingsResetGroup.entries.forEach { group ->
+                OutlinedButton(
+                    onClick = { confirmResetGroup = group },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(resetGroupLabel(group))
+                }
+            }
+        }
+        resetBanner?.let { banner ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = banner.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f).semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+                if (banner.snapshot != null) {
+                    OutlinedButton(
+                        onClick = {
+                            val group = banner.group
+                            val snapshot = banner.snapshot
+                            if (SettingsResetStore.undo(
+                                    resetContext, group, snapshot,
+                                )
+                            ) {
+                                refreshSettingsUi(
+                                    group, snapshot,
+                                    resetting = false,
+                                )
+                                resetBanner = SettingsResetBanner(
+                                    group = group,
+                                    snapshot = null,
+                                    message = resetContext
+                                        .getString(
+                                            R.string
+                                                .settings_reset_undone,
+                                            resetGroupLabel(group),
+                                        ),
+                                )
+                            } else {
+                                resetBanner = SettingsResetBanner(
+                                    group = group,
+                                    snapshot = null,
+                                    message = resetContext
+                                        .getString(
+                                            R.string
+                                                .settings_reset_failed,
+                                        ),
+                                )
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.settings_reset_undo,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        confirmResetGroup?.let { group ->
+            ResponsiveAlertDialog(
+                onDismissRequest = { confirmResetGroup = null },
+                title = {
+                    Text(
+                        stringResource(
+                            R.string
+                                .settings_reset_confirm_title,
+                            resetGroupLabel(group),
+                        ),
+                    )
+                },
+                text = {
+                    Text(
+                        stringResource(
+                            when (group) {
+                                SettingsResetGroup
+                                    .DOWNLOADS_NETWORK ->
+                                    R.string
+                                        .settings_reset_downloads_body
+                                SettingsResetGroup.AI ->
+                                    R.string
+                                        .settings_reset_ai_body
+                                SettingsResetGroup.PODCAST_UI ->
+                                    R.string
+                                        .settings_reset_podcast_ui_body
+                                SettingsResetGroup.PLAYBACK ->
+                                    R.string
+                                        .settings_reset_playback_body
+                            },
+                        ),
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            confirmResetGroup = null
+                            val snapshot = SettingsResetStore
+                                .reset(resetContext, group)
+                            if (snapshot == null) {
+                                resetBanner = SettingsResetBanner(
+                                    group = group,
+                                    snapshot = null,
+                                    message = resetContext
+                                        .getString(
+                                            R.string
+                                                .settings_reset_failed,
+                                        ),
+                                )
+                            } else {
+                                refreshSettingsUi(
+                                    group, snapshot,
+                                    resetting = true,
+                                )
+                                resetBanner = SettingsResetBanner(
+                                    group = group,
+                                    snapshot = snapshot,
+                                    message = resetContext
+                                        .getString(
+                                            R.string
+                                                .settings_reset_done,
+                                            resetGroupLabel(group),
+                                        ),
+                                )
+                            }
+                        },
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .settings_reset_confirm_button,
+                            ),
+                        )
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = { confirmResetGroup = null },
+                    ) {
+                        Text(stringResource(R.string.library_cancel))
+                    }
+                },
+            )
+        }
 
         (state as? DownloadState.QueuedForWifi)?.let { queued ->
             ResponsiveAlertDialog(
@@ -1243,12 +1522,17 @@ fun DownloadScreen(
                 },
         ) { BatteryGuideCard() }
 
-        NetworkBackupSection(
-            settings = settings,
-            backupManager = backupManager,
-            anchors = downloadAnchors,
-            anchorFocus = anchorFocus,
-        )
+        // key: a Downloads group reset/undo remounts the
+        // section so its switches re-read stored values;
+        // backup state itself is re-read from the store.
+        key(networkSettingsNonce) {
+            NetworkBackupSection(
+                settings = settings,
+                backupManager = backupManager,
+                anchors = downloadAnchors,
+                anchorFocus = anchorFocus,
+            )
+        }
 
         StorageManagerSection(onCleanupBroken = onCleanupBroken)
 
@@ -1776,3 +2060,14 @@ private fun BatchPreviewCard(
         }
     }
 }
+
+/**
+ * One reset/undo banner (v4.37). [snapshot] is non-null
+ * only while Undo is offered; it holds raw values of the
+ * group's allow-listed keys and lives in memory only.
+ */
+private data class SettingsResetBanner(
+    val group: SettingsResetGroup,
+    val snapshot: Map<String, Any?>?,
+    val message: String,
+)

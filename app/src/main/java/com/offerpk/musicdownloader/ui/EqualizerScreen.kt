@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -361,6 +362,35 @@ fun EqualizerScreen(
                                 .semantics {
                                     contentDescription = bandLabel
                                     stateDescription = bandState
+                                    // TalkBack step (v4.37):
+                                    // exactly 0.5dB per
+                                    // accessibility move, not
+                                    // a large slice of 30dB.
+                                    setProgress { requested ->
+                                        if (enabled &&
+                                            !autoOutput
+                                        ) {
+                                            bands = bands
+                                                .toMutableList()
+                                                .apply {
+                                                    this[index] =
+                                                        EqTalkBackPolicy
+                                                            .quantisedStep(
+                                                                requested,
+                                                                level
+                                                                    .toFloat(),
+                                                                -1500f,
+                                                                1500f,
+                                                            ).toInt()
+                                                }
+                                            customBands = bands
+                                            preset = "Custom"
+                                            save()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
                                 },
                         )
                         }
@@ -390,6 +420,18 @@ fun EqualizerScreen(
             modifier = Modifier.semantics {
                 contentDescription = bassLabel
                 stateDescription = bassState
+                // TalkBack step (v4.37): 0.5dB per move.
+                setProgress { requested ->
+                    if (enabled && !autoOutput) {
+                        bass = EqTalkBackPolicy.quantisedStep(
+                            requested, bass, 0f, 1000f,
+                        )
+                        save()
+                        true
+                    } else {
+                        false
+                    }
+                }
             },
         )
         }
@@ -717,4 +759,36 @@ private fun routeLabelRes(route: EqOutputRoute): Int = when (route) {
     EqOutputRoute.SPEAKER -> R.string.eq_route_speaker
     EqOutputRoute.WIRED -> R.string.eq_route_wired
     EqOutputRoute.BLUETOOTH_CAR -> R.string.eq_route_bluetooth_car
+}
+
+/**
+ * TalkBack stepping for the EQ band and bass sliders
+ * (v4.37). Slider values are hundredths of a decibel
+ * (band -1500..1500, bass 0..1000), so one accessibility
+ * move is exactly 0.5dB = 50 units from the current value
+ * toward the requested one — never the platform's large
+ * default jump. An exact request for either end is
+ * honoured, and the result always stays inside the range.
+ * Pure maths, unit-tested; touch dragging is unchanged.
+ */
+internal object EqTalkBackPolicy {
+
+    /** 0.5dB in slider units (hundredths of a decibel). */
+    const val STEP_UNITS = 50f
+
+    fun quantisedStep(
+        requested: Float,
+        current: Float,
+        min: Float,
+        max: Float,
+    ): Float {
+        val wanted = requested.coerceIn(min, max)
+        if (wanted == min || wanted == max) return wanted
+        val stepped = when {
+            wanted > current -> current + STEP_UNITS
+            wanted < current -> current - STEP_UNITS
+            else -> current
+        }
+        return stepped.coerceIn(min, max)
+    }
 }

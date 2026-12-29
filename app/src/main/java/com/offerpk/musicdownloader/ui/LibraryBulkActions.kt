@@ -280,7 +280,8 @@ object LibraryMissingRedownloadPlanner {
     /** True when the engine took the item in. */
     fun accepted(outcome: ShareDownloadOutcome): Boolean =
         outcome != ShareDownloadOutcome.NOT_STARTED &&
-            outcome != ShareDownloadOutcome.PAUSED_NOT_SAVED
+            outcome != ShareDownloadOutcome.PAUSED_NOT_SAVED &&
+            outcome != ShareDownloadOutcome.HELD_REFUSED_FULL
 
     /**
      * Count the engine's answers, paired back to the
@@ -312,6 +313,7 @@ object LibraryMissingRedownloadPlanner {
                 ShareDownloadOutcome.ALREADY_QUEUED ->
                     already++
                 ShareDownloadOutcome.PAUSED_NOT_SAVED,
+                ShareDownloadOutcome.HELD_REFUSED_FULL,
                 ShareDownloadOutcome.NOT_STARTED,
                 null,
                 -> notStarted++

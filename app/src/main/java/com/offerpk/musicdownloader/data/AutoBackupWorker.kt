@@ -161,10 +161,14 @@ class AutoBackupWorker(
             throw e
         }
         settings.autoBackupLastSuccessAt = now
-        settings.autoBackupLastStatus = AutoBackupStatus.SUCCESS.name
-        pruneOldBackups(
+        // Prune truth (v4.37): the stored status carries
+        // the prune outcome instead of a silent SUCCESS
+        // when retention deletions failed.
+        val pruneOutcome = pruneOldBackups(
             tree, settings.autoBackupKeep, file.uri.toString(),
         )
+        settings.autoBackupLastStatus =
+            AutoBackupPlan.successStatusWithPrune(pruneOutcome)
     }
 
     /**
@@ -178,8 +182,10 @@ class AutoBackupWorker(
         tree: DocumentFile,
         keep: Int,
         justWrittenUri: String? = null,
-    ) {
-        runCatching {
+    ): AutoBackupPlan.PruneOutcome {
+        var pruned = 0
+        var failures = 0
+        val listed = runCatching {
             val children = tree.listFiles().toList()
             val plan = AutoBackupPlan.retentionDeletions(
                 children.mapNotNull { child ->
@@ -196,12 +202,26 @@ class AutoBackupWorker(
             )
             val byUri = children.associateBy { it.uri.toString() }
             plan.forEach { entry ->
-                val target = byUri[entry.uri] ?: return@forEach
-                if (AutoBackupPlan.isOwnBackupFile(target.name)) {
-                    runCatching { target.delete() }
+                val target = byUri[entry.uri]
+                if (target == null ||
+                    !AutoBackupPlan.isOwnBackupFile(target.name)
+                ) {
+                    // Planned but not deletable as our own
+                    // file: counted, never forced.
+                    failures++
+                    return@forEach
                 }
+                val deleted = runCatching { target.delete() }
+                    .getOrDefault(false)
+                if (deleted) pruned++ else failures++
             }
         }
+        if (listed.isFailure && pruned == 0 && failures == 0) {
+            // The folder could not even be listed: one
+            // honest failure, not a silent zero.
+            failures = 1
+        }
+        return AutoBackupPlan.PruneOutcome(pruned, failures)
     }
 
     /**
