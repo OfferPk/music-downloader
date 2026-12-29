@@ -14,7 +14,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.update.LatestRelease
+import com.offerpk.musicdownloader.update.UpdateCheckResult
+import com.offerpk.musicdownloader.update.UpdateLastCheck
 import com.offerpk.musicdownloader.update.UpdateLogic
+import com.offerpk.musicdownloader.update.UpdateManualAction
 import com.offerpk.musicdownloader.update.UpdateState
 import java.io.File
 
@@ -38,6 +41,14 @@ fun UpdateDialog(
     onCancelDownload: () -> Unit,
     onRetry: () -> Unit,
     onManualInstall: () -> Unit = {},
+    /**
+     * Exact manual route (v4.36): the button label
+     * names what the tap really does, and the button
+     * hides entirely when Retry already does the
+     * same thing. Null/false = no manual button.
+     */
+    manualAction: UpdateManualAction? = null,
+    showManualButton: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     when (val s = state) {
@@ -293,11 +304,28 @@ fun UpdateDialog(
                         Arrangement.spacedBy(12.dp),
                 ) {
                     Text(s.message)
-                    if (s.canRetry) {
+                    // Manual route (v4.36): exact label
+                    // for the exact action, hidden when
+                    // Retry duplicates it.
+                    if (s.canRetry && showManualButton &&
+                        manualAction != null
+                    ) {
                         TextButton(onClick = onManualInstall) {
                             Text(
                                 stringResource(
-                                    R.string.update_manual_install,
+                                    when (manualAction) {
+                                        UpdateManualAction
+                                            .INSTALL_KEPT_FILE ->
+                                            R.string
+                                                .update_manual_install
+                                        UpdateManualAction
+                                            .OPEN_DOWNLOAD_LINK ->
+                                            R.string
+                                                .update_manual_open_link
+                                        UpdateManualAction.RECHECK ->
+                                            R.string
+                                                .update_manual_recheck
+                                    },
                                 ),
                             )
                         }
@@ -361,5 +389,57 @@ fun updateStatusText(state: UpdateState, installedVersionName: String): String {
         is UpdateState.Installing -> stringResource(R.string.settings_updates_installing)
         is UpdateState.NeedsPermission -> stringResource(R.string.settings_updates_permission)
         is UpdateState.Failed -> state.message
+    }
+}
+
+/**
+ * Settings last-checked subline (v4.36): when the
+ * last check ran and how it ended, under the update
+ * status line. Null before any check is recorded.
+ * The result is an enum plus a scrubbed version —
+ * a file path, URL or raw failure message can
+ * never appear here.
+ */
+@Composable
+fun updateLastCheckText(lastCheck: UpdateLastCheck): String? {
+    if (lastCheck.checkedAtMs <= 0L) return null
+    val whenText = java.text.DateFormat
+        .getDateTimeInstance(
+            java.text.DateFormat.SHORT,
+            java.text.DateFormat.SHORT,
+        ).format(java.util.Date(lastCheck.checkedAtMs))
+    return when (lastCheck.result) {
+        null -> stringResource(
+            R.string.settings_updates_last_checked,
+            whenText,
+        )
+        UpdateCheckResult.UP_TO_DATE -> stringResource(
+            R.string.settings_updates_last_checked_uptodate,
+            whenText,
+        )
+        UpdateCheckResult.UPDATE_AVAILABLE ->
+            if (lastCheck.versionName.isNotBlank()) {
+                stringResource(
+                    R.string
+                        .settings_updates_last_checked_available,
+                    whenText,
+                    lastCheck.versionName,
+                )
+            } else {
+                stringResource(
+                    R.string.settings_updates_last_checked,
+                    whenText,
+                )
+            }
+        UpdateCheckResult.UNREACHABLE_OFFLINE ->
+            stringResource(
+                R.string.settings_updates_last_checked_offline,
+                whenText,
+            )
+        UpdateCheckResult.UNREACHABLE_SERVER ->
+            stringResource(
+                R.string.settings_updates_last_checked_server,
+                whenText,
+            )
     }
 }

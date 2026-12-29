@@ -113,6 +113,8 @@ enum class ToolsGroup { STUDIO, TOOLS, SETTINGS }
 enum class DownloadAnchor {
     THEME, BACKUP, WIFI, DATA_SAVER, SCHEDULE, COOKIES,
     QUALITY, AUTO_BACKUP, ENCRYPTED_BACKUP, UPDATE, BATTERY,
+    // v4.36: exact landings for the new settings doors.
+    LANGUAGE, SMART_SHUFFLE, AUTO_RESUME,
 }
 
 object DownloadAnchors {
@@ -128,6 +130,9 @@ object DownloadAnchors {
         "encrypted_backup" to DownloadAnchor.ENCRYPTED_BACKUP,
         "update" to DownloadAnchor.UPDATE,
         "battery" to DownloadAnchor.BATTERY,
+        "language" to DownloadAnchor.LANGUAGE,
+        "smart_shuffle" to DownloadAnchor.SMART_SHUFFLE,
+        "auto_resume" to DownloadAnchor.AUTO_RESUME,
     )
 
     fun forEntry(entry: ToolsEntry): DownloadAnchor? =
@@ -363,6 +368,27 @@ object ToolsCatalog {
             ToolsDestination.PODCAST_PLAIN,
             "podcast episode episodes subscription subscriptions listen auto download wifi wi-fi cap queue schedule خودکار ڈاؤن لوڈ وائی فائی قطار پوڈکاسٹ قسط",
         ),
+        // v4.36: settings doors that search could not
+        // find — app language, smart shuffle and
+        // auto-resume all live on the Download tab's
+        // Settings card, each with its own anchor.
+        // English + Roman Urdu + Urdu script keywords,
+        // so "language", "zuban" and "زبان" all land.
+        ToolsEntry(
+            "language", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "language app language english urdu roman phone zuban zabaan زبان اردو انگریزی",
+        ),
+        ToolsEntry(
+            "smart_shuffle", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "smart shuffle seed fixed order artist spread tartib بیج ترتیب شفل",
+        ),
+        ToolsEntry(
+            "auto_resume", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "auto resume session restore last queue position reopen wapas jahan chora بحال آخری قطار",
+        ),
     )
 
     /**
@@ -459,6 +485,10 @@ private fun titleRes(id: String): Int = when (id) {
     "playlists" -> R.string.tools_playlists_title
     "8d" -> R.string.tools_8d_title
     "podcast" -> R.string.tools_podcast_title
+    // v4.36: the setting's own title, already EN + UR.
+    "language" -> R.string.settings_app_language
+    "smart_shuffle" -> R.string.settings_smart_shuffle
+    "auto_resume" -> R.string.settings_auto_resume
     else -> R.string.tools_hub_title
 }
 
@@ -504,6 +534,9 @@ private fun subtitleRes(id: String): Int = when (id) {
     "playlists" -> R.string.tools_playlists_sub
     "8d" -> R.string.tools_8d_sub
     "podcast" -> R.string.tools_podcast_sub
+    "language" -> R.string.settings_app_language_desc
+    "smart_shuffle" -> R.string.settings_smart_shuffle_desc
+    "auto_resume" -> R.string.settings_auto_resume_desc
     else -> R.string.tools_hub_sub
 }
 

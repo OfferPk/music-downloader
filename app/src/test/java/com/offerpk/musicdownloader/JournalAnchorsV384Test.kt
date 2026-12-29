@@ -251,11 +251,11 @@ class JournalAnchorsV384Test {
         )
     }
 
-    @Test fun everyDownloadTabEntryHasAnchorExactly11() {
+    @Test fun everyDownloadTabEntryHasAnchorExactly14() {
         val downloadEntries = ToolsCatalog.entries.filter {
             it.destination == ToolsDestination.DOWNLOAD_TAB
         }
-        assertEquals(11, downloadEntries.size)
+        assertEquals(14, downloadEntries.size)
         val anchors = downloadEntries.map {
             DownloadAnchors.forEntry(it)
         }

@@ -100,6 +100,13 @@ enum class BackupErrorCode {
     /** Export read-back verification failed. */
     VERIFICATION_FAILED,
 
+    /**
+     * Podcast subscriptions over the 500 cap (v4.36):
+     * export refuses with the exact count instead of a
+     * generic verification failure, and deletes nothing.
+     */
+    PODCAST_SUBSCRIPTIONS_OVER_CAP,
+
     /** Anything else; UI shows a plain localized line. */
     GENERIC,
 }
@@ -108,6 +115,8 @@ open class BackupException(
     val code: BackupErrorCode,
     message: String,
     cause: Throwable? = null,
+    /** Exact count for count-bearing errors (v4.36 cap). */
+    val detailCount: Int? = null,
 ) : IllegalArgumentException(message, cause)
 
 /** The typed code for [e]; unknown failures are GENERIC. */
@@ -250,6 +259,113 @@ fun mergePlayStats(
         .filter { it > 0L }
         .maxOrNull()
     return count to last
+}
+
+/**
+ * How many fill-only detail groups importing [backup] into
+ * [existing] would restore (v4.36) — the exact groups and
+ * policies `importJson` counts in
+ * [ImportResult.metadataRestored], computed without
+ * mutating anything so the preview can promise the same
+ * number. One count per group, never per field: the
+ * album/year/genre/title/uploader fill is one group, the
+ * three boost fills are one, the DJ measurement is one.
+ * [artworkRelinkable] is the preview's read-only check
+ * that the managed cover copy still exists on this phone;
+ * import counts the group only when the copy really lands.
+ * Keep in step with the import increments.
+ */
+fun metadataRestoreCount(
+    existing: Song,
+    backup: BackupSong,
+    artworkRelinkable: Boolean,
+): Int {
+    var count = 0
+    // Favourited-at fill (the favourite itself is counted
+    // separately, never as metadata).
+    if (existing.isFavourite && existing.favoritedAt == null &&
+        backup.favoritedAt != null
+    ) {
+        count++
+    }
+    if (existing.durationSec <= 0L && backup.durationSec > 0L) {
+        count++
+    }
+    if (existing.qualityLabel.isNullOrBlank() &&
+        !backup.qualityLabel.isNullOrBlank()
+    ) {
+        count++
+    }
+    val filledAlbum = existing.album ?: backup.album
+    val filledYear = existing.releaseYear ?: backup.releaseYear
+    val filledGenre = existing.genre ?: backup.genre
+    val filledTitle = existing.title.ifBlank { backup.title }
+    val filledUploader = existing.uploader.ifBlank {
+        backup.uploader
+    }
+    if (filledAlbum != existing.album ||
+        filledYear != existing.releaseYear ||
+        filledGenre != existing.genre ||
+        filledTitle != existing.title ||
+        filledUploader != existing.uploader
+    ) {
+        count++
+    }
+    if (existing.customArtworkPath.isNullOrBlank() &&
+        backup.customArtworkFileName != null &&
+        artworkRelinkable
+    ) {
+        count++
+    }
+    val (mergedCount, mergedLast) = mergePlayStats(
+        existing.playCount,
+        existing.lastPlayedAt,
+        backup.playCount,
+        backup.lastPlayedAt,
+    )
+    if (mergedCount != existing.playCount ||
+        mergedLast != existing.lastPlayedAt
+    ) {
+        count++
+    }
+    if (backup.isAiDownload && !existing.isAiDownload) count++
+    val backupSkipNewer = (backup.skipUpdatedAt ?: 0L) >
+        (existing.skipUpdatedAt ?: 0L)
+    if (backupSkipNewer &&
+        (backup.skipStartMs != existing.skipStartMs ||
+            backup.skipEndMs != existing.skipEndMs)
+    ) {
+        count++
+    }
+    if ((existing.boostSpeakerDb ?: backup.boostSpeakerDb) !=
+        existing.boostSpeakerDb ||
+        (existing.boostHeadphoneDb ?: backup.boostHeadphoneDb) !=
+        existing.boostHeadphoneDb ||
+        (existing.boostCarDb ?: backup.boostCarDb) !=
+        existing.boostCarDb
+    ) {
+        count++
+    }
+    if (BackupRestorePolicy.mergedDateAddedMs(
+            existing.dateAdded, backup.dateAddedMs,
+        ) != existing.dateAdded
+    ) {
+        count++
+    }
+    // DJ fill-only, judged against the duration on the row
+    // now — exactly as import judges it (its in-memory row
+    // still carries the pre-fill duration).
+    if (existing.djBpm == null && backup.djBpm != null &&
+        BackupRestorePolicy.djMeasurementRestorable(
+            backup.durationSec,
+            existing.durationSec,
+            backup.djEnergy,
+            backup.djConfidence,
+        )
+    ) {
+        count++
+    }
+    return count
 }
 
 /** One custom library as stored in a backup, songs in playlist order. */
@@ -416,8 +532,14 @@ fun radioFavouritesOverflow(
     return (merged.size - radio.MAX_FAVOURITES).coerceAtLeast(0)
 }
 
-/** Cap on subscriptions one backup may carry (hand-edited guard). */
-const val MAX_BACKUP_PODCAST_SUBSCRIPTIONS = 500
+/**
+ * Cap on subscriptions one backup may carry (hand-edited
+ * guard) — the same 500 the subscribe path enforces
+ * (v4.36), one constant so the two can never drift apart.
+ */
+const val MAX_BACKUP_PODCAST_SUBSCRIPTIONS =
+    com.offerpk.musicdownloader.download
+        .PodcastSubscriptionPlanner.MAX_SUBSCRIPTIONS
 
 /**
  * How many valid new subscriptions fall over the cap
@@ -630,6 +752,23 @@ data class BackupSettings(
      * leave the phone's sort alone, like every field here.
      */
     val librarySortName: String? = null,
+    /**
+     * Lyrics text size in sp (v4.36): 14/16/20/24 only.
+     * Absent in older backups = leave this phone's size
+     * exactly as it is, like every field here.
+     */
+    val lyricsFontSizeSp: Int? = null,
+    /** TalkBack announces each synced lyrics line (v4.36). */
+    val lyricsTalkBackAnnounce: Boolean? = null,
+    /** Dim Now Playing while a sleep timer runs (v4.36). */
+    val sleepDimEnabled: Boolean? = null,
+    /**
+     * Podcast playback speed (v4.36): one of the offered
+     * podcast speeds only. The resume link/position never
+     * travel — this one preference is the whole carry.
+     * Absent = leave this phone's speed alone.
+     */
+    val podcastSpeed: Float? = null,
 )
 
 /** A whole parsed backup document. */
@@ -1818,6 +1957,253 @@ object BackupExportSnapshot {
     }
 }
 
+/**
+ * The canonical form of [settings] (v4.36): exactly the
+ * validation/clamping `parseSettings` applies, applied to
+ * values instead of JSON. The export verifier compares
+ * canonical expected against canonical parsed for EVERY
+ * [backupSettingsFields] entry, so a field dropped or
+ * altered anywhere in toJson/parse fails the export
+ * instead of silently vanishing from the backup — while a
+ * legacy odd value that parse would normalise anyway does
+ * not block the whole backup. Keep in step with
+ * parseSettings; the round-trip test pins the pair.
+ */
+internal fun canonicalBackupSettings(
+    settings: BackupSettings,
+): BackupSettings {
+    fun string(value: String?): String? =
+        value?.trim()?.takeIf { it.isNotEmpty() }
+    fun speed(value: Float?): Float? =
+        value?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f)
+    fun eqPreset(value: String?): String? =
+        string(value)?.takeIf {
+            com.offerpk.musicdownloader.playback.EqOutputPolicy
+                .normalizeCategoryPreset(it) != null
+        }
+    fun encoded(
+        value: String?,
+        maxChars: Int,
+        reencode: (String) -> String,
+    ): String? = value?.takeIf { it.length <= maxChars }
+        ?.let(reencode)
+    return settings.copy(
+        downloadQuality = string(settings.downloadQuality)
+            ?.takeIf {
+                it == SettingsStore.QUALITY_MP3_128 ||
+                    it == SettingsStore.QUALITY_MP3_320 ||
+                    it == SettingsStore.QUALITY_M4A_BEST
+            },
+        maxConcurrentDownloads =
+            settings.maxConcurrentDownloads?.coerceIn(1, 3),
+        downloadGlobalSpeedLimitKbPerSec =
+            settings.downloadGlobalSpeedLimitKbPerSec?.let {
+                com.offerpk.musicdownloader.download
+                    .DownloadDataSaver.sanitizeSpeedKbPerSec(it)
+            },
+        downloadPerDownloadSpeedLimitKbPerSec =
+            settings.downloadPerDownloadSpeedLimitKbPerSec?.let {
+                com.offerpk.musicdownloader.download
+                    .DownloadDataSaver.sanitizeSpeedKbPerSec(it)
+            },
+        mobileDailyBudgetMb = settings.mobileDailyBudgetMb?.let {
+            com.offerpk.musicdownloader.download
+                .DownloadDataSaver.sanitizeBudgetMb(it)
+        },
+        mobileMonthlyBudgetMb =
+            settings.mobileMonthlyBudgetMb?.let {
+                com.offerpk.musicdownloader.download
+                    .DownloadDataSaver.sanitizeBudgetMb(it)
+            },
+        budgetAction = string(settings.budgetAction)?.takeIf {
+            it == "WARN_ONLY" || it == "PAUSE_AT_LIMIT"
+        },
+        eqPreset = string(settings.eqPreset)?.take(64),
+        eqCustomBands = string(settings.eqCustomBands)?.takeIf {
+            it.matches(Regex("-?\\d+(,-?\\d+){0,9}"))
+        },
+        bassBoost = settings.bassBoost?.coerceIn(0, 1000),
+        musicSpeed = speed(settings.musicSpeed),
+        naatSpeed = speed(settings.naatSpeed),
+        qawwaliSpeed = speed(settings.qawwaliSpeed),
+        lyricsGlobalOffsetMs = settings.lyricsGlobalOffsetMs
+            ?.let { LyricsOffset.clamp(it) },
+        lyricsAlternateLanguageTag =
+            string(settings.lyricsAlternateLanguageTag)?.takeIf {
+                it == "en" || it == "ur-Latn"
+            },
+        eqSpeakerPreset = eqPreset(settings.eqSpeakerPreset),
+        eqWiredPreset = eqPreset(settings.eqWiredPreset),
+        eqBluetoothPreset = eqPreset(settings.eqBluetoothPreset),
+        eqSongsPreset = eqPreset(settings.eqSongsPreset),
+        eqNaatPreset = eqPreset(settings.eqNaatPreset),
+        eqQawwaliPreset = eqPreset(settings.eqQawwaliPreset),
+        transitionMode = string(settings.transitionMode)
+            ?.takeIf {
+                it == "OFF" || it == "GAPLESS" || it == "CROSSFADE"
+            },
+        focusDuckMode = string(settings.focusDuckMode)?.takeIf {
+            it == "DUCK" || it == "PAUSE"
+        },
+        crossfadeSeconds = settings.crossfadeSeconds?.let {
+            com.offerpk.musicdownloader.playback.CrossfadePolicy
+                .sanitizeSeconds(it)
+        },
+        playbackRepeatMode = settings.playbackRepeatMode
+            ?.takeIf { it == 0 || it == 1 || it == 2 },
+        scheduleWindowStartMinute =
+            settings.scheduleWindowStartMinute?.let {
+                com.offerpk.musicdownloader.download
+                    .DownloadScheduler.sanitizeMinute(it)
+            },
+        scheduleWindowEndMinute =
+            settings.scheduleWindowEndMinute?.let {
+                com.offerpk.musicdownloader.download
+                    .DownloadScheduler.sanitizeMinute(it)
+            },
+        scheduleQuietStartMinute =
+            settings.scheduleQuietStartMinute?.let {
+                com.offerpk.musicdownloader.download
+                    .DownloadScheduler.sanitizeMinute(it)
+            },
+        scheduleQuietEndMinute =
+            settings.scheduleQuietEndMinute?.let {
+                com.offerpk.musicdownloader.download
+                    .DownloadScheduler.sanitizeMinute(it)
+            },
+        scheduleScope = string(settings.scheduleScope)?.takeIf {
+            it == "SONGS" || it == "PODCASTS" || it == "BOTH"
+        },
+        themeStudio = settings.themeStudio?.takeIf {
+            it.length <= 200 && it.all { c ->
+                c.isLetterOrDigit() || c == '|' ||
+                    c == '_' || c == '-'
+            }
+        },
+        radioFavourites = encoded(
+            settings.radioFavourites, 262_144,
+        ) {
+            com.offerpk.musicdownloader.playback.RadioBrowser
+                .encodeStations(
+                    com.offerpk.musicdownloader.playback
+                        .RadioBrowser.decodeStations(it),
+                )
+        },
+        default100HiddenIds = encoded(
+            settings.default100HiddenIds, 10_000,
+        ) {
+            Default100Policy.encodeHidden(
+                Default100Policy.decodeHidden(it),
+            )
+        },
+        ambientVolumes = settings.ambientVolumes?.takeIf {
+            it.length <= 200 && it.all { c ->
+                c.isLetterOrDigit() || c == '=' ||
+                    c == ',' || c == '_'
+            }
+        },
+        boostSpeakerDb = settings.boostSpeakerDb
+            ?.takeIf { it.isFinite() }?.coerceIn(0f, 6f),
+        boostHeadphoneDb = settings.boostHeadphoneDb
+            ?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
+        boostCarDb = settings.boostCarDb
+            ?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
+        carAutoSource = settings.carAutoSource?.takeIf {
+            it in setOf(
+                "LAST", "FAVOURITES", "SONGS", "NAAT",
+                "QAWWALI", "PLAYLIST",
+            )
+        },
+        carAutoPlaylistName = BackupImportPolicy.strictString(
+            settings.carAutoPlaylistName,
+            BackupImportPolicy.MAX_NAME_CHARS,
+        ).takeIf { it.isNotEmpty() },
+        carAutoWindowStartMinute =
+            settings.carAutoWindowStartMinute?.coerceIn(0, 1439),
+        carAutoWindowEndMinute =
+            settings.carAutoWindowEndMinute?.coerceIn(0, 1439),
+        autoDjMode = settings.autoDjMode?.takeIf {
+            it in setOf(
+                "LONG_DRIVE", "HIGH_ENERGY", "LATE_NIGHT",
+                "MATCH_CURRENT",
+            )
+        },
+        autoDjSource = settings.autoDjSource?.takeIf {
+            it in setOf(
+                "SONGS", "NAAT", "QAWWALI", "FAVOURITES",
+                "PLAYLIST",
+            )
+        },
+        autoDjCrossfadeSeconds =
+            settings.autoDjCrossfadeSeconds?.takeIf {
+                it in setOf(3, 5, 8)
+            },
+        podcastLanguage = settings.podcastLanguage?.takeIf {
+            it == "original" || it == "urdu"
+        },
+        podcastUrduOriginalVolume =
+            settings.podcastUrduOriginalVolume?.takeIf {
+                it == "muted" || it == "low"
+            },
+        autoBackupFrequency =
+            string(settings.autoBackupFrequency)?.takeIf {
+                it == "OFF" || it == "DAILY" || it == "WEEKLY"
+            },
+        autoBackupKeep = settings.autoBackupKeep?.let {
+            AutoBackupPlan.sanitizeKeep(it)
+        },
+        savedSearches = encoded(settings.savedSearches, 100_000) {
+            com.offerpk.musicdownloader.search.SavedSearchPlanner
+                .encode(
+                    com.offerpk.musicdownloader.search
+                        .SavedSearchPlanner.decode(it),
+                )
+        },
+        smartPlaylists = encoded(
+            settings.smartPlaylists, 100_000,
+        ) {
+            SmartPlaylistRules.encode(
+                SmartPlaylistRules.decode(it),
+            )
+        },
+        listeningGoals = encoded(
+            settings.listeningGoals, 100_000,
+        ) {
+            ListeningGoals.encodeConfigs(
+                ListeningGoals.decodeConfigs(it),
+            )
+        },
+        appLanguage = string(settings.appLanguage)?.takeIf {
+            value ->
+            AppLanguage.entries.any { it.stored == value }
+        },
+        librarySortName = string(settings.librarySortName)
+            ?.takeIf { value ->
+                com.offerpk.musicdownloader.ui.LibrarySort
+                    .entries.any { it.name == value }
+            },
+        listeningHistory = encoded(
+            settings.listeningHistory, 100_000,
+        ) {
+            val now = java.util.Calendar.getInstance()
+            ListeningGoals.mergeEncodedHistory(
+                null, it,
+                ListeningGoals.epochDay(
+                    now.get(java.util.Calendar.YEAR),
+                    now.get(java.util.Calendar.MONTH) + 1,
+                    now.get(java.util.Calendar.DAY_OF_MONTH),
+                ),
+            )
+        },
+        lyricsFontSizeSp = settings.lyricsFontSizeSp
+            ?.takeIf { it in intArrayOf(14, 16, 20, 24) },
+        podcastSpeed = settings.podcastSpeed?.takeIf {
+            it in com.offerpk.musicdownloader.download
+                .SavedPodcast.SPEEDS
+        },
+    )
+}
+
 /** Field-level export round-trip truth (v4.09). */
 object BackupExportVerifier {
     fun mismatchSection(
@@ -1858,6 +2244,72 @@ object BackupExportVerifier {
                 (song.genre.isNullOrBlank() !=
                     other.genre.isNullOrBlank())
             ) return "metadata"
+            // v4.36: EVERY canonical song field compares,
+            // not a hand-picked few — a dropped favourite,
+            // play count, AI tag, date-added, DJ value,
+            // skip/boost, cover name or bookmark detail
+            // fails the export here instead of vanishing
+            // from the backup silently. Canonical on both
+            // sides (the export snapshot sanitiser), so a
+            // legacy odd value parse would normalise anyway
+            // never blocks the whole backup.
+            val canonicalExpected = BackupExportSnapshot
+                .sanitize(
+                    BackupData(
+                        version = expected.version,
+                        exportedAt = expected.exportedAt,
+                        songs = listOf(song),
+                        libraries = emptyList(),
+                    ),
+                ).songs.firstOrNull()
+            val canonicalParsed = BackupExportSnapshot
+                .sanitize(
+                    BackupData(
+                        version = parsed.version,
+                        exportedAt = parsed.exportedAt,
+                        songs = listOf(other),
+                        libraries = emptyList(),
+                    ),
+                ).songs.firstOrNull()
+            if (canonicalExpected != null &&
+                canonicalParsed != null
+            ) {
+                fun fields(s: BackupSong): List<Pair<String, Any?>> =
+                    listOf(
+                        "isFavourite" to s.isFavourite,
+                        "favoritedAt" to s.favoritedAt,
+                        "durationSec" to s.durationSec,
+                        "qualityLabel" to s.qualityLabel,
+                        "playCount" to s.playCount,
+                        "lastPlayedAt" to s.lastPlayedAt,
+                        "customArtworkFileName" to
+                            s.customArtworkFileName,
+                        "album" to s.album,
+                        "releaseYear" to s.releaseYear,
+                        "genre" to s.genre,
+                        "skipStartMs" to s.skipStartMs,
+                        "skipEndMs" to s.skipEndMs,
+                        "skipUpdatedAt" to s.skipUpdatedAt,
+                        "boostSpeakerDb" to s.boostSpeakerDb,
+                        "boostHeadphoneDb" to s.boostHeadphoneDb,
+                        "boostCarDb" to s.boostCarDb,
+                        "djBpm" to s.djBpm,
+                        "djEnergy" to s.djEnergy,
+                        "djConfidence" to s.djConfidence,
+                        "djAnalyzedAt" to s.djAnalyzedAt,
+                        "dateAddedMs" to s.dateAddedMs,
+                        "isAiDownload" to s.isAiDownload,
+                        "lyrics" to s.lyrics,
+                        "bookmarks" to s.bookmarks,
+                    )
+                val parsedByName =
+                    fields(canonicalParsed).toMap()
+                for ((name, value) in fields(canonicalExpected)) {
+                    if (value != parsedByName[name]) {
+                        return "songs.$name"
+                    }
+                }
+            }
         }
         val parsedLibraries = parsed.libraries
             .associateBy { it.name.lowercase() }
@@ -1874,6 +2326,16 @@ object BackupExportVerifier {
                 library.songKeys.distinct()
                     .filter { parseBackupSongKey(it) != null }
             ) return "libraries.memberships"
+            // v4.36: the playlist cover name travels too;
+            // compare its canonical form like the songs'.
+            if (CustomArtwork.sanitizedBackupFileName(
+                    library.customArtworkFileName,
+                    CustomArtwork.Owner.PLAYLIST,
+                ) != CustomArtwork.sanitizedBackupFileName(
+                    other.customArtworkFileName,
+                    CustomArtwork.Owner.PLAYLIST,
+                )
+            ) return "libraries.artwork"
         }
         // v4.29: full subscription rows, not URL set
         // alone — an autoDownload/autoWifiOnly/addedAtMs
@@ -1944,6 +2406,27 @@ object BackupExportVerifier {
                     parsedSettings?.aiAutoNetworkWifiOnly,
                 )
             ) return "aiSettings"
+            // v4.36: EVERY settings field compares in
+            // canonical form — a field dropped anywhere in
+            // settingsToJson/parseSettings fails the export
+            // by name instead of silently not travelling.
+            // Canonical on both sides, so values parse would
+            // normalise anyway never block the backup.
+            val canonicalExpected =
+                canonicalBackupSettings(expectedSettings)
+            val canonicalParsed = parsedSettings?.let {
+                canonicalBackupSettings(it)
+            }
+            val parsedByName = canonicalParsed
+                ?.let { backupSettingsFields(it).toMap() }
+                ?: emptyMap()
+            for ((name, value) in
+                backupSettingsFields(canonicalExpected)
+            ) {
+                if (value != parsedByName[name]) {
+                    return "settings.$name"
+                }
+            }
         }
         // v4.13: compare decoded stations, not raw text.
         // Empty/legacy favourites canonicalize to "[]"
@@ -2400,6 +2883,21 @@ object BackupFormat {
         settings.appLanguage?.let { obj.put("appLanguage", it) }
         settings.librarySortName?.let {
             obj.put("librarySortName", it)
+        }
+        // v4.36: lyrics size/TalkBack, sleep dim, podcast
+        // speed. Absent stays absent — never written as a
+        // default an older backup did not carry.
+        settings.lyricsFontSizeSp?.let {
+            obj.put("lyricsFontSizeSp", it)
+        }
+        settings.lyricsTalkBackAnnounce?.let {
+            obj.put("lyricsTalkBackAnnounce", it)
+        }
+        settings.sleepDimEnabled?.let {
+            obj.put("sleepDimEnabled", it)
+        }
+        settings.podcastSpeed?.let {
+            obj.put("podcastSpeed", it.toDouble())
         }
         return obj
     }
@@ -3111,6 +3609,20 @@ object BackupFormat {
                             ),
                         )
                     },
+            // v4.36: absent/invalid = null, so an older or
+            // hand-edited backup never resets this phone's
+            // lyrics size, TalkBack, sleep dim or podcast
+            // speed. Only offered values may travel.
+            lyricsFontSizeSp = int("lyricsFontSizeSp")
+                ?.takeIf { it in intArrayOf(14, 16, 20, 24) },
+            lyricsTalkBackAnnounce =
+                bool("lyricsTalkBackAnnounce"),
+            sleepDimEnabled = bool("sleepDimEnabled"),
+            podcastSpeed = (obj.opt("podcastSpeed") as? Number)
+                ?.toFloat()?.takeIf {
+                    it in com.offerpk.musicdownloader.download
+                        .SavedPodcast.SPEEDS
+                },
         )
     }
 }
@@ -3164,6 +3676,17 @@ class BackupManager(
      * rooted in a temp folder.
      */
     private val restoreJournalStore: RestoreJournalStore? = null,
+    /**
+     * Podcast playback speed (v4.36), supplied by its owner
+     * (the podcast-resume preferences) so this file never
+     * reaches into podcast storage itself — the same
+     * pattern as the subscriptions above. Absent provider
+     * = the speed does not travel in the export; absent
+     * restorer = a carried speed is reported as not
+     * applied, never counted as restored.
+     */
+    private val podcastSpeedProvider: (() -> Float?)? = null,
+    private val podcastSpeedRestorer: ((Float) -> Unit)? = null,
 ) {
     private val journalStore: RestoreJournalStore?
         get() = restoreJournalStore ?: settings?.restoreJournalStore
@@ -3283,6 +3806,31 @@ class BackupManager(
                 ),
             )
         }
+        // v4.36: a legacy list over the 500 cap refuses
+        // export with the exact count and reason, instead
+        // of a generic verification failure after a silent
+        // cap-trim. Nothing is deleted or trimmed here —
+        // the user unsubscribes, then exports whole.
+        val carriedSubscriptions =
+            podcastSubscriptionsProvider?.invoke()
+        if (carriedSubscriptions != null) {
+            val overflow = podcastSubscriptionsOverflow(
+                emptySet(), carriedSubscriptions,
+            )
+            if (overflow > 0) {
+                val total = MAX_BACKUP_PODCAST_SUBSCRIPTIONS +
+                    overflow
+                throw BackupException(
+                    BackupErrorCode
+                        .PODCAST_SUBSCRIPTIONS_OVER_CAP,
+                    "Podcast subscriptions are $total, over " +
+                        "the $MAX_BACKUP_PODCAST_SUBSCRIPTIONS " +
+                        "limit; unsubscribe some shows, then " +
+                        "export again. Nothing was deleted.",
+                    detailCount = total,
+                )
+            }
+        }
         // v4.10: odd rows deduped/clamped at snapshot, so
         // one duplicate or long title never blocks backup.
         val data = BackupExportSnapshot.sanitize(
@@ -3292,8 +3840,7 @@ class BackupManager(
                 songs = songs,
                 libraries = libraries,
                 settings = settings?.let { snapshotSettings(it) },
-                podcastSubscriptions =
-                    podcastSubscriptionsProvider?.invoke(),
+                podcastSubscriptions = carriedSubscriptions,
             ),
         )
         val json = BackupFormat.toJson(data)
@@ -3486,6 +4033,19 @@ class BackupManager(
                     com.offerpk.musicdownloader.ui.LibrarySort
                         .entries.any { it.name == value }
                 },
+            // v4.36: lyrics size/TalkBack and sleep dim
+            // always travel (their stored choices); podcast
+            // speed travels only through its owner and only
+            // as an offered speed, so a corrupt saved value
+            // can never block the whole export.
+            lyricsFontSizeSp = store.lyricsFontSizeSp,
+            lyricsTalkBackAnnounce = store.lyricsTalkBackAnnounce,
+            sleepDimEnabled = store.sleepDimEnabled,
+            podcastSpeed = podcastSpeedProvider?.invoke()
+                ?.takeIf {
+                    it in com.offerpk.musicdownloader.download
+                        .SavedPodcast.SPEEDS
+                },
         )
 
     /**
@@ -3572,6 +4132,25 @@ class BackupManager(
             .firstOrNull { it.category == category }
     }
 
+    /**
+     * Read-only twin of the import's cover relink check
+     * (v4.36): the managed copy still exists on this phone
+     * at a sane size, so confirming would relink it. The
+     * preview itself copies nothing.
+     */
+    private fun managedArtworkRelinkable(
+        backupFileName: String?,
+        owner: CustomArtwork.Owner,
+    ): Boolean {
+        val dir = artworkDir ?: return false
+        val clean = CustomArtwork.sanitizedBackupFileName(
+            backupFileName, owner,
+        ) ?: return false
+        val source = java.io.File(dir, clean)
+        return source.isFile &&
+            source.length() in 1..CustomArtwork.MAX_OUTPUT_BYTES
+    }
+
     suspend fun previewJson(
         json: String,
         fileSizeBytes: Long,
@@ -3590,6 +4169,15 @@ class BackupManager(
         var lyrics = 0
         var lyricsKept = 0
         var bookmarks = 0
+        // v4.36: present = backup rows that resolve to a
+        // copy on this phone (claimable or kept-existing —
+        // both are here, neither is missing); metadata and
+        // the missing songs' waiting lyrics/bookmarks are
+        // counted with the import's own policies.
+        var resolvedSongs = 0
+        var metadata = 0
+        var lyricsForMissing = 0
+        var bookmarksForMissing = 0
         backup.songs.forEach { backupSong ->
             val existing = resolveBackupSong(
                 backupSong, backupCategoriesById,
@@ -3598,8 +4186,23 @@ class BackupManager(
                 missingIds += backupSongKey(
                     backupSong.category ?: "", backupSong.videoId,
                 )
+                if (backupSong.lyrics != null) {
+                    lyricsForMissing++
+                }
+                if (backupSong.bookmarks.isNotEmpty()) {
+                    bookmarksForMissing++
+                }
                 return@forEach
             }
+            resolvedSongs++
+            metadata += metadataRestoreCount(
+                existing = existing,
+                backup = backupSong,
+                artworkRelinkable = managedArtworkRelinkable(
+                    backupSong.customArtworkFileName,
+                    CustomArtwork.Owner.SONG,
+                ),
+            )
             if (backupPlaylistKeyClaimable(
                     existing.category, backupSong.category, null,
                 )
@@ -3694,6 +4297,18 @@ class BackupManager(
             val existingLibrary =
                 existingLibraries[backupLibrary.name.lowercase()]
             if (existingLibrary == null) librariesToCreate++
+            // Playlist cover relink counts as metadata in
+            // the import; count it here the same way.
+            if (existingLibrary?.customArtworkPath
+                    .isNullOrBlank() &&
+                backupLibrary.customArtworkFileName != null &&
+                managedArtworkRelinkable(
+                    backupLibrary.customArtworkFileName,
+                    CustomArtwork.Owner.PLAYLIST,
+                )
+            ) {
+                metadata++
+            }
             val memberKeys =
                 backupLibraryMemberKeys(backupLibrary)
             memberKeys.forEach { key ->
@@ -3721,12 +4336,24 @@ class BackupManager(
             formatVersion = backup.version,
             exportedAt = backup.exportedAt,
             fileSizeBytes = fileSizeBytes.coerceAtLeast(0L),
-            totalSongs = backup.songs.size,
-            presentSongs = backup.songs.count {
-                backupSongKey(it.category ?: "", it.videoId) in
-                    presentByKey
-            },
+            // v4.36: present = resolved copies, missing =
+            // the exact missing keys the import summary
+            // will report (backup rows + playlist-only
+            // members), total = present + missing — the
+            // three numbers always add up.
+            totalSongs = resolvedSongs + missingIds.size,
+            presentSongs = resolvedSongs,
             missingSongs = missingIds.size,
+            metadataToRestore = metadata,
+            lyricsForMissingSongs = lyricsForMissing,
+            bookmarksForMissingSongs = bookmarksForMissing,
+            autoBackupOnAfterRestore =
+                (backup.settings?.autoBackupFrequency
+                    ?: settings?.autoBackupFrequency)
+                    ?.let {
+                        it == AutoBackupFrequency.DAILY.name ||
+                            it == AutoBackupFrequency.WEEKLY.name
+                    } == true,
             favouritesToRestore = favourites,
             categoriesToApply = categories,
             categoryConflictsKept = categoryConflicts,
@@ -3744,11 +4371,20 @@ class BackupManager(
             ) {
                 // Count what will really land (v3.99), not
                 // the raw backup values the privacy merge
-                // may refuse to apply.
+                // may refuse to apply. A carried podcast
+                // speed with no restorer wired cannot land,
+                // so it never counts as a promised change.
                 snapshotSettings(settings).let { current ->
                     countSettingsChanges(
                         effectiveBackupSettings(
-                            current, backupSettings,
+                            current,
+                            if (podcastSpeedRestorer == null) {
+                                backupSettings.copy(
+                                    podcastSpeed = null,
+                                )
+                            } else {
+                                backupSettings
+                            },
                         ),
                         current,
                     )
@@ -4480,6 +5116,7 @@ class BackupManager(
         var linksRemoved = 0
         var settingsRestored = 0
         var kept = 0
+        var artworkRestored = 0
 
         journal.songs.forEach { entry ->
             val current = songRepository.getSongById(entry.before.songId)
@@ -4579,6 +5216,7 @@ class BackupManager(
                 songRepository.setCustomArtworkPath(
                     before.songId, before.customArtworkPath,
                 )
+                artworkRestored++
                 restored = true
             }
             if (guard(
@@ -4622,6 +5260,65 @@ class BackupManager(
                     before.boostHeadphoneDb, before.boostCarDb,
                 )
                 restored = true
+            }
+            // v4.36: AI tag, date-added and the DJ unit
+            // put back under the same guard — only while
+            // the row still holds what the restore applied.
+            // A tag/date/measurement the user changed since
+            // (re-measured DJ, another restore's earlier
+            // date) stays theirs and counts kept. There is
+            // no column setter for these three, so the
+            // put-back copies only these fields onto a
+            // freshly re-read row and re-checks the guards
+            // against it; nothing else on the row moves.
+            val aiPutBack = aiTagPutBack(before, after, now)
+            val datePutBack = dateAddedPutBack(before, after, now)
+            val djPutBack = djPutBack(before, after, now)
+            if (aiPutBack.kept) kept++
+            if (datePutBack.kept) kept++
+            if (djPutBack.kept) kept++
+            if (aiPutBack.apply || datePutBack.apply ||
+                djPutBack.apply
+            ) {
+                val fresh = songRepository
+                    .getSongById(before.songId)
+                if (fresh == null) {
+                    kept++
+                } else {
+                    val freshNow = SongRestoreState.of(fresh)
+                    var updated = fresh
+                    if (aiTagPutBack(
+                            before, after, freshNow,
+                        ).apply
+                    ) {
+                        updated = updated.copy(
+                            isAiDownload = before.isAiDownload,
+                        )
+                    }
+                    if (dateAddedPutBack(
+                            before, after, freshNow,
+                        ).apply
+                    ) {
+                        updated = updated.copy(
+                            dateAdded = before.dateAdded,
+                        )
+                    }
+                    if (djPutBack(before, after, freshNow).apply) {
+                        updated = updated.copy(
+                            djBpm = before.djBpm,
+                            djEnergy = before.djEnergy,
+                            djConfidence = before.djConfidence,
+                            djAnalyzedAt = before.djAnalyzedAt,
+                            djFileSize = before.djFileSize,
+                            djFileModifiedAt =
+                                before.djFileModifiedAt,
+                        )
+                    }
+                    if (updated != fresh) {
+                        songRepository.updateSong(updated)
+                        restored = true
+                    }
+                }
             }
             if (restored) songsRestored++
         }
@@ -4678,11 +5375,22 @@ class BackupManager(
 
         journal.libraryArtwork.forEach { (libraryId, before, after) ->
             val library = libraryRepository.getLibraryById(libraryId)
-            if (library != null &&
-                library.customArtworkPath == after &&
-                before != after
-            ) {
-                libraryRepository.setCustomArtworkPath(libraryId, before)
+            if (library != null && before != after) {
+                when {
+                    library.customArtworkPath == after -> {
+                        // Unlink only, and counted (v4.36):
+                        // this put-back used to happen
+                        // silently, in no summary at all.
+                        libraryRepository.setCustomArtworkPath(
+                            libraryId, before,
+                        )
+                        artworkRestored++
+                    }
+                    library.customArtworkPath == before -> Unit
+                    // The user chose another cover since the
+                    // restore: theirs stays, counted kept.
+                    else -> kept++
+                }
             }
         }
 
@@ -4749,6 +5457,7 @@ class BackupManager(
             linksRemoved = linksRemoved,
             settingsRestored = settingsRestored,
             keptNewerChanges = kept,
+            artworkRestored = artworkRestored,
         )
     }
 
@@ -4784,8 +5493,10 @@ class BackupManager(
                 name, currentByName[name], raw,
             )
             if (value != null && value != currentByName[name]) {
-                writeSetting(name, value)
-                changed++
+                // Count only what really landed (v4.36):
+                // a refused write (invalid name, unwired
+                // podcast-speed owner) is not a restore.
+                if (writeSetting(name, value)) changed++
             }
         }
         return changed
@@ -5097,6 +5808,34 @@ class BackupManager(
                     }
                     store.librarySortName = sortName
                 }
+            }
+            // v4.36: only offered values write; anything
+            // else leaves this phone's choice untouched
+            // and reports not-written, so neither restore
+            // nor undo counts a change that did not land.
+            "lyricsFontSizeSp" -> {
+                val size = (value as? Number)?.toInt()
+                if (size == null ||
+                    size !in intArrayOf(14, 16, 20, 24)
+                ) {
+                    return false
+                }
+                store.lyricsFontSizeSp = size
+            }
+            "lyricsTalkBackAnnounce" ->
+                store.lyricsTalkBackAnnounce = bool()
+            "sleepDimEnabled" -> store.sleepDimEnabled = bool()
+            "podcastSpeed" -> {
+                val restorer = podcastSpeedRestorer
+                    ?: return false
+                val speed = (value as? Number)?.toFloat()
+                if (speed == null || speed !in
+                    com.offerpk.musicdownloader.download
+                        .SavedPodcast.SPEEDS
+                ) {
+                    return false
+                }
+                restorer(speed)
             }
             else -> Unit
         }

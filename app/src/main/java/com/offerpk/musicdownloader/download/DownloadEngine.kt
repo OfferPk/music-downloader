@@ -1212,6 +1212,9 @@ class DownloadEngine(
         // automatic releases pass the default false.
         gateOverride: Boolean = false,
         gateOverrideAtMs: Long = 0L,
+        // v4.36: why this job waits, for the honest
+        // reason + age line on the held card.
+        heldGate: DownloadQueueUx.HeldGate? = null,
     ) {
         synchronized(this) {
             settings.heldDownloads = DownloadQueueUx.addHeld(
@@ -1219,6 +1222,7 @@ class DownloadEngine(
                 DownloadQueueUx.PendingJob(
                     owner, url, category, options,
                     gateOverride, gateOverrideAtMs,
+                    heldGate = heldGate,
                 ),
             )
             refreshHeldJobs()
@@ -1257,6 +1261,8 @@ class DownloadEngine(
         } else {
             saveHeldLink(
                 owner, task.url, task.category, task.options,
+                heldGate =
+                    DownloadQueueUx.HeldGate.fromBlock(block),
             )
         }
         watch()
@@ -1486,7 +1492,7 @@ class DownloadEngine(
                 } else {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    saveHeldLink(OWNER, url, category, encodedOptions)
+                    saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE)
                 }
                 watchForUnmeteredNetwork()
                 runCatching {
@@ -1516,7 +1522,7 @@ class DownloadEngine(
                     url, category, encodedOptions,
                 )
             } else {
-                saveHeldLink(OWNER, url, category, encodedOptions)
+                saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI)
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -1539,7 +1545,7 @@ class DownloadEngine(
                     url, category, encodedOptions,
                 )
             } else {
-                saveHeldLink(OWNER, url, category, encodedOptions)
+                saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET)
             }
             watchForUnmeteredNetwork()
             return if (held) {

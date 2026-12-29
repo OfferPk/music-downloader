@@ -221,6 +221,16 @@ fun SongRow(
      * itself, and every TalkBack label, is unchanged.
      */
     searchQuery: String = "",
+    /**
+     * Queue move-to-next (v4.36): when set, the row menu
+     * offers moving this already-queued row to play next
+     * (a relocate, never a duplicate insert like
+     * [onPlayNext]). Null hides it, so library rows are
+     * untouched; [moveToNextEnabled] is false while the
+     * row already is the next track.
+     */
+    onMoveToNext: (() -> Unit)? = null,
+    moveToNextEnabled: Boolean = true,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -541,6 +551,20 @@ fun SongRow(
                     if (onPlayNext != null) DropdownMenuItem(
                         text = { Text(stringResource(R.string.queue_play_next)) },
                         onClick = { showMenu = false; onPlayNext(song) },
+                    )
+                    if (onMoveToNext != null) DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string.queue_move_to_next,
+                                ),
+                            )
+                        },
+                        enabled = moveToNextEnabled,
+                        onClick = {
+                            showMenu = false
+                            onMoveToNext()
+                        },
                     )
                     if (onAddToQueue != null) DropdownMenuItem(
                         text = { Text(stringResource(R.string.queue_add)) },
@@ -1367,6 +1391,30 @@ fun MiniPlayer(
     // shrink at 360dp; the title/uploader ellipsize instead.
     sleepRemainingMs: Long? = null,
     sleepEndOfTrack: Boolean = false,
+    /**
+     * Buffering truth (v4.36): the play button shows a
+     * spinner and a TalkBack buffering state, and a tap
+     * still pauses — buffering never eats the pause.
+     */
+    isBuffering: Boolean = false,
+    /**
+     * Transport truth (v4.36), from
+     * TransportAvailabilityPolicy: a Next/Previous that
+     * can do nothing reads disabled (alpha + semantics)
+     * instead of looking live, and the swipe obeys the
+     * same answers. Defaults keep older callers live.
+     */
+    hasNext: Boolean = true,
+    /** Previous does something: go back or restart. */
+    previousEnabled: Boolean = true,
+    /** Previous tap restarts this track (v4.36). */
+    previousRestarts: Boolean = false,
+    /**
+     * AI tag (v4.36): same AiTagPolicy answer the Library
+     * and Now Playing show, so an AI song is marked here
+     * too. Default false keeps older callers untouched.
+     */
+    isAiDownload: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1402,6 +1450,9 @@ fun MiniPlayer(
         }
         val latestNext by rememberUpdatedState(onNext)
         val latestPrevious by rememberUpdatedState(onPrevious)
+        val latestHasNext by rememberUpdatedState(hasNext)
+        val latestHasPrevious by
+            rememberUpdatedState(previousEnabled)
         // v4.24: artwork left, Next then Play right; labels unchanged.
         MediaLtr {
         Row(
@@ -1449,9 +1500,16 @@ fun MiniPlayer(
                                         thresholdPx =
                                             swipeThresholdPx,
                                         isRtl = isRtl,
-                                        hasNext = latestNext != null,
+                                        // v4.36: the swipe
+                                        // obeys the same
+                                        // transport truth
+                                        // as the buttons.
+                                        hasNext = latestHasNext &&
+                                            latestNext != null,
                                         hasPrevious =
-                                            latestPrevious != null,
+                                            latestHasPrevious &&
+                                                latestPrevious !=
+                                                null,
                                     )
                                 ) {
                                     MiniPlayerSwipe.NEXT ->
@@ -1502,6 +1560,38 @@ fun MiniPlayer(
                         ),
                     )
                     CategoryPill(song.category)
+                    if (isAiDownload) {
+                        val aiLabel = stringResource(
+                            R.string.ai_download_tag,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.ai_badge,
+                            ),
+                            style = MaterialTheme.typography
+                                .labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme
+                                .onSecondaryContainer,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .background(
+                                    color = MaterialTheme
+                                        .colorScheme
+                                        .secondaryContainer,
+                                    shape =
+                                    RoundedCornerShape(50),
+                                )
+                                .padding(
+                                    horizontal = 7.dp,
+                                    vertical = 1.dp,
+                                )
+                                .semantics {
+                                    contentDescription =
+                                        aiLabel
+                                },
+                        )
+                    }
                 }
                 // Sleep pill (v4.34): Bedtime + mm:ss while a
                 // timer is armed, end-of-track wording while
@@ -1569,48 +1659,117 @@ fun MiniPlayer(
             // ellipsizes, controls keep 48dp at 360dp.
             // Outside the swipe area (v4.35) on purpose.
             if (onPrevious != null) {
+                val previousState = stringResource(
+                    when {
+                        !previousEnabled ->
+                            R.string.playback_no_previous
+                        previousRestarts ->
+                            R.string
+                                .playback_previous_restart
+                        else -> R.string.content_previous
+                    },
+                )
                 IconButton(
                     onClick = onPrevious,
-                    modifier = Modifier.size(48.dp),
+                    enabled = previousEnabled,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics {
+                            stateDescription = previousState
+                        },
                 ) {
                     Icon(
                         imageVector = Icons.Filled.SkipPrevious,
                         contentDescription = stringResource(
                             R.string.content_previous,
                         ),
+                        tint = MaterialTheme.colorScheme
+                            .onSurface.copy(
+                                alpha = if (previousEnabled) {
+                                    1f
+                                } else {
+                                    0.38f
+                                },
+                            ),
                         modifier = Modifier.size(28.dp),
                     )
                 }
             }
             if (onNext != null) {
+                val nextState = stringResource(
+                    if (hasNext) {
+                        R.string.content_next
+                    } else {
+                        R.string.playback_no_next
+                    },
+                )
                 IconButton(
                     onClick = onNext,
-                    modifier = Modifier.size(48.dp),
+                    enabled = hasNext,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics {
+                            stateDescription = nextState
+                        },
                 ) {
                     Icon(
                         imageVector = Icons.Filled.SkipNext,
                         contentDescription = stringResource(
                             R.string.content_next,
                         ),
+                        tint = MaterialTheme.colorScheme
+                            .onSurface.copy(
+                                alpha = if (hasNext) {
+                                    1f
+                                } else {
+                                    0.38f
+                                },
+                            ),
                         modifier = Modifier.size(28.dp),
                     )
                 }
             }
+            // Buffering (v4.36): spinner inside the same
+            // button, TalkBack state says buffering, and
+            // the tap still pauses — never a dead spinner.
+            val bufferingLabel = stringResource(
+                R.string.playback_buffering,
+            )
             FilledIconButton(
                 onClick = onTogglePlayPause,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier
+                    .size(48.dp)
+                    .then(
+                        if (isBuffering) {
+                            Modifier.semantics {
+                                stateDescription =
+                                    bufferingLabel
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = stringResource(
-                        if (isPlaying) R.string.content_pause else R.string.content_play,
-                    ),
-                    modifier = Modifier.size(28.dp),
-                )
+                if (isBuffering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = MaterialTheme.colorScheme
+                            .onPrimary,
+                        strokeWidth = 2.5.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = stringResource(
+                            if (isPlaying) R.string.content_pause else R.string.content_play,
+                        ),
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
             }
         }
         }
@@ -2030,10 +2189,11 @@ fun LiveStatusText(
     text: String,
     modifier: Modifier = Modifier,
     assertive: Boolean = false,
+    style: androidx.compose.ui.text.TextStyle? = null,
 ) {
     Text(
         text = text,
-        style = MaterialTheme.typography.bodyMedium,
+        style = style ?: MaterialTheme.typography.bodyMedium,
         color = if (assertive) {
             MaterialTheme.colorScheme.error
         } else {

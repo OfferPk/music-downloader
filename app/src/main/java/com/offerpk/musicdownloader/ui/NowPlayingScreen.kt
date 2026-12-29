@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -111,12 +112,14 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiTagPolicy
 import com.offerpk.musicdownloader.data.AbLoop
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.BookmarkKind
@@ -124,6 +127,9 @@ import com.offerpk.musicdownloader.data.LibraryWithCount
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackBookmark
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
+import com.offerpk.musicdownloader.playback.PlayIntentPolicy
+import com.offerpk.musicdownloader.playback.QueueMoveToNextPolicy
+import com.offerpk.musicdownloader.playback.TransportAvailabilityPolicy
 import com.offerpk.musicdownloader.playback.QueueHistoryEntry
 import com.offerpk.musicdownloader.playback.QueueDuplicatePlanner
 import com.offerpk.musicdownloader.playback.QueuePlaylistPlanner
@@ -404,6 +410,20 @@ fun NowPlayingScreen(
     // v4.33 Go-To-Artist: artist name tap / Info sheet land
     // on the artist group in the song's own section.
     onGoToArtist: (Song) -> Unit = {},
+    /**
+     * Raw player state (v4.36): STATE_BUFFERING shows the
+     * spinner + TalkBack buffering state on the play
+     * button while a tap still pauses. Default READY
+     * keeps older callers exactly as before.
+     */
+    playbackState: Int = Player.STATE_READY,
+    /**
+     * AI tag keys (v4.36): the same AiTagPolicy answer
+     * the Library shows, for the header pill, the Song
+     * Info sheet and every Up Next row. Empty keeps the
+     * durable song column as the only signal, as before.
+     */
+    aiTaggedKeys: Set<Pair<String, String>> = emptySet(),
     modifier: Modifier = Modifier,
 ) {
     // v2.66: artwork/spacers follow the window so landscape and
@@ -663,12 +683,45 @@ fun NowPlayingScreen(
         }
         // v4.27: section scope is visible; unknown
         // category shows no pill (never false Songs).
-        CategoryPill(
-            song.category,
+        // v4.36: the AI pill beside it uses the same
+        // AiTagPolicy answer as Library / queue / mini.
+        val songIsAiDownload = AiTagPolicy.isAiDownload(
+            song, aiTaggedKeys,
+        )
+        Row(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .padding(top = 6.dp),
-        )
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CategoryPill(song.category)
+            if (songIsAiDownload) {
+                val aiLabel = stringResource(
+                    R.string.ai_download_tag,
+                )
+                Text(
+                    text = stringResource(R.string.ai_badge),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme
+                        .onSecondaryContainer,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .background(
+                            color = MaterialTheme.colorScheme
+                                .secondaryContainer,
+                            shape = RoundedCornerShape(50),
+                        )
+                        .padding(
+                            horizontal = 7.dp, vertical = 1.dp,
+                        )
+                        .semantics {
+                            contentDescription = aiLabel
+                        },
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(spacerDp.dp))
 
@@ -886,12 +939,55 @@ fun NowPlayingScreen(
                     modifier = Modifier.size(24.dp),
                 )
             }
+            // Transport truth (v4.36): Next/Previous read
+            // disabled (alpha + semantics) when they can
+            // do nothing — repeat ALL wraps, repeat ONE
+            // invents no next, shuffle is order-only, and
+            // Previous past 3s (or at the first track past
+            // zero) restarts instead of going back.
+            // While the queue is still syncing its size is
+            // not known yet: never flash a false disabled.
+            val transport = if (queueUpdating) {
+                TransportAvailabilityPolicy.Availability(
+                    hasNext = true,
+                    hasPrevious = true,
+                    previousRestarts = false,
+                )
+            } else {
+                TransportAvailabilityPolicy.availability(
+                    queueSize = queue.size,
+                    currentIndex = currentIndex,
+                    repeatMode = repeatMode,
+                    shuffleEnabled = shuffleEnabled,
+                    positionMs = positionMs,
+                )
+            }
+            val previousState = stringResource(
+                when {
+                    !transport.previousEnabled ->
+                        R.string.playback_no_previous
+                    transport.previousRestarts ->
+                        R.string.playback_previous_restart
+                    else -> R.string.content_previous
+                },
+            )
             FilledIconButton(
                 onClick = onPrevious,
-                modifier = Modifier.size(56.dp),
+                enabled = transport.previousEnabled,
+                modifier = Modifier
+                    .size(56.dp)
+                    .semantics {
+                        stateDescription = previousState
+                    },
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurface,
+                    disabledContainerColor = MaterialTheme
+                        .colorScheme.surfaceVariant
+                        .copy(alpha = 0.38f),
+                    disabledContentColor = MaterialTheme
+                        .colorScheme.onSurface
+                        .copy(alpha = 0.38f),
                 ),
             ) {
                 Icon(
@@ -900,28 +996,74 @@ fun NowPlayingScreen(
                     modifier = Modifier.size(32.dp),
                 )
             }
+            // Buffering (v4.36): spinner in the same big
+            // button, TalkBack state says buffering, tap
+            // still pauses.
+            val isBuffering = PlayIntentPolicy
+                .isBuffering(playbackState)
+            val bufferingLabel = stringResource(
+                R.string.playback_buffering,
+            )
             FilledIconButton(
                 onClick = onTogglePlayPause,
-                modifier = Modifier.size(80.dp),
+                modifier = Modifier
+                    .size(80.dp)
+                    .then(
+                        if (isBuffering) {
+                            Modifier.semantics {
+                                stateDescription =
+                                    bufferingLabel
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = stringResource(
-                        if (isPlaying) R.string.content_pause else R.string.content_play,
-                    ),
-                    modifier = Modifier.size(48.dp),
-                )
+                if (isBuffering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(40.dp),
+                        color = MaterialTheme.colorScheme
+                            .onPrimary,
+                        strokeWidth = 4.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = stringResource(
+                            if (isPlaying) R.string.content_pause else R.string.content_play,
+                        ),
+                        modifier = Modifier.size(48.dp),
+                    )
+                }
             }
+            val nextState = stringResource(
+                if (transport.hasNext) {
+                    R.string.content_next
+                } else {
+                    R.string.playback_no_next
+                },
+            )
             FilledIconButton(
                 onClick = onNext,
-                modifier = Modifier.size(56.dp),
+                enabled = transport.hasNext,
+                modifier = Modifier
+                    .size(56.dp)
+                    .semantics {
+                        stateDescription = nextState
+                    },
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurface,
+                    disabledContainerColor = MaterialTheme
+                        .colorScheme.surfaceVariant
+                        .copy(alpha = 0.38f),
+                    disabledContentColor = MaterialTheme
+                        .colorScheme.onSurface
+                        .copy(alpha = 0.38f),
                 ),
             ) {
                 Icon(
@@ -953,6 +1095,22 @@ fun NowPlayingScreen(
         }
 
         }
+        // Buffering announcement (v4.36): always composed
+        // so TalkBack reliably speaks the change; empty
+        // (invisible) whenever playback is not buffering.
+        LiveStatusText(
+            text = if (PlayIntentPolicy.isBuffering(
+                    playbackState,
+                )
+            ) {
+                stringResource(R.string.playback_buffering)
+            } else {
+                ""
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+        )
         // Clear 18dp between transport and secondary rows
         // (v3.56): the secondary row can never touch the big
         // Pause button or the navigation bar again.
@@ -1213,7 +1371,9 @@ fun NowPlayingScreen(
         if (showSongInfo) {
             SongInfoSheet(
                 song = song,
-                isAiDownload = song.isAiDownload,
+                isAiDownload = AiTagPolicy.isAiDownload(
+                    song, aiTaggedKeys,
+                ),
                 onGoToArtist = { target ->
                     showSongInfo = false
                     onGoToArtist(target)
@@ -2245,6 +2405,15 @@ fun NowPlayingScreen(
                             R.string.queue_drag_handle,
                             isolatedTitle,
                         )
+                    val moveToNextLabel = stringResource(
+                        R.string.queue_move_to_next_named,
+                        isolatedTitle,
+                    )
+                    val canMoveToNext = QueueMoveToNextPolicy
+                        .canMoveToNext(
+                            queueIndex, currentIndex,
+                            queue.size,
+                        )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -2281,8 +2450,57 @@ fun NowPlayingScreen(
                                 },
                                 onToggleFavourite = { onToggleFavourite(nextSong) },
                                 onDelete = { },
-                                isAiDownload = nextSong.isAiDownload,
+                                // Same AiTagPolicy answer as
+                                // Library/header/mini (v4.36),
+                                // not only the durable column.
+                                isAiDownload = AiTagPolicy
+                                    .isAiDownload(
+                                        nextSong, aiTaggedKeys,
+                                    ),
                                 onGoToArtist = onGoToArtist,
+                                // Queue search highlight
+                                // (v4.36): matched letters
+                                // painted, text unchanged.
+                                searchQuery = queueSearchQuery,
+                                // Move-to-next menu (v4.36):
+                                // relocate this row to play
+                                // next through the same
+                                // guarded move as arrows/drag;
+                                // disabled while already next.
+                                onMoveToNext = {
+                                    val target =
+                                        QueueMoveToNextPolicy
+                                            .targetIndex(
+                                                queueIndex,
+                                                currentIndex,
+                                                queue.size,
+                                            )
+                                    if (target != null) {
+                                        val moved =
+                                            onMoveQueueItem(
+                                                queueIndex, target,
+                                            )
+                                        queueEditRefused = !moved
+                                        announceQueueMove(
+                                            title = nextSong.title,
+                                            success = moved,
+                                            fromQueueIndex =
+                                            queueIndex,
+                                            toQueueIndex = target,
+                                            moveCurrentIndex =
+                                            currentIndex,
+                                            moveUpcomingSize =
+                                            upcoming.size,
+                                        )
+                                    }
+                                },
+                                moveToNextEnabled =
+                                QueueMoveToNextPolicy
+                                    .canMoveToNext(
+                                        queueIndex,
+                                        currentIndex,
+                                        queue.size,
+                                    ),
                             )
                             Row(
                                 modifier = Modifier.padding(start = 84.dp),
@@ -2425,6 +2643,37 @@ fun NowPlayingScreen(
                                 .semantics(mergeDescendants = true) {
                                     contentDescription = dragLabel
                                     customActions = buildList {
+                                        if (canMoveToNext) {
+                                            add(
+                                                CustomAccessibilityAction(
+                                                    moveToNextLabel,
+                                                ) {
+                                                    val target =
+                                                        currentIndex + 1
+                                                    val moved =
+                                                        onMoveQueueItem(
+                                                            queueIndex,
+                                                            target,
+                                                        )
+                                                    queueEditRefused =
+                                                        !moved
+                                                    announceQueueMove(
+                                                        title =
+                                                        nextSong.title,
+                                                        success = moved,
+                                                        fromQueueIndex =
+                                                        queueIndex,
+                                                        toQueueIndex =
+                                                        target,
+                                                        moveCurrentIndex =
+                                                        currentIndex,
+                                                        moveUpcomingSize =
+                                                        upcoming.size,
+                                                    )
+                                                    moved
+                                                },
+                                            )
+                                        }
                                         if (canMoveUp) {
                                             add(
                                                 CustomAccessibilityAction(

@@ -85,6 +85,106 @@ sealed interface UpdateState {
 }
 
 /**
+ * What the manual button on the failed dialog will
+ * really do (v4.36 truth): the one label "Install
+ * from the downloaded file" used to cover three
+ * different actions. The enum names the exact one
+ * so the label can match it, and a manual action
+ * that duplicates Retry is hidden instead of
+ * offering the same tap twice.
+ */
+enum class UpdateManualAction {
+    /** Kept verified APK handed to Android again. */
+    INSTALL_KEPT_FILE,
+
+    /** No kept file: browser opens the download link. */
+    OPEN_DOWNLOAD_LINK,
+
+    /** Nothing trusted: the check runs again. */
+    RECHECK,
+}
+
+/** Last update check, for the Settings subline. */
+enum class UpdateCheckResult {
+    UP_TO_DATE,
+    UPDATE_AVAILABLE,
+    UNREACHABLE_OFFLINE,
+    UNREACHABLE_SERVER,
+}
+
+/**
+ * Settings subline truth (v4.36): when the last
+ * check ran and how it ended. [versionName] is the
+ * scrubbed available version only — never a file
+ * path, URL or raw message.
+ */
+data class UpdateLastCheck(
+    val checkedAtMs: Long = 0L,
+    val result: UpdateCheckResult? = null,
+    val versionName: String = "",
+)
+
+object UpdateTruthPolicy {
+
+    /** Mirrors manualInstall()'s own branching. */
+    fun manualAction(
+        keptFileExists: Boolean,
+        hasTrustedRelease: Boolean,
+    ): UpdateManualAction = when {
+        keptFileExists ->
+            UpdateManualAction.INSTALL_KEPT_FILE
+        hasTrustedRelease ->
+            UpdateManualAction.OPEN_DOWNLOAD_LINK
+        else -> UpdateManualAction.RECHECK
+    }
+
+    /**
+     * True when Retry already does exactly this:
+     * kept-file install duplicates retry's
+     * INSTALL_KEPT, recheck duplicates retry's
+     * CHECK. Opening the browser link is a genuinely
+     * different route from retry's in-app download,
+     * so that one stays visible.
+     */
+    fun manualDuplicatesRetry(
+        action: UpdateManualAction,
+        retryAction: UpdateDownloadPolicy.RetryAction,
+    ): Boolean = when (action) {
+        UpdateManualAction.INSTALL_KEPT_FILE ->
+            retryAction ==
+                UpdateDownloadPolicy.RetryAction.INSTALL_KEPT
+        UpdateManualAction.RECHECK ->
+            retryAction ==
+                UpdateDownloadPolicy.RetryAction.CHECK
+        UpdateManualAction.OPEN_DOWNLOAD_LINK -> false
+    }
+
+    /** Show the manual button only when it adds a route. */
+    fun showManualButton(
+        keptFileExists: Boolean,
+        hasTrustedRelease: Boolean,
+    ): Boolean = !manualDuplicatesRetry(
+        manualAction(keptFileExists, hasTrustedRelease),
+        UpdateDownloadPolicy.retryAction(
+            keptInstallFileExists = keptFileExists,
+            hasTrustedRelease = hasTrustedRelease,
+        ),
+    )
+
+    /**
+     * Scrubbed version for display: version-shaped
+     * characters only, capped. A path, URL or raw
+     * message can never survive this into the
+     * Settings subline.
+     */
+    fun scrubVersion(raw: String): String =
+        raw.filter {
+            it.isLetterOrDigit() || it == '.' ||
+                it == '-' || it == '_'
+        }.take(24)
+}
+
+/**
  * In-app updates: check GitHub for a newer version, download the APK
  * inside the app, and hand it to the system installer.
  *
@@ -121,6 +221,40 @@ class UpdateViewModel(
 
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
+
+    /**
+     * Last check time + result for the Settings
+     * subline (v4.36). Seeded with the persisted
+     * last-reached-server time (result unknown for
+     * checks before this version — shown as time
+     * only, never an invented result); every check
+     * that completes records its own outcome here,
+     * including unreachable attempts the quiet
+     * period deliberately does not persist.
+     */
+    private val _lastCheck = MutableStateFlow(
+        UpdateLastCheck(checkedAtMs = settings.lastUpdateCheck),
+    )
+    val lastCheck: StateFlow<UpdateLastCheck> =
+        _lastCheck.asStateFlow()
+
+    /** Exact action the manual button would take now. */
+    fun currentManualAction(): UpdateManualAction =
+        UpdateTruthPolicy.manualAction(
+            keptFileExists =
+                keptInstallFile?.exists() == true,
+            hasTrustedRelease =
+                lastRelease?.let { isTrusted(it) } == true,
+        )
+
+    /** False when Retry already does the same thing. */
+    fun showManualButton(): Boolean =
+        UpdateTruthPolicy.showManualButton(
+            keptFileExists =
+                keptInstallFile?.exists() == true,
+            hasTrustedRelease =
+                lastRelease?.let { isTrusted(it) } == true,
+        )
 
     /**
      * True after the user hides the downloading dialog. The download
@@ -496,6 +630,33 @@ class UpdateViewModel(
             if (result !is CheckResult.Unreachable) {
                 settings.lastUpdateCheck = System.currentTimeMillis()
             }
+            // Settings subline truth (v4.36): record
+            // when this check ran and how it ended —
+            // enum + scrubbed version only, never a
+            // path or raw message. State only; the
+            // check itself is unchanged.
+            _lastCheck.value = UpdateLastCheck(
+                checkedAtMs = System.currentTimeMillis(),
+                result = when (result) {
+                    is CheckResult.Newer ->
+                        UpdateCheckResult.UPDATE_AVAILABLE
+                    CheckResult.UpToDate ->
+                        UpdateCheckResult.UP_TO_DATE
+                    is CheckResult.Unreachable ->
+                        if (result.offline) {
+                            UpdateCheckResult
+                                .UNREACHABLE_OFFLINE
+                        } else {
+                            UpdateCheckResult
+                                .UNREACHABLE_SERVER
+                        }
+                },
+                versionName = (result as? CheckResult.Newer)
+                    ?.let {
+                        UpdateTruthPolicy
+                            .scrubVersion(it.release.versionName)
+                    }.orEmpty(),
+            )
             // v3.98: a download/install may have started while
             // this check was on the network — never clobber it.
             when (_state.value) {
