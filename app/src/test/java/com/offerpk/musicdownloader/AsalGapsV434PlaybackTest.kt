@@ -458,8 +458,15 @@ class AsalGapsV434PlaybackTest {
         assertTrue(service.contains("entry is IcyInfo"))
         assertTrue(service.contains("entry.title"))
         // Notification keeps the station name: the media
-        // item is never replaced for an ICY title.
-        assertFalse(service.contains("replaceMediaItem"))
+        // item is never replaced for an ICY title. The
+        // only replaceMediaItem in the service is the
+        // v4.38 favourite heal (dead URL -> healed URL,
+        // same station), guarded by RadioHealPolicy.
+        assertTrue(service.contains("RadioHealPolicy"))
+        assertEquals(
+            1,
+            service.split("replaceMediaItem").size - 1,
+        )
         val controller = mainSource("playback/PlayerController.kt")
         assertFalse(controller.contains("replaceMediaItem"))
         // Merged extras: repeat publish carries the title.

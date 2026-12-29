@@ -152,9 +152,23 @@ class ResilienceDiagnosticsV391Test {
             RadioPlaybackUiState.PAUSED,
             RadioPlaybackPolicy.state(true, 1, false, false),
         )
+        // v4.38 buffering truth: buffering with play
+        // intent before first READY is Connecting;
+        // paused mid-buffer reads Paused, and a
+        // rebuffer after READY reads Buffering.
         assertEquals(
             RadioPlaybackUiState.LOADING,
+            RadioPlaybackPolicy.state(true, 2, true, false),
+        )
+        assertEquals(
+            RadioPlaybackUiState.PAUSED,
             RadioPlaybackPolicy.state(true, 2, false, false),
+        )
+        assertEquals(
+            RadioPlaybackUiState.BUFFERING,
+            RadioPlaybackPolicy.state(
+                true, 2, true, false, everReady = true,
+            ),
         )
         assertEquals(
             RadioPlaybackUiState.PLAYING,
