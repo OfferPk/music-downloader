@@ -2,6 +2,8 @@ package com.offerpk.musicdownloader.data
 
 import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
@@ -609,6 +611,87 @@ fun podcastSubscriptionsToAdd(
 }
 
 /**
+ * Backup rows by canonical URL for the restrictive merge
+ * (v4.27/v4.28), shared by the subscription owner, the
+ * restore preview and the import summary so the three can
+ * never drift: strict rows only, duplicates merge
+ * most-restrictive (auto AND, Wi-Fi OR), never
+ * last-duplicate-wins loosening.
+ */
+fun restrictiveBackupByUrl(
+    backup: List<BackupPodcastSubscription>,
+): Map<String, BackupPodcastSubscription> {
+    val byUrl = mutableMapOf<String, BackupPodcastSubscription>()
+    for (sub in backup) {
+        if (sub.url.length > 2048 ||
+            sub.url.any { it.code < 32 || it.code == 127 }
+        ) {
+            continue
+        }
+        val url = com.offerpk.musicdownloader.download
+            .PodcastSubscriptionPlanner
+            .normalizeSubscriptionUrl(sub.url) ?: continue
+        val prev = byUrl[url]
+        byUrl[url] = if (prev == null) {
+            sub.copy(url = url)
+        } else {
+            prev.copy(
+                autoDownload = prev.autoDownload &&
+                    sub.autoDownload,
+                autoWifiOnly = prev.autoWifiOnly ||
+                    sub.autoWifiOnly,
+            )
+        }
+    }
+    return byUrl
+}
+
+/**
+ * The toggles an existing subscription ends with after the
+ * restrictive merge (v4.27): auto-download off in the
+ * backup turns it off here, Wi-Fi-only on in the backup
+ * turns it on here, and auto-download that stays on is
+ * always Wi-Fi-only after a restore. A backup can never
+ * loosen either toggle. Returns autoDownload to
+ * autoWifiOnly.
+ */
+fun restrictiveMergedToggles(
+    existingAutoDownload: Boolean,
+    existingAutoWifiOnly: Boolean,
+    incoming: BackupPodcastSubscription,
+): Pair<Boolean, Boolean> =
+    (existingAutoDownload && incoming.autoDownload) to
+        (existingAutoWifiOnly || incoming.autoWifiOnly ||
+            (existingAutoDownload && incoming.autoDownload))
+
+/**
+ * How many subscriptions already on this phone the
+ * restrictive merge would tighten (v4.42): the preview
+ * used to count only new subscriptions, so a restore
+ * that only turned auto-download off / Wi-Fi-only on
+ * (and dequeued queued auto episodes) read as "changes
+ * nothing". Pure twin of the owner's merge: existing
+ * rows match by their stored URL exactly, as the owner
+ * matches them.
+ */
+fun podcastSubscriptionsToRestrict(
+    existing: List<BackupPodcastSubscription>,
+    backup: List<BackupPodcastSubscription>,
+): Int {
+    val backupByUrl = restrictiveBackupByUrl(backup)
+    if (backupByUrl.isEmpty()) return 0
+    return existing.count { current ->
+        val incoming = backupByUrl[current.url]
+            ?: return@count false
+        restrictiveMergedToggles(
+            current.autoDownload,
+            current.autoWifiOnly,
+            incoming,
+        ) != (current.autoDownload to current.autoWifiOnly)
+    }
+}
+
+/**
  * Restorable preferences. Every field is nullable: null means the
  * backup does not carry it (older format, or hand-edited away) and
  * import must leave the phone's current value alone.
@@ -848,6 +931,15 @@ data class ImportResult(
     /** Podcast subscriptions added (add-only; existing kept). */
     val podcastSubscriptionsRestored: Int = 0,
     /**
+     * Existing subscriptions the restrictive merge
+     * tightened (v4.42): auto-download turned off and/or
+     * Wi-Fi-only turned on, queued auto episodes
+     * dequeued by the owner. Counted with the preview's
+     * own policy against the snapshot taken just before
+     * the merge, so summary and preview agree.
+     */
+    val podcastSubscriptionsRestricted: Int = 0,
+    /**
      * Inverse of everything this restore changed (v3.08), for the
      * guarded undo. Null when nothing changed. Also persisted by
      * the manager, so undo survives closing the summary.
@@ -906,6 +998,18 @@ data class BackupMissingDownloadPlan(
      * Songs/Naat/Qawwali, so they are left out and said.
      */
     val unknownCategoryCount: Int,
+    /**
+     * Rows held back because this phone's removed-AI
+     * record (tombstones / user-removed / dismissed)
+     * could not be read (v4.42): unreadable is not
+     * empty, so nothing is offered in bulk until the
+     * record can be checked — a removed AI song must
+     * never come back through a bulk offer. Rows that
+     * are not downloadable or carry no section keep
+     * their own buckets; every other unique row lands
+     * here, so the buckets still add up.
+     */
+    val heldUnreadableCount: Int = 0,
 ) {
     val total: Int get() = items.size
 
@@ -918,7 +1022,7 @@ data class BackupMissingDownloadPlan(
 
     val excludedCount: Int
         get() = notDownloadableCount + tombstonedCount +
-            unknownCategoryCount
+            unknownCategoryCount + heldUnreadableCount
 }
 
 /**
@@ -966,6 +1070,14 @@ object BackupMissingDownloadPlanner {
 
     fun plan(
         missing: List<BackupSong>,
+        /**
+         * False when the removed-AI record could not be
+         * read at all (v4.42): fail closed — no offer
+         * rows, would-be rows counted held instead.
+         * A genuinely empty record is readable and
+         * offers exactly as before.
+         */
+        removalRecordReadable: Boolean = true,
         isTombstoned: (BackupSong, ContentCategory) -> Boolean =
             { _, _ -> false },
     ): BackupMissingDownloadPlan {
@@ -998,6 +1110,7 @@ object BackupMissingDownloadPlanner {
         var notDownloadable = 0
         var tombstoned = 0
         var unknownCategory = 0
+        var heldUnreadable = 0
         for (song in unique.values) {
             val videoId = song.videoId.trim()
             if (!isCleanYouTubeVideoId(videoId)) {
@@ -1008,6 +1121,14 @@ object BackupMissingDownloadPlanner {
                 .parseStrict(song.category)
             if (category == null) {
                 unknownCategory++
+                continue
+            }
+            if (!removalRecordReadable) {
+                // Fail closed (v4.42): without the
+                // removed-AI record we cannot prove this
+                // row was not removed here, so it is
+                // held, never offered.
+                heldUnreadable++
                 continue
             }
             if (isTombstoned(song, category)) {
@@ -1028,6 +1149,7 @@ object BackupMissingDownloadPlanner {
             notDownloadableCount = notDownloadable,
             tombstonedCount = tombstoned,
             unknownCategoryCount = unknownCategory,
+            heldUnreadableCount = heldUnreadable,
         )
     }
 }
@@ -3710,6 +3832,25 @@ class BackupManager(
     private val podcastSpeedProvider: (() -> Float?)? = null,
     private val podcastSpeedRestorer: ((Float) -> Unit)? = null,
 ) {
+    companion object {
+        /**
+         * Process-wide backup operation lock (v4.42):
+         * import, undo and export serialise across every
+         * BackupManager instance — the UI manager and
+         * AutoBackupWorker's separate instance included.
+         * Two concurrent imports can no longer create
+         * the same-name playlist twice, undo cannot run
+         * mid-import against a half-written journal
+         * state, and an export cannot capture a
+         * half-restored library. Companion-level on
+         * purpose: an instance lock would not see the
+         * worker. Encrypted export/import reach it
+         * through exportJson/importJson, so the lock is
+         * taken exactly once per operation.
+         */
+        internal val operationMutex = Mutex()
+    }
+
     private val journalStore: RestoreJournalStore?
         get() = restoreJournalStore ?: settings?.restoreJournalStore
 
@@ -3732,7 +3873,10 @@ class BackupManager(
     )
 
     /** Builds the backup JSON for everything currently in the database. */
-    suspend fun exportJson(): String {
+    suspend fun exportJson(): String =
+        operationMutex.withLock { exportJsonLocked() }
+
+    private suspend fun exportJsonLocked(): String {
         val lyricsBySongId = lyricsRepository?.all()
             ?.associateBy { it.songId } ?: emptyMap()
         val bookmarksBySongId = bookmarkRepository?.all()
@@ -4356,6 +4500,27 @@ class BackupManager(
             }
         }
         val backupSettings = backup.settings
+        // One podcast snapshot for every podcast count
+        // (v4.42): the provider used to be invoked three
+        // times, so a subscription change between calls
+        // could make add/auto/overflow disagree with
+        // each other — and the restrictive merge on
+        // existing subscriptions was counted nowhere.
+        val carriedSubscriptions = backup.podcastSubscriptions
+        val existingSubscriptions =
+            if (carriedSubscriptions != null) {
+                podcastSubscriptionsProvider?.invoke()
+                    .orEmpty()
+            } else {
+                emptyList()
+            }
+        val existingSubscriptionUrls =
+            existingSubscriptions.map { it.url }.toSet()
+        val subscriptionsToAdd = carriedSubscriptions?.let {
+            podcastSubscriptionsToAdd(
+                existingSubscriptionUrls, it,
+            )
+        }.orEmpty()
         return BackupPreview(
             formatVersion = backup.version,
             exportedAt = backup.exportedAt,
@@ -4416,13 +4581,23 @@ class BackupManager(
             } else {
                 0
             },
-            podcastSubscriptionsToAdd =
-                backup.podcastSubscriptions?.let { carried ->
-                    val existing = podcastSubscriptionsProvider
-                        ?.invoke()?.map { it.url }?.toSet()
-                        ?: emptySet()
-                    podcastSubscriptionsToAdd(existing, carried).size
-                } ?: 0,
+            podcastSubscriptionsToAdd = subscriptionsToAdd.size,
+            // Restrictive merge truth (v4.42): existing
+            // subscriptions this restore would tighten.
+            // Counted only when a restorer is wired —
+            // without one nothing lands, and the preview
+            // must not promise a restriction either.
+            podcastSubscriptionsToRestrict =
+                if (carriedSubscriptions != null &&
+                    podcastSubscriptionsRestorer != null
+                ) {
+                    podcastSubscriptionsToRestrict(
+                        existingSubscriptions,
+                        carriedSubscriptions,
+                    )
+                } else {
+                    0
+                },
             // Disclosure (v3.74): how many of those would
             // auto-download new episodes after restore, so the
             // preview never hides a download the user did not
@@ -4433,20 +4608,11 @@ class BackupManager(
             droppedUnknownCategoryBookmarks =
                 backup.droppedUnknownCategoryBookmarks,
             podcastAutoDownloadToAdd =
-                backup.podcastSubscriptions?.let { carried ->
-                    val existing = podcastSubscriptionsProvider
-                        ?.invoke()?.map { it.url }?.toSet()
-                        ?: emptySet()
-                    podcastSubscriptionsToAdd(existing, carried)
-                        .count { it.autoDownload }
-                } ?: 0,
+                subscriptionsToAdd.count { it.autoDownload },
             podcastSubscriptionsOverflow =
-                backup.podcastSubscriptions?.let { carried ->
-                    val existing = podcastSubscriptionsProvider
-                        ?.invoke()?.map { it.url }?.toSet()
-                        ?: emptySet()
+                carriedSubscriptions?.let { carried ->
                     podcastSubscriptionsOverflow(
-                        existing, carried,
+                        existingSubscriptionUrls, carried,
                     )
                 } ?: 0,
             radioFavouritesOverflow = radioFavouritesOverflow(
@@ -4466,7 +4632,12 @@ class BackupManager(
         )
     }
 
-    suspend fun importJson(json: String): ImportResult {
+    suspend fun importJson(json: String): ImportResult =
+        operationMutex.withLock { importJsonLocked(json) }
+
+    private suspend fun importJsonLocked(
+        json: String,
+    ): ImportResult {
         val backup = BackupFormat.parse(json)
         // Write-ahead snapshot (v3.86): resolve every backup
         // song first (read-only), plan the category lifts,
@@ -4550,6 +4721,7 @@ class BackupManager(
         var songsLinked = 0
         var settingsRestored = 0
         var podcastSubscriptionsRestored = 0
+        var podcastSubscriptionsRestricted = 0
         // Settings count as applied in the journal only
         // once their phase actually started (v4.41): a
         // failure before it must never journal an
@@ -5083,7 +5255,20 @@ class BackupManager(
         // own Unsubscribe tap.
         podcastSubscriptionsRestored =
             backup.podcastSubscriptions?.let { carried ->
-                podcastSubscriptionsRestorer?.invoke(carried) ?: 0
+                val restorer = podcastSubscriptionsRestorer
+                    ?: return@let 0
+                // Count restrictions against the snapshot
+                // just before the merge (v4.42), with the
+                // preview's own policy. No provider wired
+                // means no honest count, never a guess.
+                podcastSubscriptionsRestricted =
+                    podcastSubscriptionsProvider?.invoke()
+                        ?.let { existing ->
+                            podcastSubscriptionsToRestrict(
+                                existing, carried,
+                            )
+                        } ?: 0
+                restorer.invoke(carried)
             } ?: 0
         if (backup.settings?.carAutoPlaylistName != null) {
             resolveCarAutoPlaylistId()
@@ -5131,6 +5316,8 @@ class BackupManager(
             settingsRestored = settingsRestored,
             podcastSubscriptionsRestored =
                 podcastSubscriptionsRestored,
+            podcastSubscriptionsRestricted =
+                podcastSubscriptionsRestricted,
             metadataRestored = metadataRestored,
             bookmarksRestored = bookmarksRestored,
             bookmarksForMissingSongs = bookmarksForMissingSongs,
@@ -5223,6 +5410,12 @@ class BackupManager(
      * nothing beyond what the restore added. Clears the journal.
      */
     suspend fun undoRestore(
+        journal: RestoreUndoJournal,
+    ): UndoResult = operationMutex.withLock {
+        undoRestoreLocked(journal)
+    }
+
+    private suspend fun undoRestoreLocked(
         journal: RestoreUndoJournal,
     ): UndoResult {
         var songsRestored = 0
@@ -5515,10 +5708,21 @@ class BackupManager(
                 ?: return@forEach
             val songsNow =
                 libraryRepository.getLibrarySongsOnce(libraryId)
-            val artworkAfter = journal.libraryArtwork
-                .firstOrNull { it.first == libraryId }?.third
-            if (library.name == name && songsNow.isEmpty() &&
-                library.customArtworkPath == artworkAfter
+            val artworkEntry = journal.libraryArtwork
+                .firstOrNull { it.first == libraryId }
+            // The artwork put-back above already restored
+            // the before cover (v4.42): accept before or
+            // after for a journal-created playlist, so a
+            // relinked cover no longer keeps it forever.
+            // A cover the user chose since still keeps it.
+            if (undoCreatedLibraryDeletable(
+                    nameMatches = library.name == name,
+                    songsEmpty = songsNow.isEmpty(),
+                    currentArtworkPath =
+                        library.customArtworkPath,
+                    artworkBefore = artworkEntry?.second,
+                    artworkAfter = artworkEntry?.third,
+                )
             ) {
                 // The restore created it and nothing of the user's
                 // has been added since: removing it is the undo.

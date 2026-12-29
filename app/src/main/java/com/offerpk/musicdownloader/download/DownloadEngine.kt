@@ -550,10 +550,23 @@ class DownloadEngine(
             // already measured land in the ledger now,
             // not at some later job's tick.
             flushUsageAccumulator()
-            _state.value = DownloadState.QueuedForWifi(
+            // v4.42: publish over the exact running
+            // state observed; if a newer waiting job
+            // somehow claimed the slot first, this job
+            // overflows to the held store instead of
+            // overwriting it (zero deletion).
+            val parked = DownloadState.QueuedForWifi(
                 task.url, task.category, task.options,
                 task.wifiOnly,
             )
+            if (!_state.compareAndSet(state, parked)) {
+                saveHeldLink(
+                    OWNER, task.url, task.category,
+                    task.options,
+                    heldGate = DownloadQueueUx.HeldGate.WIFI,
+                    wifiOnly = task.wifiOnly,
+                )
+            }
         }
         watchForUnmeteredNetwork()
         return true
@@ -1512,20 +1525,27 @@ class DownloadEngine(
         task: DownloadQueue.Task,
         block: DownloadGatePolicy.Block,
         owner: String,
-        holdsOther: () -> Boolean,
-        setWaiting: (DownloadState) -> Unit,
+        flow: MutableStateFlow<DownloadState>,
         watch: () -> Unit,
     ) {
-        val slotFree = !DownloadQueue.isBusy(owner) &&
-            !holdsOther()
-        if (slotFree) {
-            setWaiting(
-                waitingStateFor(
-                    block, task.url, task.category,
-                    task.options, task.wifiOnly,
-                ),
-            )
-        } else {
+        // v4.42 atomic claim: the slot-free check and
+        // the waiting write are one locked, CAS-guarded
+        // step. Two concurrent gate-ejects can no longer
+        // both see the slot free and overwrite the first
+        // held job — the loser overflows to the held
+        // store below, kept and visible.
+        val claimed = WaitingSlot.claim(
+            flow,
+            waitingStateFor(
+                block, task.url, task.category,
+                task.options, task.wifiOnly,
+            ),
+            busy = { DownloadQueue.isBusy(owner) },
+            url = task.url,
+            category = task.category,
+            options = task.options,
+        )
+        if (!claimed) {
             val result = saveHeldLink(
                 owner, task.url, task.category, task.options,
                 heldGate =
@@ -1554,10 +1574,7 @@ class DownloadEngine(
         block: DownloadGatePolicy.Block,
     ) = parkGateBlocked(
         task, block, OWNER,
-        holdsOther = {
-            holdsOtherLink(task.url, task.category, task.options)
-        },
-        setWaiting = { _state.value = it },
+        flow = _state,
         watch = { watchForUnmeteredNetwork() },
     )
 
@@ -1651,11 +1668,15 @@ class DownloadEngine(
      * saved until a network/schedule wake or a restart.
      */
     fun cancelWaiting() {
-        val held = _state.value is DownloadState.QueuedForWifi ||
-            _state.value is DownloadState.QueuedForBudget ||
-            _state.value is DownloadState.QueuedForSchedule
-        reset()
-        if (held) drainHeldLinks()
+        // v4.42: clear only the exact waiting job
+        // observed; a newer job that replaced it in
+        // between is never Idled by this cancel. The
+        // overflow drain runs only when this call
+        // really freed the slot.
+        val waiting = _state.value
+        if (WaitingSlot.cancelExact(_state, waiting)) {
+            drainHeldLinks()
+        }
     }
 
     /**
@@ -1666,28 +1687,6 @@ class DownloadEngine(
     fun cancelActiveOnly() {
         if (!DownloadQueue.cancelActive(OWNER)) cancelCurrent()
     }
-
-    /** True while this engine already holds a different link. */
-    private fun holdsOtherLink(
-        url: String,
-        category: ContentCategory? = null,
-        options: String? = null,
-    ): Boolean =
-        when (val state = _state.value) {
-            // Pair identity (v3.99): the same link held as
-            // Songs must not be overwritten by its Naat copy;
-            // the second variant goes to the held store.
-            is DownloadState.QueuedForWifi ->
-                state.url != url || state.category != category ||
-                    state.options != options
-            is DownloadState.QueuedForBudget ->
-                state.url != url || state.category != category ||
-                    state.options != options
-            is DownloadState.QueuedForSchedule ->
-                state.url != url || state.category != category ||
-                    state.options != options
-            else -> false
-        }
 
     fun download(
         rawUrl: String,
@@ -1750,6 +1749,20 @@ class DownloadEngine(
             }
             return ShareDownloadOutcome.NOT_STARTED
         }
+        // v4.42 sensitive-link policy: a token-bearing
+        // link never queues, waits or persists (pending
+        // mirror / held / failed history). Refused
+        // plainly; the plain public link still works.
+        if (SensitiveLinkPolicy
+                .hasCredentialsOrSensitiveParams(url)
+        ) {
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.Error(
+                    context.getString(R.string.err_sensitive_link),
+                )
+            }
+            return ShareDownloadOutcome.NOT_STARTED
+        }
         if (DownloadQueue.isQueued(OWNER, url, category, encodedOptions)) {
             // v4.32: explicit tap upgrades the live
             // gated copy instead of duplicating it.
@@ -1775,18 +1788,25 @@ class DownloadEngine(
         if (!ignoreScheduleGate && !explicitGateOverride) {
             val schedule = scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
-                val held = !DownloadQueue.isBusy(OWNER) &&
-                    !holdsOtherLink(url, category, encodedOptions)
-                var heldOutcome =
-                    ShareDownloadOutcome.HELD_SAVED
-                if (held) {
-                    _state.value = DownloadState.QueuedForSchedule(
+                // v4.42 atomic waiting-slot claim: check +
+                // publish in one locked CAS step; the loser
+                // overflows to the held store, never dropped.
+                val held = WaitingSlot.claim(
+                    _state,
+                    DownloadState.QueuedForSchedule(
                         url, category,
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                         encodedOptions, wifiOnly,
-                    )
-                } else {
+                    ),
+                    busy = { DownloadQueue.isBusy(OWNER) },
+                    url = url,
+                    category = category,
+                    options = encodedOptions,
+                )
+                var heldOutcome =
+                    ShareDownloadOutcome.HELD_SAVED
+                if (!held) {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
                     heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly).outcome
@@ -1813,15 +1833,22 @@ class DownloadEngine(
                     explicitGateOverride,
             )
         ) {
-            val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url, category, encodedOptions)
+            // v4.42 atomic waiting-slot claim: check +
+            // publish in one locked CAS step; the loser
+            // overflows to the held store, never dropped.
+            val held = WaitingSlot.claim(
+                _state,
+                DownloadState.QueuedForWifi(
+                    url, category, encodedOptions, wifiOnly,
+                ),
+                busy = { DownloadQueue.isBusy(OWNER) },
+                url = url,
+                category = category,
+                options = encodedOptions,
+            )
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
-            if (held) {
-                _state.value = DownloadState.QueuedForWifi(
-                    url, category, encodedOptions, wifiOnly,
-                )
-            } else {
+            if (!held) {
                 heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly).outcome
             }
             watchForUnmeteredNetwork()
@@ -1838,15 +1865,22 @@ class DownloadEngine(
         if (!ignoreBudgetGate && !explicitGateOverride &&
             budgetDecisionOrWarn() == BudgetDecision.PAUSE
         ) {
-            val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url, category, encodedOptions)
+            // v4.42 atomic waiting-slot claim: check +
+            // publish in one locked CAS step; the loser
+            // overflows to the held store, never dropped.
+            val held = WaitingSlot.claim(
+                _state,
+                DownloadState.QueuedForBudget(
+                    url, category, encodedOptions, wifiOnly,
+                ),
+                busy = { DownloadQueue.isBusy(OWNER) },
+                url = url,
+                category = category,
+                options = encodedOptions,
+            )
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
-            if (held) {
-                _state.value = DownloadState.QueuedForBudget(
-                    url, category, encodedOptions, wifiOnly,
-                )
-            } else {
+            if (!held) {
                 heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly).outcome
             }
             watchForUnmeteredNetwork()
@@ -1950,8 +1984,13 @@ class DownloadEngine(
         // network watcher already auto-started this job, the owner
         // is busy and a late tap must not enqueue the same link
         // again. The explicit tap overrides both gates.
-        synchronized(this) {
-            val waitingUrl = when (val s = _state.value) {
+        // v4.42 exact-state claim: the tap acts only
+        // on the waiting job it saw; if that job was
+        // cancelled/replaced/auto-started first, the
+        // CAS fails and nothing is Idled or started.
+        run {
+            val captured = _state.value
+            val waitingUrl = when (val s = captured) {
                 is DownloadState.QueuedForWifi -> s.url
                 is DownloadState.QueuedForBudget -> s.url
                 is DownloadState.QueuedForSchedule -> s.url
@@ -1959,7 +1998,7 @@ class DownloadEngine(
             }
             // The held job's own snapshot wins (v3.40).
             val waitingOptions = options ?: when (
-                val s = _state.value
+                val s = captured
             ) {
                 is DownloadState.QueuedForWifi -> s.options
                 is DownloadState.QueuedForBudget -> s.options
@@ -1968,7 +2007,7 @@ class DownloadEngine(
             }
             // Stricter copy wins: caller or held state.
             val waitingWifiOnly = wifiOnly || when (
-                val s = _state.value
+                val s = captured
             ) {
                 is DownloadState.QueuedForWifi -> s.wifiOnly
                 is DownloadState.QueuedForBudget -> s.wifiOnly
@@ -1977,7 +2016,9 @@ class DownloadEngine(
             }
             if (waitingUrl != null && waitingUrl != url) return
             if (waitingUrl == null && DownloadQueue.isBusy(OWNER)) return
-            if (waitingUrl != null) _state.value = DownloadState.Idle
+            if (waitingUrl != null &&
+                !WaitingSlot.claimForStart(_state, captured)
+            ) return
             if (WifiOnlyGate.isSharedAudioUrl(url)) {
                 // Instagram/web link held by the Wi-Fi gate
                 // (v2.97): the YouTube path would reject it.
@@ -2118,11 +2159,18 @@ class DownloadEngine(
         // A job held by the Wi-Fi gate or the budget gate starts
         // by itself once both gates allow it (unmetered Wi-Fi with
         // Wi-Fi-unlimited on releases both at once).
+        // v4.42 exact-state CAS: every transition and
+        // the final start claim below act only on THIS
+        // captured waiting job. A cancel or a newer
+        // waiting job in between wins — the stale caller
+        // neither resurrects the old job nor Idles the
+        // newer one to start the old URL.
+        val captured = _state.value
         val waitingUrl: String
         val waitingCategory: ContentCategory?
         val waitingOptions: String?
         val waitingWifiOnly: Boolean
-        when (val s = _state.value) {
+        when (val s = captured) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
@@ -2156,11 +2204,14 @@ class DownloadEngine(
         // and the card shows the real reason.
         val schedule = scheduleStatus(ScheduleKind.SONG)
         if (schedule.decision == ScheduleDecision.WAIT) {
-            _state.value = DownloadState.QueuedForSchedule(
-                waitingUrl, waitingCategory,
-                schedule.reason
-                    ?: ScheduleWaitReason.OUTSIDE_WINDOW,
-                waitingOptions, waitingWifiOnly,
+            WaitingSlot.transition(
+                _state, captured,
+                DownloadState.QueuedForSchedule(
+                    waitingUrl, waitingCategory,
+                    schedule.reason
+                        ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                    waitingOptions, waitingWifiOnly,
+                ),
             )
             runCatching { DownloadScheduleWork.sync(context) }
             return
@@ -2175,22 +2226,25 @@ class DownloadEngine(
         if (budgetStatus().decision == BudgetDecision.PAUSE) {
             // Wi-Fi arrived but the budget still pauses (Wi-Fi-
             // unlimited off): show the real reason it is waiting.
-            if (_state.value is DownloadState.QueuedForWifi) {
-                _state.value = DownloadState.QueuedForBudget(
-                    waitingUrl, waitingCategory, waitingOptions,
-                    waitingWifiOnly,
+            if (captured is DownloadState.QueuedForWifi) {
+                WaitingSlot.transition(
+                    _state, captured,
+                    DownloadState.QueuedForBudget(
+                        waitingUrl, waitingCategory,
+                        waitingOptions, waitingWifiOnly,
+                    ),
                 )
             }
             return
         }
-        val waiting = _state.value
-        // Claim and start atomically: only the caller that still
-        // sees this exact waiting state may start it, and a user
-        // tap racing the network event sees a busy owner instead
-        // of enqueueing the same link a second time.
-        synchronized(this) {
-            if (_state.value != waiting) return
-            _state.value = DownloadState.Idle
+        // Claim the exact captured job for starting:
+        // only the caller that still owns that state
+        // may start it. A cancelled/replaced job fails
+        // the CAS and this stale caller starts nothing.
+        if (!WaitingSlot.claimForStart(_state, captured)) {
+            return
+        }
+        run {
             if (WifiOnlyGate.isSharedAudioUrl(waitingUrl)) {
                 // Instagram/web Wi-Fi-held link (v2.97) starts
                 // through the shared-audio path, not YouTube.
@@ -2745,6 +2799,18 @@ class DownloadEngine(
         if (PrivateHostGuard.isPrivateOrLocalUrl(url)) {
             return ShareDownloadOutcome.NOT_STARTED
         }
+        // v4.42: same sensitive-link policy on the
+        // shared-audio path — never queued or saved.
+        if (SensitiveLinkPolicy
+                .hasCredentialsOrSensitiveParams(url)
+        ) {
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.Error(
+                    context.getString(R.string.err_sensitive_link),
+                )
+            }
+            return ShareDownloadOutcome.NOT_STARTED
+        }
         val snapshot = QueueDownloadOptions.decodeSnapshot(options)
             ?.takeIf {
                 it.source == QueueDownloadOptions.Source.SHARED
@@ -2782,19 +2848,26 @@ class DownloadEngine(
         val schedule = scheduleStatus(ScheduleKind.SONG)
         if (!ignoreScheduleGate && !explicitGateOverride &&
             schedule.decision == ScheduleDecision.WAIT) {
-            val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url, category, encodedOptions)
-            var heldOutcome =
-                ShareDownloadOutcome.HELD_SAVED
-            if (held) {
-                _state.value = DownloadState.QueuedForSchedule(
+            // v4.42 atomic waiting-slot claim: check +
+            // publish in one locked CAS step; the loser
+            // overflows to the held store, never dropped.
+            val held = WaitingSlot.claim(
+                _state,
+                DownloadState.QueuedForSchedule(
                     url, category,
                     schedule.reason
                         ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                     encodedOptions, wifiOnly,
-                )
-            } else {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, wifiOnly = wifiOnly).outcome
+                ),
+                busy = { DownloadQueue.isBusy(OWNER) },
+                url = url,
+                category = category,
+                options = encodedOptions,
+            )
+            var heldOutcome =
+                ShareDownloadOutcome.HELD_SAVED
+            if (!held) {
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly).outcome
             }
             watchForUnmeteredNetwork()
             runCatching { DownloadScheduleWork.sync(context) }
@@ -2818,16 +2891,23 @@ class DownloadEngine(
                     explicitGateOverride,
             )
         ) {
-            val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url, category, encodedOptions)
+            // v4.42 atomic waiting-slot claim: check +
+            // publish in one locked CAS step; the loser
+            // overflows to the held store, never dropped.
+            val held = WaitingSlot.claim(
+                _state,
+                DownloadState.QueuedForWifi(
+                    url, category, encodedOptions, wifiOnly,
+                ),
+                busy = { DownloadQueue.isBusy(OWNER) },
+                url = url,
+                category = category,
+                options = encodedOptions,
+            )
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
-            if (held) {
-                _state.value = DownloadState.QueuedForWifi(
-                    url, category, encodedOptions, wifiOnly,
-                )
-            } else {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, wifiOnly = wifiOnly).outcome
+            if (!held) {
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -2841,16 +2921,23 @@ class DownloadEngine(
         // this path, so the link is never lost.
         if (!ignoreBudgetGate && !explicitGateOverride &&
             budgetDecisionOrWarn() == BudgetDecision.PAUSE) {
-            val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url, category, encodedOptions)
+            // v4.42 atomic waiting-slot claim: check +
+            // publish in one locked CAS step; the loser
+            // overflows to the held store, never dropped.
+            val held = WaitingSlot.claim(
+                _state,
+                DownloadState.QueuedForBudget(
+                    url, category, encodedOptions, wifiOnly,
+                ),
+                busy = { DownloadQueue.isBusy(OWNER) },
+                url = url,
+                category = category,
+                options = encodedOptions,
+            )
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
-            if (held) {
-                _state.value = DownloadState.QueuedForBudget(
-                    url, category, encodedOptions, wifiOnly,
-                )
-            } else {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, wifiOnly = wifiOnly).outcome
+            if (!held) {
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {

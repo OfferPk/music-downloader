@@ -1006,20 +1006,27 @@ fun NowPlayingScreen(
             val bufferingLabel = stringResource(
                 R.string.playback_buffering,
             )
+            val playPauseLabel = stringResource(
+                if (isPlaying) {
+                    R.string.content_pause
+                } else {
+                    R.string.content_resume
+                },
+            )
             FilledIconButton(
                 onClick = onTogglePlayPause,
                 modifier = Modifier
                     .size(80.dp)
-                    .then(
+                    .semantics {
+                        // Action name survives buffering
+                        // (v4.42): Pause/Resume is the
+                        // name, buffering only the state
+                        // — the spinner never eats it.
+                        contentDescription = playPauseLabel
                         if (isBuffering) {
-                            Modifier.semantics {
-                                stateDescription =
-                                    bufferingLabel
-                            }
-                        } else {
-                            Modifier
-                        },
-                    ),
+                            stateDescription = bufferingLabel
+                        }
+                    },
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -1035,9 +1042,7 @@ fun NowPlayingScreen(
                 } else {
                     Icon(
                         imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = stringResource(
-                            if (isPlaying) R.string.content_pause else R.string.content_play,
-                        ),
+                        contentDescription = null,
                         modifier = Modifier.size(48.dp),
                     )
                 }
@@ -2979,10 +2984,15 @@ fun NowPlayingScreen(
                                 text = stringResource(
                                     R.string.queue_history_tracks,
                                     summary.survivingCount,
+                                    // Unknown queue section
+                                    // named unknown (v4.42),
+                                    // never Songs.
                                     stringResource(
-                                        ContentCategory.fromName(
-                                            summary.entry.category,
-                                        ).labelRes,
+                                        ContentCategory
+                                            .labelResOrUnknown(
+                                                summary.entry
+                                                    .category,
+                                            ),
                                     ),
                                 ),
                                 style = MaterialTheme.typography

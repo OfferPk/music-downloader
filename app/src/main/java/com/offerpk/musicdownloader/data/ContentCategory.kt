@@ -26,6 +26,25 @@ enum class ContentCategory(
          */
         fun parseStrict(name: String?): ContentCategory? =
             entries.firstOrNull { it.name == name }
+
+        /**
+         * UI label truth (v4.42): a known section names
+         * itself; an unknown stored value reads as the
+         * unknown-section wording, never as Songs.
+         */
+        fun labelResOrUnknown(name: String?): Int =
+            parseStrict(name)?.labelRes
+                ?: R.string.song_info_category_unknown
+
+        /**
+         * Section-pool truth (v4.42): only an exact known
+         * section belongs to that section's pool/count;
+         * unknown belongs to none of them.
+         */
+        fun isInSection(
+            name: String?,
+            section: ContentCategory,
+        ): Boolean = parseStrict(name) == section
     }
 }
 

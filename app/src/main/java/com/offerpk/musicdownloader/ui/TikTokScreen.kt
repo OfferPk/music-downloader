@@ -47,7 +47,6 @@ import androidx.core.content.FileProvider
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.download.DownloadState
-import com.offerpk.musicdownloader.download.ScheduleWaitReason
 import com.offerpk.musicdownloader.download.DownloadedSong
 import com.offerpk.musicdownloader.download.BatchIntakeResult
 import com.offerpk.musicdownloader.download.PasteAutoDownloadDecision
@@ -375,7 +374,7 @@ fun TikTokScreen(
                 },
                 text = stringResource(R.string.queued_wifi_title),
                 actionLabel = stringResource(R.string.library_cancel),
-                onAction = { viewModel.clearState() },
+                onAction = { viewModel.cancelWaiting() },
             )
             is DownloadState.QueuedForBudget -> StatusCard(
                 icon = {
@@ -387,7 +386,7 @@ fun TikTokScreen(
                 },
                 text = stringResource(R.string.queued_budget_title),
                 actionLabel = stringResource(R.string.library_cancel),
-                onAction = { viewModel.clearState() },
+                onAction = { viewModel.cancelWaiting() },
             )
             is DownloadState.QueuedForSchedule -> StatusCard(
                 icon = {
@@ -399,7 +398,7 @@ fun TikTokScreen(
                 },
                 text = stringResource(R.string.queued_schedule_title),
                 actionLabel = stringResource(R.string.library_cancel),
-                onAction = { viewModel.clearState() },
+                onAction = { viewModel.cancelWaiting() },
             )
             DownloadState.Idle -> {
                 Text(
@@ -455,94 +454,18 @@ fun TikTokScreen(
 
     // Wi-Fi Only hold (v2.97): same Download Now Anyway choice
     // the YouTube screen offers; strings already existed.
-    (state as? DownloadState.QueuedForWifi)?.let { queued ->
-        ResponsiveAlertDialog(
-            onDismissRequest = { viewModel.clearState() },
-            title = { Text(stringResource(R.string.queued_wifi_title)) },
-            text = {
-                Text(stringResource(R.string.queued_wifi_body))
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.downloadNowAnyway(
-                            queued.url, queued.category,
-                            wifiOnly = queued.wifiOnly,
-                        )
-                    },
-                ) { Text(stringResource(R.string.download_now_anyway)) }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { viewModel.clearState() },
-                ) { Text(stringResource(R.string.library_cancel)) }
-            },
-        )
-    }
-
-    (state as? DownloadState.QueuedForBudget)?.let { queued ->
-        ResponsiveAlertDialog(
-            onDismissRequest = { viewModel.clearState() },
-            title = { Text(stringResource(R.string.queued_budget_title)) },
-            text = {
-                Text(stringResource(R.string.queued_budget_body))
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.downloadNowAnyway(
-                            queued.url, queued.category,
-                            wifiOnly = queued.wifiOnly,
-                        )
-                    },
-                ) { Text(stringResource(R.string.download_now_anyway)) }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { viewModel.clearState() },
-                ) { Text(stringResource(R.string.library_cancel)) }
-            },
-        )
-    }
-
-    (state as? DownloadState.QueuedForSchedule)?.let { queued ->
-        ResponsiveAlertDialog(
-            onDismissRequest = { viewModel.clearState() },
-            title = {
-                Text(stringResource(R.string.queued_schedule_title))
-            },
-            text = {
-                Text(
-                        stringResource(
-                            if (queued.reason ==
-                                ScheduleWaitReason
-                                    .NEVER_ALLOWED
-                            ) {
-                                R.string
-                                    .queued_schedule_reason_never
-                            } else {
-                                R.string.queued_schedule_body
-                            },
-                        ),
-                    )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.downloadNowAnyway(
-                            queued.url, queued.category,
-                            wifiOnly = queued.wifiOnly,
-                        )
-                    },
-                ) { Text(stringResource(R.string.download_now_anyway)) }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { viewModel.clearState() },
-                ) { Text(stringResource(R.string.library_cancel)) }
-            },
-        )
-    }
+    // Gate-held dialog (v4.42): dismiss/Later hides
+    // only, job stays waiting; Cancel goes through
+    // cancelWaiting() with its overflow drain.
+    GateWaitingDialog(
+        state = state,
+        onDownloadNowAnyway = { url, category, wifiOnly ->
+            viewModel.downloadNowAnyway(
+                url, category, wifiOnly = wifiOnly,
+            )
+        },
+        onCancelWaiting = { viewModel.cancelWaiting() },
+    )
 
     // Same confirm as the Library delete: the song moves to
     // the 30-day trash (v3.12), never straight to permanent.

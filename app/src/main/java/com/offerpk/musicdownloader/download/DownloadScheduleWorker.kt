@@ -149,8 +149,14 @@ object DownloadScheduleWork {
         // v4.18: overflow schedule-held links live in
         // heldDownloads, not pendingDownloads; missing them
         // cancelled the wake and stranded the download.
-        val songHeld = settings.pendingDownloads.isNotBlank() ||
-            settings.heldDownloads.isNotBlank()
+        // v4.42: only a job actually stamped SCHEDULE
+        // counts — any non-blank mirror (Wi-Fi/budget
+        // held, active, queued) used to keep the wake
+        // loop firing for a window not holding it.
+        val songHeld = DownloadQueueUx.hasScheduleHeldJob(
+            settings.pendingDownloads,
+            settings.heldDownloads,
+        )
         return DownloadScheduler.heldInScope(
             config, songHeld,
             PodcastDownloadManager.hasScheduleWaitingEpisode(),

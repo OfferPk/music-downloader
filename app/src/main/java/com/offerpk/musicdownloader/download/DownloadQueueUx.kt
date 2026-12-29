@@ -615,7 +615,14 @@ object DownloadQueueUx {
         job.url.isNotBlank() && job.owner.isNotBlank() &&
             '|' !in job.owner &&
             job.owner.none { it == '\n' || it == '\r' } &&
-            job.url.none { it == '\n' || it == '\r' }
+            job.url.none { it == '\n' || it == '\r' } &&
+            // v4.42: a token-bearing link never persists
+            // in the pending mirror or the held store,
+            // whichever path handed it here. The live
+            // job is untouched; only the saved copy —
+            // which would outlive the share — is refused.
+            !SensitiveLinkPolicy
+                .hasCredentialsOrSensitiveParams(job.url)
 
     /** One pending/held line; plain lines stay byte-identical. */
     private fun encodeLine(job: PendingJob): String {
@@ -732,6 +739,31 @@ object DownloadQueueUx {
 
     fun decodePending(saved: String): List<PendingJob> =
         decodePendingWithReport(saved).jobs
+
+    /**
+     * True only when a saved job is actually held by
+     * the download scheduler (v4.42). The wake arming
+     * used to treat ANY non-blank pending/held text as
+     * schedule-held, so a Wi-Fi-held, budget-held or
+     * plain active/queued job kept a WorkManager wake
+     * loop alive every 15 minutes for a window that
+     * was never holding it. The mirror now stamps the
+     * waiting gate (MusicApp), and held overflow lines
+     * already carry it, so only a real SCHEDULE stamp
+     * arms the wake. A legacy line with no stamp does
+     * not arm it; the mirror rewrite on next launch
+     * stamps a genuinely schedule-held job before the
+     * sync that follows the write.
+     */
+    fun hasScheduleHeldJob(
+        pendingText: String,
+        heldText: String,
+    ): Boolean =
+        decodePending(pendingText).any {
+            it.heldGate == HeldGate.SCHEDULE
+        } || decodePending(heldText).any {
+            it.heldGate == HeldGate.SCHEDULE
+        }
 
     /**
      * [decodePending] with the corrupt lines named
@@ -1362,6 +1394,11 @@ object DownloadQueueUx {
                 '|' !in it.owner &&
                 it.owner.none { c -> c == '\n' || c == '\r' } &&
                 it.url.none { c -> c == '\n' || c == '\r' } &&
+                // v4.42: failed history is persistence
+                // too — a token-bearing link never lands
+                // in prefs through the retry list.
+                !SensitiveLinkPolicy
+                    .hasCredentialsOrSensitiveParams(it.url) &&
                 seen.add(
                     listOf(
                         it.owner, it.url,

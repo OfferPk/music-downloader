@@ -51,7 +51,12 @@ enum class StorageSizeBucket {
 data class StorageTrackInput(
     val songId: Long,
     val title: String,
-    val category: ContentCategory,
+    /**
+     * Strict section (v4.42): null when the stored value
+     * is unknown — such a track is counted in the
+     * unknown total only, never folded into Songs.
+     */
+    val category: ContentCategory?,
     val filePath: String,
     val sizeBytes: Long?,
     val dateAddedMs: Long,
@@ -88,6 +93,8 @@ data class StorageReport(
     val totalKnownBytes: Long,
     /** Every section present, zero included. */
     val categoryTotals: Map<ContentCategory, StorageTotal>,
+    /** Unknown-section tracks, outside every section. */
+    val unknownCategoryTotal: StorageTotal = StorageTotal(),
     /** Largest format first (bytes, then count, then name). */
     val formatTotals: List<StorageFormatTotal>,
     /** Every age bucket present, zero included. */
@@ -158,7 +165,7 @@ data class SelectedDeletePlan(
 }
 
 enum class StorageOverviewKind {
-    SONGS, NAAT, QAWWALI, PODCAST, CACHE,
+    SONGS, NAAT, QAWWALI, UNKNOWN, PODCAST, CACHE,
 }
 
 data class StorageOverviewSegment(
@@ -190,6 +197,10 @@ object StorageAnalyzer {
             StorageOverviewKind.QAWWALI to
                 (report.categoryTotals[ContentCategory.QAWWALI]
                     ?.bytes ?: 0L),
+            // Unknown-section bytes get their own segment
+            // (v4.42), never the Songs segment.
+            StorageOverviewKind.UNKNOWN to
+                report.unknownCategoryTotal.bytes,
             StorageOverviewKind.PODCAST to podcastBytes,
             StorageOverviewKind.CACHE to cacheBytes,
         ).map { (kind, bytes) -> kind to bytes.coerceAtLeast(0L) }
@@ -281,11 +292,13 @@ object StorageAnalyzer {
         val unique = tracks.distinctBy { it.songId }
 
         fun totalsBy(
-            keyOf: (StorageTrackInput) -> Any,
+            keyOf: (StorageTrackInput) -> Any?,
         ): Map<Any, StorageTotal> {
             val totals = mutableMapOf<Any, StorageTotal>()
             for (track in unique) {
-                val key = keyOf(track)
+                // A null key (unknown section) belongs to
+                // no group here; it is totalled separately.
+                val key = keyOf(track) ?: continue
                 val old = totals[key] ?: StorageTotal()
                 totals[key] = StorageTotal(
                     count = old.count + 1,
@@ -319,6 +332,12 @@ object StorageAnalyzer {
             categoryTotals = ContentCategory.entries.associateWith {
                 byCategory[it] ?: StorageTotal()
             },
+            unknownCategoryTotal = StorageTotal(
+                count = unique.count { it.category == null },
+                bytes = unique
+                    .filter { it.category == null }
+                    .sumOf { it.knownSizeBytes ?: 0L },
+            ),
             formatTotals = byFormat.entries
                 .map { (format, total) ->
                     StorageFormatTotal(

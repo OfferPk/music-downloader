@@ -2564,6 +2564,23 @@ class PlaybackService : MediaLibraryService() {
                 app.settings.radioFavouritesRaw =
                     RadioBrowser.encodeStations(merged)
             }
+            // Recent refresh (v4.42): the same heal must
+            // reach the stored Recent list too — it kept
+            // the dead URL while this dead URL's one heal
+            // attempt was already spent, so tapping the
+            // Recent row replayed the corpse. Decode ->
+            // refresh -> encode, order/count unchanged,
+            // written only when a row really changed.
+            val freshRecent = RadioBrowser.decodeRecent(
+                app.settings.radioRecentRaw,
+            )
+            val mergedRecent = RadioBrowser.refreshRecent(
+                freshRecent, healed, favourite.streamUrl,
+            )
+            if (mergedRecent != freshRecent) {
+                app.settings.radioRecentRaw =
+                    RadioBrowser.encodeRecent(mergedRecent)
+            }
             val healedStation = RadioHealPolicy
                 .healedStation(favourite, healed)
             // Revalidate before touching the player:

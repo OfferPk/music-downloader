@@ -539,16 +539,25 @@ class MusicApp : Application(), ImageLoaderFactory {
                     owner: String,
                     state: DownloadState,
                 ): DownloadQueueUx.PendingJob? = when (state) {
+                    // v4.42: the mirror stamps WHICH gate
+                    // holds the job, so the scheduler wake
+                    // arms only for a real schedule hold —
+                    // a Wi-Fi/budget/active line no longer
+                    // keeps the wake loop alive.
                     is DownloadState.QueuedForWifi ->
                         DownloadQueueUx.PendingJob(
                             owner, state.url, state.category,
                             state.options,
+                            heldGate =
+                                DownloadQueueUx.HeldGate.WIFI,
                             wifiOnly = state.wifiOnly,
                         )
                     is DownloadState.QueuedForBudget ->
                         DownloadQueueUx.PendingJob(
                             owner, state.url, state.category,
                             state.options,
+                            heldGate =
+                                DownloadQueueUx.HeldGate.BUDGET,
                             wifiOnly = state.wifiOnly,
                         )
                     // Scheduler-held jobs (v2.74) persist exactly
@@ -559,6 +568,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                         DownloadQueueUx.PendingJob(
                             owner, state.url, state.category,
                             state.options,
+                            heldGate =
+                                DownloadQueueUx.HeldGate.SCHEDULE,
                             wifiOnly = state.wifiOnly,
                         )
                     else -> null

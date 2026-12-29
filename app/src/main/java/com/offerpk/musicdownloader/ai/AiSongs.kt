@@ -2013,9 +2013,26 @@ class AiSongsStore(private val context: Context) {
         val learningGeneration: Long = 0L,
     )
 
-    fun load(): State {
-        val text = AiVault.read(file, ::isValidSchema)
-            ?: return State()
+    fun load(): State = loadChecked() ?: State()
+
+    /**
+     * Like [load], but null when the store exists and
+     * cannot be read (v4.42) — distinct from a
+     * genuinely absent/empty store. Fail-closed
+     * callers (the backup missing-download offer) must
+     * use this: user-removed entries that cannot be
+     * read are not "nothing removed".
+     */
+    fun loadChecked(): State? {
+        val text = when (
+            val outcome = AiVault.readOutcome(
+                file, ::isValidSchema,
+            )
+        ) {
+            is AiVault.ReadOutcome.Absent -> return State()
+            is AiVault.ReadOutcome.Unreadable -> return null
+            is AiVault.ReadOutcome.Text -> outcome.text
+        }
         return runCatching {
             val root = JSONObject(text)
             val array = root.optJSONArray("entries") ?: JSONArray()
@@ -2069,7 +2086,7 @@ class AiSongsStore(private val context: Context) {
                     "learningGeneration",
                 ).coerceAtLeast(0L),
             )
-        }.getOrDefault(State())
+        }.getOrNull()
     }
 
     fun save(state: State): AiVault.WriteResult {

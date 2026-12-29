@@ -303,7 +303,8 @@
     <string name="share_checking_duplicate">جانچ ہو رہی ہے کہ یہ پہلے سے لائبریری میں تو نہیں — نہ ہوا تو ڈاؤن لوڈ خود قطار میں لگ جائے گا</string>
     <string name="share_paused_not_saved">ڈیٹا بجٹ ختم ہے، اس لیے یہ ربط محفوظ نہیں ہوا — Wi-Fi پر دوبارہ بانٹیں</string>
     <string name="share_not_started">ڈاؤن لوڈ شروع نہیں ہو سکا — ایپ ایک دفعہ کھول کر ربط دوبارہ بانٹیں</string>
-    <string name="share_no_network">انٹرنیٹ نہیں ہے — رابطہ کر کے ربط دوبارہ بانٹیں۔</string>
+    <string name="share_no_network">اس وقت انٹرنیٹ نہیں ہے۔ آپ ڈاؤن لوڈ دبائیں، لنک محفوظ ہو جائے گا اور بغیر میٹر والے Wi-Fi کے آتے ہی خود شروع ہو جائے گا۔</string>
+    <string name="share_saved_offline">اس وقت انٹرنیٹ نہیں ہے — لنک محفوظ ہو گیا ہے۔ بغیر میٹر والا Wi-Fi آتے ہی یہ خود شروع ہو جائے گا۔</string>
     <string name="share_engine_failed">ڈاؤن لوڈر شروع نہیں ہو سکا — ایپ ایک دفعہ کھول کر دوبارہ کوشش کریں۔</string>
     <string name="share_unsupported_title">ڈاؤن لوڈ ربط نہیں ملا</string>
     <string name="share_unsupported_body">اس بانٹ میں کوئی ویڈیو یا گانے کا ربط نہیں تھا۔ TikTok، YouTube، Instagram یا Facebook کا ربط بانٹیں، یہاں ڈاؤن لوڈ ہو جائے گا۔</string>
@@ -387,6 +388,7 @@
     <string name="download_getting_playlist">پلے لسٹ کے گانے مل رہے ہیں…</string>
     <string name="download_m4a_best">M4A سب سے اچھی</string>
     <string name="queued_wifi_title">Wi-Fi کے لیے قطار میں</string>
+    <string name="queued_gate_later">بعد میں</string>
     <string name="queued_wifi_body">صرف Wi-Fi والا اختیار آن ہے اور یہ رابطہ موبائل ڈیٹا ہے۔ آپ پھر بھی ابھی ڈاؤن لوڈ کرنا چاہتے ہیں؟</string>
     <string name="queued_budget_title">رکا ہوا — ڈیٹا بجٹ ختم</string>
     <string name="queued_budget_body">آپ کا موبائل ڈیٹا بجٹ ختم ہے، اس لیے یہ ڈاؤن لوڈ ابھی شروع نہیں ہوا اور موبائل ڈیٹا استعمال نہیں ہو رہا۔ Wi-Fi ملنے پر یہ خود شروع ہو جائے گا، یا آپ پھر بھی ابھی ڈاؤن لوڈ کرنا چاہتے ہیں؟</string>
@@ -531,6 +533,7 @@
     <string name="backup_preview_bookmarks">نشانات، ابواب اور نوٹ جڑیں گے: %1$d</string>
     <string name="backup_preview_podcast_subscriptions">پوڈکاسٹ رکنیتیں جڑیں گی: %1$d</string>
     <string name="backup_preview_podcast_auto_download">ان میں سے %1$d بحالی کے بعد نئی اقساط خود ڈاؤن لوڈ کریں گی۔</string>
+    <string name="backup_preview_podcast_restricted">اس فون پر پہلے سے موجود %1$d رکنیتیں سخت کر دی جائیں گی: خودکار ڈاؤن لوڈ بند اور/یا صرف وائی فائی پر، اور ان کی قطار میں لگی خودکار اقساط قطار سے ہٹا دی جائیں گی۔</string>
     <string name="backup_preview_podcast_overflow">500 کی حد سے زیادہ %1$d پوڈکاسٹ سبسکرپشنز شامل نہیں ہوں گی؛ آپ کی موجودہ سبسکرپشنز محفوظ رہیں گی۔</string>
     <string name="backup_preview_radio_overflow">%1$d ریڈیو پسندیدہ حد سے زیادہ ہیں اور شامل نہیں ہوں گے؛ آپ کے موجودہ پسندیدہ محفوظ رہیں گے۔</string>
     <string name="backup_preview_podcast_undo_note">بحالی سے آئی پوڈکاسٹ رکنیتیں واپسی سے ختم نہیں ہوں گی — نہ چاہییں تو خود رکنیت ختم کر دیجیے۔</string>
@@ -639,6 +642,7 @@
     <string name="err_yt_rate_limit_preview">YouTube ابھی درخواستیں روک رہا ہے۔ چند منٹ رک کر دوبارہ چلانے کا بٹن دبائیں۔</string>
     <string name="err_playlist_empty">اس پلے لسٹ میں کوئی گانا نہیں ملا — لنک جانچ کر دوبارہ کوشش کریں۔</string>
     <string name="err_link_unreadable">یہ لنک پڑھا نہیں جا سکا۔ شاید سائن ان چاہیے، یا یہ سائٹ معاون نہیں ہے۔ دوسرا لنک آزمائیں۔</string>
+    <string name="err_sensitive_link">اس لنک میں نجی ٹوکن ہے، اس لیے یہ قطار میں نہیں لگا اور محفوظ بھی نہیں ہوا۔ براہ کرم آپ سادہ عوامی لنک بانٹیں۔</string>
     <string name="err_playlist_unreadable">یہ پلے لسٹ پڑھی نہیں جا سکی۔ لنک جانچ کر دوبارہ کوشش کریں۔</string>
     <string name="err_video_unreadable">یہ ویڈیو پڑھی نہیں جا سکی۔ دوسرا لنک آزمائیں۔</string>
     <string name="err_file_missing_song">ڈاؤن لوڈ ہو گیا لیکن گانے کی فائل نہیں ملی۔ دوبارہ ڈاؤن لوڈ کے لیے دوبارہ کوشش دبائیں۔</string>
@@ -1426,6 +1430,8 @@
     <string name="bookmarks_delete_note">حذف کرنے سے صرف نشان ہٹتا ہے، آڈیو کبھی نہیں۔</string>
     <string name="backup_summary_bookmarks">نشانات واپس آئے: %1$d</string>
     <string name="backup_summary_podcast_subscriptions">پوڈکاسٹ رکنیتیں جڑ گئیں: %1$d</string>
+    <string name="backup_summary_podcast_restricted">موجودہ پوڈکاسٹ رکنیتیں سخت کی گئیں: %1$d</string>
+    <string name="backup_restore_working">بحالی/واپسی کا کام جاری ہے — براہ کرم انتظار کیجیے…</string>
     <string name="repair_title">مرمت مرکز — مسئلہ اور حل</string>
     <string name="repair_category_kept">دوبارہ کوشش پر حصہ %1$s ہی رہے گا۔</string>
     <string name="repair_copy_link">لنک نقل کریں</string>
@@ -2354,6 +2360,7 @@
     <string name="backup_missing_download_category">%1$s: %2$d</string>
     <string name="backup_missing_download_not_downloadable">%1$d بیک اپ سے ڈاؤن لوڈ نہیں ہو سکتے (انسٹاگرام/فیس بک/ٹک ٹاک/ویب والی چیزوں کا یوٹیوب لنک بیک اپ میں نہیں ہوتا)۔</string>
     <string name="backup_missing_download_tombstoned">%1$d شامل نہیں کیے گئے: آپ نے اس فون پر انہیں AI گانے کے طور پر ہٹایا تھا، اس لیے یہ ایک ساتھ واپس نہیں آئیں گے۔ خود لنک دینا اب بھی آپ کا اپنا فیصلہ ہے۔</string>
+    <string name="backup_missing_download_held_unreadable">%1$d روک لیے گئے: اس فون کا ہٹائے گئے AI گانوں کا ریکارڈ پڑھا نہیں جا سکا، اس لیے جانچ ہونے تک کچھ بھی ایک ساتھ پیش نہیں کیا جائے گا — آپ کا ہٹایا ہوا گانا اس طرح کبھی واپس نہیں آنا چاہیے۔ خود لنک دینا اب بھی آپ کا اپنا فیصلہ ہے۔</string>
     <string name="backup_missing_download_unknown_category">%1$d شامل نہیں کیے گئے: بیک اپ میں ان کا حصہ (گانے/نعت/قوالی) درج نہیں، اور ایپ اندازہ نہیں لگائے گی۔</string>
     <string name="backup_missing_download_ai_tag">ان میں سے %1$d بیک اپ میں AI ڈاؤن لوڈ تھے؛ ڈاؤن لوڈ مکمل ہونے پر ان کا AI نشان واپس لگ جائے گا۔</string>
     <string name="backup_missing_download_truth">یہاں غائب کا مطلب ہے کہ ان گانوں کی اس فون پر کوئی قطار ہی نہیں۔ اگر گانا لائبریری میں ہے مگر اس کی فائل غائب ہے تو لائبریری صحت / ری لنک استعمال کریں۔ ان گانوں کے بول، بک مارک اور پسندیدہ نشان ڈاؤن لوڈ مکمل ہونے کے بعد یہی بیک اپ دوبارہ درآمد کرنے سے واپس آئیں گے۔ وائی فائی، بجٹ اور شیڈول کی شرائط معمول کے مطابق لاگو ہوں گی اور کچھ ڈاؤن لوڈ روک سکتی ہیں۔</string>
@@ -2538,4 +2545,8 @@
     <string name="sleep_finish_track_short">گانا مکمل کر کے</string>
     <string name="notif_cancel_update">اپ ڈیٹ ڈاؤن لوڈ روکیں</string>
     <string name="err_update_foreground_parked">اپ ڈیٹ کا ڈاؤن لوڈ پس منظر میں شروع نہیں ہو سکا، اس لیے وہ محفوظ طریقے سے رکا ہوا ہے۔ جو حصہ ڈاؤن لوڈ ہو چکا ہے وہ محفوظ ہے — جاری رکھنے کے لیے دوبارہ کوشش دبائیں۔</string>
+    <string name="content_resume">وہیں سے چلائیں</string>
+    <string name="playlist_export_default_name">پلے لسٹ</string>
+    <string name="playlist_export_songs_word">گانے</string>
+    <string name="playlist_export_unknown_title">نامعلوم عنوان</string>
 </resources>

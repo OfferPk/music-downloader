@@ -18,7 +18,9 @@ import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.BackupPodcastSubscription
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.data.restrictiveBackupByUrl
 import com.offerpk.musicdownloader.data.restrictiveBackupSubscription
+import com.offerpk.musicdownloader.data.restrictiveMergedToggles
 import com.offerpk.musicdownloader.data.podcastSubscriptionsToAdd
 import com.offerpk.musicdownloader.search.SearchEngine
 import java.util.concurrent.TimeUnit
@@ -683,37 +685,22 @@ object PodcastSubscriptionManager {
         // on here. A backup can never loosen either.
         // v4.28: strict rows only; duplicates merge
         // most-restrictive (auto AND, wifi OR), never
-        // last-duplicate-wins loosening.
-        val backupByUrl = mutableMapOf<String, BackupPodcastSubscription>()
-        for (sub in restored) {
-            if (sub.url.length > 2048 ||
-                sub.url.any { it.code < 32 || it.code == 127 }
-            ) continue
-            val url = PodcastSubscriptionPlanner
-                .normalizeSubscriptionUrl(sub.url) ?: continue
-            val prev = backupByUrl[url]
-            backupByUrl[url] = if (prev == null) {
-                sub.copy(url = url)
-            } else {
-                prev.copy(
-                    autoDownload = prev.autoDownload &&
-                        sub.autoDownload,
-                    autoWifiOnly = prev.autoWifiOnly ||
-                        sub.autoWifiOnly,
-                )
-            }
-        }
+        // last-duplicate-wins loosening. Shared with the
+        // preview/summary count (v4.42) so the number
+        // shown is the merge that really runs.
+        val backupByUrl = restrictiveBackupByUrl(restored)
         var restricted = 0
         val mergedExisting = current.map { existing ->
             val incoming = backupByUrl[existing.url]
                 ?: return@map existing
+            val (auto, wifi) = restrictiveMergedToggles(
+                existing.autoDownload,
+                existing.autoWifiOnly,
+                incoming,
+            )
             val merged = existing.copy(
-                autoDownload = existing.autoDownload &&
-                    incoming.autoDownload,
-                autoWifiOnly = existing.autoWifiOnly ||
-                    incoming.autoWifiOnly ||
-                    (existing.autoDownload &&
-                        incoming.autoDownload),
+                autoDownload = auto,
+                autoWifiOnly = wifi,
             )
             if (merged != existing) restricted++
             merged

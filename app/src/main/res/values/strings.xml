@@ -305,7 +305,8 @@
     <string name="share_checking_duplicate">Checking if this is already in your library — if not, the download will queue by itself</string>
     <string name="share_paused_not_saved">Data budget is used up, so this link was not saved — share it again on Wi-Fi</string>
     <string name="share_not_started">Download could not start — open the app once and share the link again</string>
-    <string name="share_no_network">No internet connection — connect and share the link again.</string>
+    <string name="share_no_network">No internet right now. Tap Download and the link will be saved — it starts by itself when unmetered Wi-Fi returns.</string>
+    <string name="share_saved_offline">No internet right now — link saved. It will start by itself when unmetered Wi-Fi returns.</string>
     <string name="share_engine_failed">Downloader could not start — open the app once and try again.</string>
     <string name="share_unsupported_title">No download link found</string>
     <string name="share_unsupported_body">This share did not hold a video or song link. Share a TikTok, YouTube, Instagram or Facebook link and it will download here.</string>
@@ -387,6 +388,7 @@
     <string name="download_getting_playlist">Getting playlist songs…</string>
     <string name="download_m4a_best">M4A Best</string>
     <string name="queued_wifi_title">Queued for Wi-Fi</string>
+    <string name="queued_gate_later">Later</string>
     <string name="queued_wifi_body">Wi-Fi Only is on and this connection uses mobile data. Download now anyway?</string>
     <string name="queued_budget_title">Paused — Data Budget Used Up</string>
     <string name="queued_budget_body">Your mobile data budget is used up, so this download has not started and no mobile data is being used. It starts by itself on unmetered Wi-Fi, or download now anyway?</string>
@@ -531,6 +533,7 @@
     <string name="backup_preview_bookmarks">Bookmarks/chapters/notes to add: %1$d</string>
     <string name="backup_preview_podcast_subscriptions">Podcast subscriptions to add: %1$d</string>
     <string name="backup_preview_podcast_auto_download">Of those, %1$d will auto-download new episodes after restore.</string>
+    <string name="backup_preview_podcast_restricted">%1$d subscriptions already on this phone will be tightened: auto-download off and/or Wi-Fi-only on, and their queued auto episodes will leave the queue.</string>
     <string name="backup_preview_podcast_overflow">%1$d podcast subscriptions are over the 500 limit and will not be added; your current subscriptions stay.</string>
     <string name="backup_preview_radio_overflow">%1$d radio favourites are over the limit and will not be added; your current favourites stay.</string>
     <string name="backup_preview_podcast_undo_note">Podcast subscriptions added by restore are not removed by Undo — unsubscribe them yourself if you do not want them.</string>
@@ -639,6 +642,7 @@
     <string name="err_yt_rate_limit_preview">YouTube is limiting requests right now. Wait a few minutes and tap play again.</string>
     <string name="err_playlist_empty">No songs found in this playlist — check the link and try again.</string>
     <string name="err_link_unreadable">Could not read this link. It may need a login, or the site is not supported. Try another link.</string>
+    <string name="err_sensitive_link">This link carries a private token, so it was not queued or saved. Please share the plain public link instead.</string>
     <string name="err_playlist_unreadable">Could not read this playlist. Check the link and try again.</string>
     <string name="err_video_unreadable">Could not read this video. Try another link.</string>
     <string name="err_file_missing_song">Download finished but the song file was not found. Tap retry to download it again.</string>
@@ -1426,6 +1430,8 @@
     <string name="bookmarks_delete_note">Deleting removes only the bookmark, never the audio.</string>
     <string name="backup_summary_bookmarks">Bookmarks restored: %1$d</string>
     <string name="backup_summary_podcast_subscriptions">Podcast subscriptions added: %1$d</string>
+    <string name="backup_summary_podcast_restricted">Existing podcast subscriptions tightened: %1$d</string>
+    <string name="backup_restore_working">Restore/undo is working — please wait…</string>
     <string name="repair_title">Repair Center — problem and fix</string>
     <string name="repair_category_kept">Retry keeps the %1$s section.</string>
     <string name="repair_copy_link">Copy Link</string>
@@ -2354,6 +2360,7 @@
     <string name="backup_missing_download_category">%1$s: %2$d</string>
     <string name="backup_missing_download_not_downloadable">%1$d cannot be downloaded from the backup (Instagram/Facebook/TikTok/web items have no YouTube link in the backup).</string>
     <string name="backup_missing_download_tombstoned">%1$d were left out: you removed them as AI songs on this phone, so they will not be brought back in bulk. A manual link is still your choice.</string>
+    <string name="backup_missing_download_held_unreadable">%1$d were held back: this phone\'s removed-AI-songs record could not be read, so nothing is offered in bulk until it can be checked — a song you removed must never come back this way. A manual link is still your choice.</string>
     <string name="backup_missing_download_unknown_category">%1$d were left out: the backup does not say their section (Songs/Naat/Qawwali), and the app will not guess.</string>
     <string name="backup_missing_download_ai_tag">%1$d of these were AI downloads in the backup; their AI tag will be restored when they land.</string>
     <string name="backup_missing_download_truth">Missing here means these songs have no row on this phone at all. If a song is in the library but its file is gone, use Library Health / Relink instead. Lyrics, bookmarks and favourites for these songs come back only when you import this backup again after the downloads finish. Wi-Fi, budget and schedule gates apply as usual and may hold some downloads.</string>
@@ -2538,4 +2545,8 @@
     <string name="sleep_finish_track_short">Finish track</string>
     <string name="notif_cancel_update">Cancel update download</string>
     <string name="err_update_foreground_parked">The update download could not start in the background, so it is paused safely. The part already downloaded is kept — tap Retry to continue it.</string>
+    <string name="content_resume">Resume</string>
+    <string name="playlist_export_default_name">Playlist</string>
+    <string name="playlist_export_songs_word">songs</string>
+    <string name="playlist_export_unknown_title">Unknown title</string>
 </resources>

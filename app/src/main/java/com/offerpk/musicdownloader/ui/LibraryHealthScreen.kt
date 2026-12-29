@@ -666,6 +666,10 @@ private fun DuplicateReviewSection(
     val categoryLabels = ContentCategory.entries.associateWith {
         stringResource(it.labelRes)
     }
+    // Unknown section named unknown (v4.42), never Songs.
+    val unknownCategoryLabel = stringResource(
+        R.string.song_info_category_unknown,
+    )
     var keepByGroup by remember {
         mutableStateOf<Map<String, Long>>(emptyMap())
     }
@@ -814,7 +818,7 @@ private fun DuplicateReviewSection(
                                     .filter { it.id in plan.deleteIds }
                                     .joinToString("\n") {
                                         "• ${it.title} " +
-                                            "(${categoryLabels.getValue(ContentCategory.fromName(it.category))})"
+                                            "(${ContentCategory.parseStrict(it.category)?.let { cat -> categoryLabels.getValue(cat) } ?: unknownCategoryLabel})"
                                     },
                             ),
                         )
@@ -989,9 +993,10 @@ private fun DuplicateGroupCard(
                             text = stringResource(
                                 R.string.health_dup_song_meta,
                                 stringResource(
-                                    ContentCategory.fromName(
-                                        song.category,
-                                    ).labelRes,
+                                    ContentCategory
+                                        .labelResOrUnknown(
+                                            song.category,
+                                        ),
                                 ),
                                 formatDuration(song.durationSec),
                                 song.playCount,
@@ -1647,9 +1652,9 @@ private fun RelinkMatchRow(
                 text = stringResource(
                     R.string.health_relink_match_meta,
                     stringResource(
-                        ContentCategory.fromName(
+                        ContentCategory.labelResOrUnknown(
                             match.song.category,
-                        ).labelRes,
+                        ),
                     ),
                     match.orphan.displayName,
                     formatFileSize(match.orphan.sizeBytes),
@@ -1811,9 +1816,11 @@ private fun PublicRenameSection(
                                             .health_rename_from,
                                         rename.currentName,
                                         stringResource(
-                                            ContentCategory.fromName(
-                                                rename.song.category,
-                                            ).labelRes,
+                                            ContentCategory
+                                                .labelResOrUnknown(
+                                                    rename.song
+                                                        .category,
+                                                ),
                                         ),
                                     ),
                                     style = MaterialTheme

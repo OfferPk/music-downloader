@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -54,6 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -119,6 +121,20 @@ fun CarModeScreen(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onExit: () -> Unit,
+    /**
+     * Transport truth (v4.42), the same
+     * TransportAvailabilityPolicy answer Now Playing
+     * and the Mini Player read: an unavailable
+     * Next/Previous is disabled (visual + semantics),
+     * a restarting Previous is named as a restart, and
+     * buffering shows on the play button without
+     * losing its Pause/Resume action name. Defaults
+     * keep older callers live, as before.
+     */
+    hasNext: Boolean = true,
+    previousEnabled: Boolean = true,
+    previousRestarts: Boolean = false,
+    isBuffering: Boolean = false,
     /**
      * Repeat state + cycle (v3.74): the exact Now Playing
      * semantics — off -> all -> one -> off, persisted,
@@ -226,6 +242,10 @@ fun CarModeScreen(
             onTogglePlayPause = onTogglePlayPause,
             onNext = onNext,
             onPrevious = onPrevious,
+            hasNext = hasNext,
+            previousEnabled = previousEnabled,
+            previousRestarts = previousRestarts,
+            isBuffering = isBuffering,
             repeatMode = repeatMode,
             onCycleRepeat = onCycleRepeat,
         )
@@ -341,10 +361,13 @@ fun CarModeScreen(
             Button(
                 onClick = {
                     onAutoDj(
+                        // Strict pool (v4.42): an unknown
+                        // stored section is never pooled
+                        // into Songs (or any section).
                         songs.filter {
-                            com.offerpk.musicdownloader.data
-                                .ContentCategory.fromName(it.category) ==
-                                state.section
+                            ContentCategory.isInSection(
+                                it.category, state.section,
+                            )
                         },
                     )
                 },
@@ -729,6 +752,10 @@ private fun CarNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
+    hasNext: Boolean = true,
+    previousEnabled: Boolean = true,
+    previousRestarts: Boolean = false,
+    isBuffering: Boolean = false,
     repeatMode: Int = Player.REPEAT_MODE_OFF,
     onCycleRepeat: () -> Unit = {},
 ) {
@@ -751,12 +778,14 @@ private fun CarNowPlayingCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
+                    // Unknown section named as unknown
+                    // (v4.42), never presented as Songs.
                     text = stringResource(
-                        sectionStringRes(
-                            ContentCategory.fromName(
-                                currentSong.category,
-                            ),
-                        ),
+                        ContentCategory.parseStrict(
+                            currentSong.category,
+                        )?.let { sectionStringRes(it) }
+                            ?: R.string
+                                .song_info_category_unknown,
                     ) + " · " + displayArtist(
                         currentSong.uploader, stringResource(R.string.library_unknown_artist),
                     ),
@@ -771,10 +800,30 @@ private fun CarNowPlayingCard(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val previousLabel =
-                        stringResource(R.string.car_previous)
+                    val previousLabel = stringResource(
+                        when {
+                            !previousEnabled ->
+                                R.string.playback_no_previous
+                            previousRestarts ->
+                                R.string
+                                    .playback_previous_restart
+                            else -> R.string.car_previous
+                        },
+                    )
                     FilledIconButton(
                         onClick = onPrevious,
+                        enabled = previousEnabled,
+                        colors = IconButtonDefaults
+                            .filledIconButtonColors(
+                                disabledContainerColor =
+                                    MaterialTheme.colorScheme
+                                        .surfaceVariant
+                                        .copy(alpha = 0.38f),
+                                disabledContentColor =
+                                    MaterialTheme.colorScheme
+                                        .onSurface
+                                        .copy(alpha = 0.38f),
+                            ),
                         modifier = Modifier
                             .size(
                                 CarControlSizes.TRANSPORT_BUTTON_DP.dp,
@@ -809,6 +858,9 @@ private fun CarNowPlayingCard(
                                 R.string.car_play
                         },
                     )
+                    val bufferingLabel = stringResource(
+                        R.string.playback_buffering,
+                    )
                     FilledIconButton(
                         onClick = onTogglePlayPause,
                         colors = IconButtonDefaults.filledIconButtonColors(
@@ -820,24 +872,63 @@ private fun CarNowPlayingCard(
                         modifier = Modifier
                             .size(CarControlSizes.PLAY_BUTTON_DP.dp)
                             .semantics {
+                                // Action name survives
+                                // buffering (v4.42): Pause/
+                                // Resume stays the name,
+                                // buffering is the state.
                                 contentDescription = playPauseLabel
+                                if (isBuffering) {
+                                    stateDescription =
+                                        bufferingLabel
+                                }
                             },
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) {
-                                Icons.Filled.Pause
-                            } else {
-                                Icons.Filled.PlayArrow
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(
-                                CarControlSizes.PLAY_ICON_DP.dp,
-                            ),
-                        )
+                        if (isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(
+                                    CarControlSizes
+                                        .PLAY_ICON_DP.dp,
+                                ),
+                                color = MaterialTheme
+                                    .colorScheme.onPrimary,
+                                strokeWidth = 5.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isPlaying) {
+                                    Icons.Filled.Pause
+                                } else {
+                                    Icons.Filled.PlayArrow
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(
+                                    CarControlSizes
+                                        .PLAY_ICON_DP.dp,
+                                ),
+                            )
+                        }
                     }
-                    val nextLabel = stringResource(R.string.car_next)
+                    val nextLabel = stringResource(
+                        if (hasNext) {
+                            R.string.car_next
+                        } else {
+                            R.string.playback_no_next
+                        },
+                    )
                     FilledIconButton(
                         onClick = onNext,
+                        enabled = hasNext,
+                        colors = IconButtonDefaults
+                            .filledIconButtonColors(
+                                disabledContainerColor =
+                                    MaterialTheme.colorScheme
+                                        .surfaceVariant
+                                        .copy(alpha = 0.38f),
+                                disabledContentColor =
+                                    MaterialTheme.colorScheme
+                                        .onSurface
+                                        .copy(alpha = 0.38f),
+                            ),
                         modifier = Modifier
                             .size(
                                 CarControlSizes.TRANSPORT_BUTTON_DP.dp,

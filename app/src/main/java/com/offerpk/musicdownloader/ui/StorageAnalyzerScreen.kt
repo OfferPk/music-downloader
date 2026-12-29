@@ -115,7 +115,11 @@ fun StorageAnalyzerScreen(
                 StorageTrackInput(
                     songId = song.id,
                     title = song.title,
-                    category = ContentCategory.fromName(song.category),
+                    // Strict (v4.42): unknown stays
+                    // unknown, never counted as Songs.
+                    category = ContentCategory.parseStrict(
+                        song.category,
+                    ),
                     filePath = song.filePath,
                     sizeBytes = size,
                     dateAddedMs = song.dateAdded,
@@ -237,6 +241,9 @@ fun StorageAnalyzerScreen(
                                             StorageOverviewKind.QAWWALI ->
                                                 MaterialTheme
                                                     .colorScheme.tertiary
+                                            StorageOverviewKind.UNKNOWN ->
+                                                MaterialTheme
+                                                    .colorScheme.outline
                                             StorageOverviewKind.PODCAST ->
                                                 MaterialTheme
                                                     .colorScheme.error
@@ -259,6 +266,9 @@ fun StorageAnalyzerScreen(
                                         R.string.category_naat
                                     StorageOverviewKind.QAWWALI ->
                                         R.string.category_qawwali
+                                    StorageOverviewKind.UNKNOWN ->
+                                        R.string
+                                            .song_info_category_unknown
                                     StorageOverviewKind.PODCAST ->
                                         R.string
                                             .storage_analyzer_podcast
@@ -301,6 +311,16 @@ fun StorageAnalyzerScreen(
                         label = stringResource(category.labelRes),
                         total = currentReport.categoryTotals[category]
                             ?: StorageTotal(),
+                        report = currentReport,
+                    )
+                }
+                if (currentReport.unknownCategoryTotal.count > 0) {
+                    BreakdownRow(
+                        label = stringResource(
+                            R.string.song_info_category_unknown,
+                        ),
+                        total = currentReport
+                            .unknownCategoryTotal,
                         report = currentReport,
                     )
                 }
@@ -404,7 +424,9 @@ fun StorageAnalyzerScreen(
                             )
                             Text(
                                 text = stringResource(
-                                    track.category.labelRes,
+                                    track.category?.labelRes
+                                        ?: R.string
+                                            .song_info_category_unknown,
                                 ) + " · " +
                                     "${track.format} · " +
                                     formatFileSize(

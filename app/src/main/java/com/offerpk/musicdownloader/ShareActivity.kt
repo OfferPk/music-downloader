@@ -26,6 +26,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +44,7 @@ import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import com.offerpk.musicdownloader.download.ShareSource
 import com.offerpk.musicdownloader.download.ShareStartGate
+import com.offerpk.musicdownloader.download.DownloadQueueUx
 import com.offerpk.musicdownloader.download.SharedDownload
 import com.offerpk.musicdownloader.download.extractSharedDownload
 import com.offerpk.musicdownloader.download.preselectedShareCategory
@@ -78,18 +81,70 @@ class ShareActivity : ComponentActivity() {
 
     // One tap = one hand-off (v3.16): the sheet stays up while
     // the engine warms up, and a double tap used to enqueue the
-    // same link twice.
-    private val startGate = ShareStartGate()
+    // same link twice. v4.42: a fresh gate per share, because
+    // singleTop delivers a second share to onNewIntent — the
+    // old one-shot gate (and no onNewIntent at all) silently
+    // ignored every share after the first.
+    private var startGate = ShareStartGate()
+
+    /** True while a hand-off is waiting on the engine. */
+    private var handOffInFlight = false
+
+    /** The share the sheet currently shows (v4.42). */
+    private val sheetShared =
+        mutableStateOf<SharedDownload?>(null)
+
+    /** Bumped per share so sheet choices reset (v4.42). */
+    private val sheetNonce = mutableIntStateOf(0)
+
+    private var contentSet = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = application as MusicApp
+        handleShare(intent)
+    }
 
+    /**
+     * Second share while this singleTop activity is up
+     * (v4.42): the new link replaces the sheet (choices
+     * reset), auto-starts in auto-start mode, or — while
+     * the first hand-off is still in flight — is saved
+     * to the held store. It is never silently ignored.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShare(intent)
+    }
+
+    private fun handleShare(intent: Intent?) {
         val subject =
             intent?.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
         val text = intent?.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
             .ifEmpty { subject }
         val shared = extractSharedDownload(text, subject)
+
+        if (handOffInFlight) {
+            // First hand-off still owns the finish(); this
+            // link goes to the held store, kept and
+            // visible, instead of vanishing.
+            if (shared != null) {
+                saveHeldFallback(
+                    shared,
+                    preselectedShareCategory(shared)
+                        .takeIf { it != ContentCategory.SONGS },
+                )
+                Toast.makeText(
+                    this,
+                    R.string.share_held_saved,
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            return
+        }
+        // Fresh share, fresh one-tap gate and sheet state.
+        startGate = ShareStartGate()
 
         if (shared != null && app.settings.autoStartShareDownloads) {
             // No sheet in auto-start mode. A Naat/Qawwali signal in
@@ -105,22 +160,69 @@ class ShareActivity : ComponentActivity() {
             return
         }
 
+        sheetShared.value = shared
+        sheetNonce.intValue++
+        if (contentSet) return
+        contentSet = true
         setContent {
             MusicDownloaderTheme {
-                ShareSheet(
-                    shared = shared,
-                    hasNetwork = hasNetwork(),
-                    engineReady = app.downloadEngine.engineReady
-                        .collectAsState().value,
-                    initialFormat = app.settings.downloadQuality,
-                    onFormatChange = { app.settings.downloadQuality = it },
-                    onDownload = { category ->
-                        shared?.let { startDownload(it, category) }
-                    },
-                    onDismiss = { finish() },
-                )
+                // key(): a new share rebuilds the sheet, so
+                // category/format/started choices from the
+                // previous link never leak into this one.
+                key(sheetNonce.intValue) {
+                    ShareSheet(
+                        shared = sheetShared.value,
+                        hasNetwork = hasNetwork(),
+                        engineReady = app.downloadEngine.engineReady
+                            .collectAsState().value,
+                        initialFormat = app.settings.downloadQuality,
+                        onDownload = { category, format ->
+                            val current = sheetShared.value
+                            if (current != null) {
+                                // v4.42: the format chip is
+                                // sheet-local; the global
+                                // setting is written only on
+                                // this Download tap, never on
+                                // a chip tap the user may
+                                // still dismiss.
+                                if (current.source !=
+                                    ShareSource.FACEBOOK &&
+                                    current.source != ShareSource.TIKTOK
+                                ) {
+                                    app.settings.downloadQuality =
+                                        format
+                                }
+                                startDownload(current, category)
+                            }
+                        },
+                        onDismiss = { finish() },
+                    )
+                }
             }
         }
+    }
+
+    /**
+     * Save a shared link straight to the held store
+     * (v4.42): used when a hand-off cannot run now
+     * (another share in flight, engine never became
+     * ready) so the link is kept and visible on the
+     * queue screen instead of lost with a toast.
+     */
+    private fun saveHeldFallback(
+        shared: SharedDownload,
+        category: ContentCategory?,
+    ) {
+        val owner = when (shared.source) {
+            ShareSource.FACEBOOK -> "facebook"
+            ShareSource.TIKTOK -> "tiktok"
+            else -> "youtube"
+        }
+        app.downloadEngine.saveHeldLink(
+            owner, shared.url, category,
+            heldGate = DownloadQueueUx.HeldGate.WIFI,
+            wifiOnly = !hasNetwork(),
+        )
     }
 
     /**
@@ -134,15 +236,15 @@ class ShareActivity : ComponentActivity() {
         category: ContentCategory?,
     ) {
         if (!startGate.tryBegin()) return
-        if (!hasNetwork()) {
-            Toast.makeText(
-                this,
-                R.string.share_no_network,
-                Toast.LENGTH_LONG,
-            ).show()
-            finish()
-            return
-        }
+        handOffInFlight = true
+        // v4.42 offline share: no more toast-and-finish
+        // losing the link. An offline share submits
+        // with this job's own Wi-Fi-only flag, so the
+        // existing gate paths hold it (waiting slot or
+        // held overflow) and it auto-starts when
+        // unmetered Wi-Fi returns — gates not bypassed,
+        // link not lost, toast says exactly that.
+        val offline = !hasNetwork()
         // No "started" toast yet (v3.16): nothing has started
         // until the engine answers with the real outcome below.
         lifecycleScope.launch {
@@ -150,9 +252,13 @@ class ShareActivity : ComponentActivity() {
                 app.downloadEngine.engineReady.first { it }
             }
             if (ready == null) {
+                // Engine never came up: save the link to
+                // the held store (kept, visible, restored
+                // on next launch) instead of losing it.
+                saveHeldFallback(shared, category)
                 Toast.makeText(
                     this@ShareActivity,
-                    R.string.share_engine_failed,
+                    R.string.share_held_saved,
                     Toast.LENGTH_LONG,
                 ).show()
                 finish()
@@ -165,18 +271,28 @@ class ShareActivity : ComponentActivity() {
             // category all follow it; sections never mix.
             val outcome = when (shared.source) {
                 ShareSource.YOUTUBE ->
-                    app.downloadEngine.download(shared.url, category = category)
+                    app.downloadEngine.download(
+                        shared.url, category = category,
+                        wifiOnly = offline,
+                    )
                 ShareSource.FACEBOOK ->
-                    app.facebookVideoEngine.download(shared.url, category)
+                    app.facebookVideoEngine.download(
+                        shared.url, category,
+                        wifiOnly = offline,
+                    )
                 // TikTok keeps its own engine and its own folder,
                 // with the category as a subfolder inside it.
                 ShareSource.TIKTOK ->
-                    app.tiktokAudioEngine.download(shared.url, category)
+                    app.tiktokAudioEngine.download(
+                        shared.url, category,
+                        wifiOnly = offline,
+                    )
                 ShareSource.INSTAGRAM, ShareSource.WEB ->
                     app.downloadEngine.downloadSharedAudio(
                         shared.url,
                         shared.source.label,
                         category,
+                        wifiOnly = offline,
                     )
             }
             // Say exactly what happened (v3.16): queued, already
@@ -185,7 +301,19 @@ class ShareActivity : ComponentActivity() {
             // without saving, or not started.
             Toast.makeText(
                 this@ShareActivity,
-                shareOutcomeMessage(outcome),
+                // Offline + held = the honest saved-offline
+                // line, not "Wi-Fi Only is on" (it may not
+                // be; the job's own flag is holding it).
+                if (offline &&
+                    (outcome ==
+                        ShareDownloadOutcome.WAITING_WIFI ||
+                        outcome ==
+                        ShareDownloadOutcome.HELD_SAVED)
+                ) {
+                    R.string.share_saved_offline
+                } else {
+                    shareOutcomeMessage(outcome)
+                },
                 if (outcome == ShareDownloadOutcome.QUEUED ||
                     outcome == ShareDownloadOutcome.ALREADY_QUEUED
                 ) {
@@ -218,8 +346,10 @@ private fun ShareSheet(
     hasNetwork: Boolean,
     engineReady: Boolean,
     initialFormat: String,
-    onFormatChange: (String) -> Unit,
-    onDownload: (ContentCategory?) -> Unit,
+    // v4.42: format is sheet-local state; it reaches
+    // the caller (and the global setting) only through
+    // this Download tap, never on a chip tap.
+    onDownload: (ContentCategory?, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -334,7 +464,6 @@ private fun ShareSheet(
                             selected = format == SettingsStore.QUALITY_MP3_128,
                             onClick = {
                                 format = SettingsStore.QUALITY_MP3_128
-                                onFormatChange(format)
                             },
                             shape = SegmentedButtonDefaults.itemShape(
                                 index = 0,
@@ -345,7 +474,6 @@ private fun ShareSheet(
                             selected = format == SettingsStore.QUALITY_MP3_320,
                             onClick = {
                                 format = SettingsStore.QUALITY_MP3_320
-                                onFormatChange(format)
                             },
                             shape = SegmentedButtonDefaults.itemShape(
                                 index = 1,
@@ -356,7 +484,6 @@ private fun ShareSheet(
                             selected = format == SettingsStore.QUALITY_M4A_BEST,
                             onClick = {
                                 format = SettingsStore.QUALITY_M4A_BEST
-                                onFormatChange(format)
                             },
                             shape = SegmentedButtonDefaults.itemShape(
                                 index = 2,
@@ -368,10 +495,12 @@ private fun ShareSheet(
             }
 
             if (!hasNetwork) {
+                // Not an error any more (v4.42): Download
+                // saves the link for Wi-Fi's return.
                 Text(
                     text = stringResource(R.string.share_no_network),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else if (!engineReady || started) {
                 Text(
@@ -399,9 +528,13 @@ private fun ShareSheet(
                                 categoryPicked ||
                                     it != ContentCategory.SONGS
                             },
+                            format,
                         )
                     },
-                    enabled = hasNetwork && engineReady && !started,
+                    // v4.42: offline Download saves the link
+                    // through the gate paths; it is not
+                    // a dead button any more.
+                    enabled = engineReady && !started,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(stringResource(R.string.download_button))
