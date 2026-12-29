@@ -567,6 +567,42 @@ class MusicApp : Application(), ImageLoaderFactory {
         PodcastDownloadManager.refreshEpisodeQueue()
     }
 
+    /**
+     * Foreground-service re-arm (v4.34): called when
+     * the app returns to the foreground. If either
+     * download queue still has work but Android stopped
+     * the service while the app was away, bring it back
+     * so the running download is protected again. Both
+     * queues idle = nothing starts. Coordinator wiring:
+     * MainActivity ON_RESUME calls this (one line).
+     */
+    fun rearmDownloadForegroundService() {
+        if (!DownloadQueue.shouldRearmForeground(
+                songQueueActive =
+                    DownloadQueue.status.value != null,
+                podcastQueueActive =
+                    PodcastDownloadManager.status.value != null,
+            )
+        ) {
+            return
+        }
+        try {
+            androidx.core.content.ContextCompat
+                .startForegroundService(
+                    this,
+                    android.content.Intent(
+                        this,
+                        com.offerpk.musicdownloader.download
+                            .DownloadService::class.java,
+                    ),
+                )
+        } catch (_: Exception) {
+            // Refused (background rules): the download
+            // still runs in-process, exactly like the
+            // queue's own service start fallback.
+        }
+    }
+
     private fun registerBluetoothReceiver() {
         val filter = BluetoothReceiver.intentFilter()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

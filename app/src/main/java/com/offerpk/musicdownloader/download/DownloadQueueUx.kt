@@ -248,11 +248,27 @@ object DownloadQueueUx {
     fun effectiveGateOverride(
         job: PendingJob,
         nowMs: Long,
+    ): Boolean = effectiveGateOverride(
+        job.gateOverride, job.gateOverrideAtMs, nowMs,
+    )
+
+    /**
+     * Same live-grant rule for a queued task's own
+     * flag+timestamp (v4.34 start-time recheck): the
+     * grant is read from the task when its turn comes,
+     * so an explicit tap that upgraded the queued copy
+     * counts, and a grant that expired while queued
+     * no longer bypasses — the job is gated, kept.
+     */
+    fun effectiveGateOverride(
+        gateOverride: Boolean,
+        gateOverrideAtMs: Long,
+        nowMs: Long,
     ): Boolean {
-        if (!job.gateOverride || job.gateOverrideAtMs <= 0L) {
+        if (!gateOverride || gateOverrideAtMs <= 0L) {
             return false
         }
-        val age = nowMs - job.gateOverrideAtMs
+        val age = nowMs - gateOverrideAtMs
         return age >= -5L * 60L * 1000L &&
             age <= GATE_OVERRIDE_TTL_MS
     }

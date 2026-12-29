@@ -586,6 +586,73 @@ private fun MainScreen(
         if (showDownloads) podcastViewModel.refreshEpisodeQueue()
     }
 
+    // Missing backup songs download offer (v4.34): each
+    // item goes to the YouTube engine in its own backup
+    // category with no gate override — Wi-Fi, budget and
+    // schedule hold exactly as for a manual link, and the
+    // outcomes are counted as the engine answered.
+    // Accepted AI items leave a pending tag mark; the
+    // landing effect below applies it to the exact pair.
+    val backupMissingDownloadHandler = remember(app) {
+        { plan: com.offerpk.musicdownloader.data
+            .BackupMissingDownloadPlan ->
+            val outcomes = plan.items.map { item ->
+                item to app.downloadEngine.download(
+                    item.watchUrl,
+                    category = item.category,
+                )
+            }
+            val nowMs = System.currentTimeMillis()
+            com.offerpk.musicdownloader.data
+                .PendingAiTagMarksStore(app)
+                .add(
+                    outcomes.filter { (item, outcome) ->
+                        item.isAiDownload &&
+                            com.offerpk.musicdownloader.data
+                                .BackupMissingDownloadOutcomes
+                                .accepted(outcome)
+                    }.map { (item, _) ->
+                        com.offerpk.musicdownloader.data
+                            .PendingAiTagMark(
+                                videoId = item.videoId,
+                                category = item.category.name,
+                                markedAtMs = nowMs,
+                            )
+                    },
+                )
+            com.offerpk.musicdownloader.data
+                .BackupMissingDownloadOutcomes
+                .count(outcomes.map { it.second })
+        }
+    }
+    // Pending AI-tag landing (v4.34): when a marked
+    // (videoId, category) pair appears in the library,
+    // restore its AI tag on that exact row and spend the
+    // mark. Mark first, remove after — a failed write
+    // keeps the mark for the next library change. Runs
+    // on the first songs emission too, so a download
+    // that landed while the app was closed still tags.
+    LaunchedEffect(songs) {
+        val presentPairs = songs
+            .map { it.videoId to it.category }
+            .toSet()
+        if (presentPairs.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.withContext(
+            kotlinx.coroutines.Dispatchers.IO,
+        ) {
+            val store = com.offerpk.musicdownloader.data
+                .PendingAiTagMarksStore(app)
+            val landed = com.offerpk.musicdownloader.data
+                .PendingAiTagMarksPolicy
+                .landed(store.load(), presentPairs)
+            if (landed.isNotEmpty()) {
+                val pairs = landed.map { it.pair }.toSet()
+                app.repository.markAiDownloads(pairs)
+                store.remove(pairs)
+            }
+        }
+    }
+
     // One routing for batch and paste-auto downloads (v3.62):
     // only READY links queue, the category choice is preserved,
     // Auto keeps the title-hint Naat/Qawwali signal, and every
@@ -1114,6 +1181,7 @@ private fun MainScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 updateViewModel.onAppResumed()
+                app.rearmDownloadForegroundService()
             }
             if (event == Lifecycle.Event.ON_PAUSE) {
                 updateViewModel.onAppPaused()
@@ -1571,6 +1639,7 @@ private fun MainScreen(
                 onShowLyrics = { showLyrics = true },
                 onSetSleepTimer = { playerViewModel.setSleepTimer(it) },
                 onSleepEndOfTrack = { playerViewModel.setSleepEndOfTrack() },
+                onExtendSleepTimer = { playerViewModel.extendSleepTimer(10) },
                 bookmarks = bookmarks,
                 abLoop = abLoop,
                 pendingLoopStartMs = pendingLoopStartMs,
@@ -1710,6 +1779,13 @@ private fun MainScreen(
                 openLibraryId = null
             },
             onBack = { openLibraryId = null },
+            onGoToArtist = { song ->
+                com.offerpk.musicdownloader.ui.AiNavRouting
+                    .artistLanding(song)?.let { landing ->
+                        openLibraryId = null
+                        openLibraryLanding(landing)
+                    }
+            },
             playlistMessage = playlistMessage,
             )
             }
@@ -2481,11 +2557,22 @@ private fun MainScreen(
                     overlayReturnToHub = false
                     showNowPlaying = true
                 },
+                sleepRemainingMs = sleepRemainingMs,
+                sleepEndOfTrack = sleepEndOfTrack,
             )
         },
     ) { padding ->
         when (tab) {
-            Tab.DOWNLOAD -> DownloadScreen(
+            // v4.34: the missing-download callback rides a
+            // CompositionLocal to NetworkBackupSection,
+            // past DownloadScreen unchanged.
+            Tab.DOWNLOAD -> androidx.compose.runtime
+                .CompositionLocalProvider(
+                    com.offerpk.musicdownloader.ui
+                        .LocalBackupMissingDownload provides
+                        backupMissingDownloadHandler,
+                ) {
+                    DownloadScreen(
                 viewModel = downloadViewModel,
                 updateViewModel = updateViewModel,
                 settings = app.settings,
@@ -2565,7 +2652,8 @@ private fun MainScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
-            )
+                    )
+                }
             Tab.FACEBOOK -> FacebookScreen(
                 viewModel = facebookViewModel,
                 sharedLink = if (sharedTab == Tab.FACEBOOK) sharedLink else null,

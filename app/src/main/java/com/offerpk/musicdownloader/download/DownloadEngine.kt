@@ -232,6 +232,167 @@ class DownloadEngine(
 
     init {
         refreshCookieSummaryAsync()
+        registerNetworkBadgeCallback()
+    }
+
+    // ---- Network badge (v4.34) -----------------------------------
+    // Always-registered default-network callback: the
+    // badge stays truthful whether or not any download
+    // is waiting, unlike the lazy Wi-Fi watcher below
+    // which only registers once a job is held.
+
+    private var networkBadgeCallback:
+        android.net.ConnectivityManager.NetworkCallback? = null
+
+    private fun registerNetworkBadgeCallback() {
+        synchronized(this) {
+            if (networkBadgeCallback != null) return
+            refreshNetworkBadge()
+            val manager = try {
+                context.getSystemService(
+                    android.net.ConnectivityManager::class.java,
+                )
+            } catch (_: Exception) {
+                null
+            } ?: return
+            val callback =
+                object : android.net.ConnectivityManager
+                    .NetworkCallback() {
+                    override fun onAvailable(
+                        network: android.net.Network,
+                    ) = refreshNetworkBadge()
+
+                    override fun onLost(
+                        network: android.net.Network,
+                    ) = refreshNetworkBadge()
+
+                    override fun onCapabilitiesChanged(
+                        network: android.net.Network,
+                        capabilities: android.net
+                            .NetworkCapabilities,
+                    ) = refreshNetworkBadge()
+                }
+            try {
+                manager.registerDefaultNetworkCallback(callback)
+                networkBadgeCallback = callback
+            } catch (_: Exception) {
+                // No callback: the initial reading stands
+                // and the next engine start retries. The
+                // badge never guesses mobile/offline.
+                networkBadgeCallback = null
+            }
+        }
+    }
+
+    /** Re-read the active network into the badge store. */
+    fun refreshNetworkBadge() {
+        val badge = try {
+            val manager = context.getSystemService(
+                android.net.ConnectivityManager::class.java,
+            )
+            val network = manager?.activeNetwork
+            val caps = network?.let {
+                manager.getNetworkCapabilities(it)
+            }
+            if (manager == null) {
+                NetworkBadge.UNKNOWN
+            } else if (network == null) {
+                // No network at all: Offline, never Mobile.
+                NetworkBadge.OFFLINE
+            } else {
+                NetworkBadgePolicy.badge(
+                    NetworkBadgePolicy.Facts(
+                        hasNetwork = true,
+                        validatedInternet = caps?.hasCapability(
+                            android.net.NetworkCapabilities
+                                .NET_CAPABILITY_INTERNET,
+                        ) == true && caps.hasCapability(
+                            android.net.NetworkCapabilities
+                                .NET_CAPABILITY_VALIDATED,
+                        ),
+                        captivePortal = caps?.hasCapability(
+                            android.net.NetworkCapabilities
+                                .NET_CAPABILITY_CAPTIVE_PORTAL,
+                        ) == true,
+                        metered = caps?.hasCapability(
+                            android.net.NetworkCapabilities
+                                .NET_CAPABILITY_NOT_METERED,
+                        ) != true,
+                        wifi = caps?.hasTransport(
+                            android.net.NetworkCapabilities
+                                .TRANSPORT_WIFI,
+                        ) == true,
+                        cellular = caps?.hasTransport(
+                            android.net.NetworkCapabilities
+                                .TRANSPORT_CELLULAR,
+                        ) == true,
+                        ethernet = caps?.hasTransport(
+                            android.net.NetworkCapabilities
+                                .TRANSPORT_ETHERNET,
+                        ) == true,
+                    ),
+                )
+            }
+        } catch (_: Exception) {
+            NetworkBadge.UNKNOWN
+        }
+        NetworkBadgeStore.update(badge)
+    }
+
+    /**
+     * Shared gate evaluator (v4.34): which gate blocks
+     * a start right now, schedule → Wi-Fi → budget, for
+     * every engine and the playlist recheck. No toast
+     * here — a start-time recheck must not warn-spam;
+     * the submit path keeps its budget warning.
+     */
+    fun gateBlockNow(): DownloadGatePolicy.Block? =
+        DownloadGatePolicy.block(
+            scheduleWait = scheduleStatus(ScheduleKind.SONG)
+                .decision == ScheduleDecision.WAIT,
+            wifiOnlyEnabled = settings.wifiOnlyDownloads,
+            metered = isMeteredConnection(),
+            budgetPause = budgetStatus().decision ==
+                BudgetDecision.PAUSE,
+        )
+
+    /** Waiting state naming [block] for one job. */
+    fun waitingStateFor(
+        block: DownloadGatePolicy.Block,
+        url: String,
+        category: ContentCategory?,
+        options: String?,
+    ): DownloadState = when (block) {
+        DownloadGatePolicy.Block.SCHEDULE ->
+            DownloadState.QueuedForSchedule(
+                url, category,
+                scheduleStatus(ScheduleKind.SONG).reason
+                    ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                options,
+            )
+        DownloadGatePolicy.Block.WIFI ->
+            DownloadState.QueuedForWifi(url, category, options)
+        DownloadGatePolicy.Block.BUDGET ->
+            DownloadState.QueuedForBudget(
+                url, category, options,
+            )
+    }
+
+    /**
+     * Start-hook guard (v4.34): called synchronously
+     * from every engine's queue start lambda, before
+     * any network work (playlist first fetch included).
+     * A live explicit grant read from the task itself
+     * starts; anything else re-asks the gates and
+     * throws [DownloadQueue.GateBlockedException] so
+     * the queue ejects the job back to held — kept,
+     * with its own category/options, no grant carried.
+     */
+    fun gateGuardOrThrow(task: DownloadQueue.Task) {
+        if (DownloadQueue.gateOverrideLive(task)) return
+        gateBlockNow()?.let { block ->
+            throw DownloadQueue.GateBlockedException(block)
+        }
     }
 
     /** Import a user-picked cookies.txt; false = not usable. */
@@ -1028,6 +1189,57 @@ class DownloadEngine(
         }
     }
 
+    /**
+     * Eject-to-held parking (v4.34), shared by all
+     * engines: the blocked queued job goes to its
+     * engine's waiting slot when that slot is free, or
+     * to the held store behind the running/held job —
+     * exactly the submit-time choice, so the job is
+     * never in both places and never dropped. Its own
+     * category/options ride from the task; no grant is
+     * carried into the held line (an expired grant
+     * stays expired). [watch] re-arms that engine's
+     * network/schedule release watcher.
+     */
+    internal fun parkGateBlocked(
+        task: DownloadQueue.Task,
+        block: DownloadGatePolicy.Block,
+        owner: String,
+        holdsOther: () -> Boolean,
+        setWaiting: (DownloadState) -> Unit,
+        watch: () -> Unit,
+    ) {
+        val slotFree = !DownloadQueue.isBusy(owner) &&
+            !holdsOther()
+        if (slotFree) {
+            setWaiting(
+                waitingStateFor(
+                    block, task.url, task.category,
+                    task.options,
+                ),
+            )
+        } else {
+            saveHeldLink(
+                owner, task.url, task.category, task.options,
+            )
+        }
+        watch()
+        runCatching { DownloadScheduleWork.sync(context) }
+    }
+
+    /** This engine's eject-to-held callback (v4.34). */
+    private fun parkYoutubeGateBlocked(
+        task: DownloadQueue.Task,
+        block: DownloadGatePolicy.Block,
+    ) = parkGateBlocked(
+        task, block, OWNER,
+        holdsOther = {
+            holdsOtherLink(task.url, task.category, task.options)
+        },
+        setWaiting = { _state.value = it },
+        watch = { watchForUnmeteredNetwork() },
+    )
+
     /** Remove and return [owner]'s saved held links. */
     internal fun takeHeldLinks(
         owner: String,
@@ -1802,11 +2014,19 @@ class DownloadEngine(
                 label = "YouTube download",
                 state = _state,
                 cleanupDirs = downloadDirs(),
-                start = {
+                start = { task ->
+                    // v4.34: gate recheck before any
+                    // network work; the grant is read
+                    // live from the task, not captured
+                    // at submit.
+                    gateGuardOrThrow(task)
                     beginDownload(
-                        url, category, snapshot,
-                        gateOverride,
+                        url, category, snapshot, task,
                     )
+                },
+                gateCheck = { gateBlockNow() },
+                onGateBlocked = { task, block ->
+                    parkYoutubeGateBlocked(task, block)
                 },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = {
@@ -2201,10 +2421,15 @@ class DownloadEngine(
                 label = "$sourceLabel download",
                 state = _state,
                 cleanupDirs = downloadDirs(),
-                start = {
+                start = { task ->
+                    gateGuardOrThrow(task)
                     beginSharedAudioDownload(
                         url, sourceLabel, category, snapshot,
                     )
+                },
+                gateCheck = { gateBlockNow() },
+                onGateBlocked = { task, block ->
+                    parkYoutubeGateBlocked(task, block)
                 },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = {
@@ -2346,7 +2571,7 @@ context.getString(R.string.err_link_unreadable),
         url: String,
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
-        gateOverride: Boolean = false,
+        task: DownloadQueue.Task,
     ) {
         resetUsageTracker(OWNER)
         val gen = ++generation
@@ -2365,8 +2590,15 @@ context.getString(R.string.err_link_unreadable),
             try {
                 if (playlistId != null) {
                     downloadPlaylist(
-                        playlistId, gen, category,
-                        snapshot, gateOverride,
+                        playlistId, gen, category, snapshot,
+                        // v4.34: grant liveness is read
+                        // from the task at each recheck,
+                        // so expiry mid-playlist re-gates
+                        // the remaining entries.
+                        overrideLive = {
+                            DownloadQueue
+                                .gateOverrideLive(task)
+                        },
                     )
                 } else {
                     downloadSingle(url, gen, category, snapshot)
@@ -2434,42 +2666,17 @@ context.getString(R.string.err_link_unreadable),
     /**
      * Which gate blocks a playlist entry right now
      * (v4.31), as a waiting-state factory, or null when
-     * the entry may start. Same order as submit:
-     * schedule, Wi-Fi Only, budget pause.
+     * the entry may start. v4.34: the shared evaluator
+     * ([gateBlockNow]) decides, schedule → Wi-Fi →
+     * budget, exactly like every engine's start hook.
      */
     private fun playlistGateBlock():
         ((String, ContentCategory?, String?) ->
             DownloadState)? {
-        val schedule = scheduleStatus(ScheduleKind.SONG)
-        if (schedule.decision == ScheduleDecision.WAIT) {
-            val reason = schedule.reason
-                ?: ScheduleWaitReason.OUTSIDE_WINDOW
-            return { url, category, options ->
-                DownloadState.QueuedForSchedule(
-                    url, category, reason, options,
-                )
-            }
+        val block = gateBlockNow() ?: return null
+        return { url, category, options ->
+            waitingStateFor(block, url, category, options)
         }
-        if (WifiOnlyGate.shouldHold(
-                wifiOnlyEnabled = settings.wifiOnlyDownloads,
-                metered = isMeteredConnection(),
-                ignoreGate = false,
-            )
-        ) {
-            return { url, category, options ->
-                DownloadState.QueuedForWifi(
-                    url, category, options,
-                )
-            }
-        }
-        if (budgetStatus().decision == BudgetDecision.PAUSE) {
-            return { url, category, options ->
-                DownloadState.QueuedForBudget(
-                    url, category, options,
-                )
-            }
-        }
-        return null
     }
 
     private suspend fun downloadPlaylist(
@@ -2477,9 +2684,32 @@ context.getString(R.string.err_link_unreadable),
         gen: Int,
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
-        gateOverride: Boolean = false,
+        overrideLive: () -> Boolean = { false },
     ) {
         val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
+        // v4.34: the FIRST playlist fetch happens only
+        // after the gate recheck. The queue start hook
+        // already checked synchronously; this closes
+        // the gap before the coroutine runs. Blocked:
+        // the whole playlist parks in the waiting slot
+        // (own category/options, no grant carried, and
+        // no duplicate held line — the mirror persists
+        // the waiting job) and the queue ends the task
+        // as an eject — no history, no .part sweep,
+        // nothing fetched.
+        if (!overrideLive()) {
+            gateBlockNow()?.let { block ->
+                _state.value = waitingStateFor(
+                    block, playlistUrl, category,
+                    snapshot.encode(),
+                )
+                watchForUnmeteredNetwork()
+                runCatching {
+                    DownloadScheduleWork.sync(context)
+                }
+                return
+            }
+        }
         _state.value = DownloadState.FetchingInfo(playlistUrl)
         val entries = try {
             fetchPlaylistEntries(playlistUrl)
@@ -2524,9 +2754,10 @@ context.getString(R.string.err_link_unreadable),
             // spend metered data on every remaining song.
             // Blocked: remaining entries are held-saved
             // (visible, drain rechecks gates), downloaded
-            // songs stay, nothing is dropped. An explicit
-            // Download Now Anyway job is exempt.
-            if (!gateOverride) {
+            // songs stay, nothing is dropped. A live
+            // explicit Download Now Anyway grant is
+            // exempt; expiry mid-playlist re-gates here.
+            if (!overrideLive()) {
                 val blocked = playlistGateBlock()
                 if (blocked != null) {
                     gateHeldFrom = index

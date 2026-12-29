@@ -85,6 +85,13 @@ internal fun LazyListScope.smartPlaylistItems(
     publicCopyRunning: Set<Long> = emptySet(),
     onCustomArtwork: (Song) -> Unit,
     onEditMetadata: (Song) -> Unit,
+    /**
+     * Go-To-Artist from the Song Info sheet (v4.34):
+     * same optional shape SongRow takes; null hides that
+     * button, so existing callers are untouched until
+     * they pass their artist landing.
+     */
+    onGoToArtist: ((Song) -> Unit)? = null,
 ) {
     item(key = "smart-playlists-header", contentType = "heading") {
         Column(
@@ -209,6 +216,7 @@ internal fun LazyListScope.smartPlaylistItems(
                     isAiDownload = AiTagPolicy.isAiDownload(
                         song, aiTaggedKeys,
                     ),
+                    onGoToArtist = onGoToArtist,
                 )
             }
         }

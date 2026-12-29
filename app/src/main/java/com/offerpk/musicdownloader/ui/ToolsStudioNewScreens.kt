@@ -67,12 +67,14 @@ import com.offerpk.musicdownloader.download.RemixParams
 import com.offerpk.musicdownloader.download.RemixPreset
 import com.offerpk.musicdownloader.playback.AmbientMixer
 import com.offerpk.musicdownloader.playback.AmbientSound
+import com.offerpk.musicdownloader.playback.BidiTitle
 import com.offerpk.musicdownloader.playback.RadioBrowser
 import com.offerpk.musicdownloader.playback.RadioBrowseQuery
 import com.offerpk.musicdownloader.playback.RadioCacheEntry
 import com.offerpk.musicdownloader.playback.RadioCategory
 import com.offerpk.musicdownloader.playback.RadioCountries
 import com.offerpk.musicdownloader.playback.RadioStation
+import com.offerpk.musicdownloader.playback.radioMediaId
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -538,6 +540,15 @@ private fun LiveRadioSection(
     var generation by remember { mutableIntStateOf(0) }
     var inFlightKey by remember { mutableStateOf<String?>(null) }
     val radio by playerViewModel.radio.collectAsStateWithLifecycle()
+    // Recent stations + ICY title + sleep countdown (v4.34).
+    val radioRecent by playerViewModel.radioRecent
+        .collectAsStateWithLifecycle()
+    val radioNowPlaying by playerViewModel.radioNowPlaying
+        .collectAsStateWithLifecycle()
+    val sleepRemainingMs by playerViewModel.sleepRemainingMs
+        .collectAsStateWithLifecycle()
+    val sleepEndOfTrack by playerViewModel.sleepEndOfTrack
+        .collectAsStateWithLifecycle()
     val playerError by playerViewModel.playerError.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackState
         .collectAsStateWithLifecycle()
@@ -775,14 +786,24 @@ private fun LiveRadioSection(
     LaunchedEffect(Unit) {
         load(countryCode, category, appliedSearch, offset = 0, reset = true)
     }
-    val shownFavourites = RadioListLogic.visibleFavourites(
-        favourites, appliedSearch,
+    // Recent first (v4.34), deduped: favourites and browse
+    // results below never repeat a station already shown in
+    // Recent, so one station appears once on the screen.
+    val shownRecent = visibleRecentStations(
+        radioRecent, appliedSearch,
+    )
+    val shownFavourites = RadioBrowser.excludingStations(
+        RadioListLogic.visibleFavourites(
+            favourites, appliedSearch,
+        ),
+        shownRecent,
     )
     val shownStations = RadioListLogic.visibleStations(
-        stations, shownFavourites,
+        stations, shownFavourites + shownRecent,
     )
     val visibleStationCount =
-        shownStations.size + shownFavourites.size
+        shownStations.size + shownFavourites.size +
+            shownRecent.size
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -930,6 +951,38 @@ private fun LiveRadioSection(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // ICY now-playing line (v4.34), under the
+                // station name: mediaId-bound, sanitized by
+                // displayTitle, bidi-wrapped, and dropped
+                // when it only repeats the station. It never
+                // decides a category and is stored nowhere.
+                val icyTitle = radioNowPlaying
+                    ?.takeIf {
+                        it.mediaId == current.radioMediaId()
+                    }
+                    ?.title
+                    ?.let {
+                        RadioListLogic.displayTitle(
+                            it, current.name,
+                        )
+                    }
+                    ?.takeIf {
+                        it.isNotBlank() &&
+                            !it.equals(current.name, true)
+                    }
+                if (icyTitle != null) {
+                    Text(
+                        text = stringResource(
+                            R.string.radio_icy_now_playing,
+                            BidiTitle.wrap(icyTitle),
+                        ),
+                        style = MaterialTheme.typography
+                            .bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 val subtitle = stationSubtitle(current)
                 if (subtitle.isNotBlank()) {
                     Text(
@@ -957,6 +1010,31 @@ private fun LiveRadioSection(
                     assertive =
                         radioState == RadioPlaybackUiState.FAILED,
                 )
+                // Sleep countdown on the radio card (v4.34):
+                // the same sleep_in wording as Now Playing,
+                // so radio listening shows when it will stop.
+                if (sleepRemainingMs != null) {
+                    Text(
+                        text = stringResource(
+                            R.string.sleep_in,
+                            formatDurationMillis(sleepRemainingMs ?: 0L),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (sleepEndOfTrack) {
+                    Text(
+                        text = stringResource(
+                            R.string.sleep_end_of_track,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 // ENDED-without-error also earns Retry
                 // (v3.91): FAILED state, not only a
                 // player error object.
@@ -1091,6 +1169,41 @@ private fun LiveRadioSection(
         )
     }
     }
+    }
+    // Recent stations (v4.34) before Favourites. The name
+    // is plainly "Recent" — never a library category such
+    // as Naat/Qawwali, whatever the station plays.
+    if (shownRecent.isNotEmpty()) {
+        item(key = "radio-recent-header") {
+            Text(
+                text = stringResource(R.string.radio_recent) +
+                    " (" + shownRecent.size + ")",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
+        items(
+            shownRecent,
+            key = { "recent:" + RadioBrowser.identity(it) + it.streamUrl },
+        ) { station ->
+            StationRow(
+                station = station,
+                isFavourite = RadioListLogic.isFavourite(
+                    favourites, station,
+                ),
+                isPlaying = radio?.let {
+                    RadioBrowser.identity(it) ==
+                        RadioBrowser.identity(station)
+                } == true,
+                playbackState = radioState,
+                onPlay = { playerViewModel.playRadio(station) },
+                onToggleFavourite = {
+                    saveFavourites(
+                        RadioListLogic.toggleFavourite(favourites, station),
+                    )
+                },
+            )
+        }
     }
     if (shownFavourites.isNotEmpty()) {
         item(key = "radio-favourites-header") {
@@ -1230,6 +1343,17 @@ private fun stationSubtitle(station: RadioStation): String =
 
         if (station.bitrate > 0) "${station.bitrate} kbps" else "",
     ).filter { it.isNotBlank() }.joinToString(" • ")
+
+/**
+ * Recent stations to show (v4.34), pure: deduped and
+ * capped by [RadioBrowser.visibleRecent], following the
+ * applied search scope exactly like favourites/results.
+ */
+internal fun visibleRecentStations(
+    recent: List<RadioStation>,
+    appliedSearch: String,
+): List<RadioStation> = RadioBrowser.visibleRecent(recent)
+    .filter { RadioListLogic.matchesSearchScope(it, appliedSearch) }
 
 /**
  * Combined screen-reader label for one radio station

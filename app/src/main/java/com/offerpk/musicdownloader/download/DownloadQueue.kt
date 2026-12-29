@@ -46,8 +46,18 @@ object DownloadQueue {
         val state: StateFlow<DownloadState>,
         /** Folders whose leftover .part files are cleaned on cancel/fail. */
         val cleanupDirs: List<File>,
-        /** Starts the download; must set FetchingInfo synchronously. */
-        val start: () -> Unit,
+        /**
+         * Starts the download; must set FetchingInfo
+         * synchronously. Receives this task (v4.34) so
+         * the engine reads the gate grant from the task
+         * itself at start time — an explicit tap that
+         * upgraded the queued copy, or a grant that
+         * expired while queued, is honoured exactly.
+         * Throwing [GateBlockedException] before any
+         * network work ejects the job back to held:
+         * no CANCELLED history, no .part sweep.
+         */
+        val start: (Task) -> Unit,
         /** Cancels the running download and puts the state back to Idle. */
         val cancelActive: () -> Unit,
         /** Called when a still-queued task is removed by a cancel. */
@@ -71,7 +81,48 @@ object DownloadQueue {
          */
         var gateOverride: Boolean = false,
         var gateOverrideAtMs: Long = 0L,
+        /**
+         * Start-time gate recheck (v4.34): asked when
+         * this job's turn comes, NOT at submit — gates
+         * that closed while it queued (Wi-Fi dropped,
+         * window ended, budget filled) block the start.
+         * Returns the blocking gate or null. The queue
+         * skips this entirely for a live explicit grant
+         * (never ejected) and calls it for an expired
+         * grant (gated again, job kept). Runs outside
+         * the queue lock; a throw fails closed as a
+         * Wi-Fi block so data is never spent on a guess.
+         * Null = legacy job, no recheck.
+         */
+        val gateCheck: ((Task) -> DownloadGatePolicy.Block?)? =
+            null,
+        /**
+         * Eject-to-held home (v4.34): called outside the
+         * lock when [gateCheck] blocks this job, or
+         * [start] throws [GateBlockedException]. The
+         * engine parks the job in its waiting slot or
+         * the held store with THIS task's own category
+         * and options, and with no grant carried (an
+         * expired grant never lands in the held line).
+         * Eject is not cancel: no history row, no .part
+         * sweep, the job is never dropped. If this
+         * throws, the queue puts the job back at the
+         * front of pending and retries later.
+         */
+        val onGateBlocked:
+            ((Task, DownloadGatePolicy.Block) -> Unit)? = null,
     )
+
+    /**
+     * Thrown by a task's start hook when the gate
+     * recheck blocks at the last moment (v4.34): the
+     * queue ejects the job to held instead of recording
+     * a cancel/failure. No network work may happen
+     * before this throw — that is the point.
+     */
+    class GateBlockedException(
+        val block: DownloadGatePolicy.Block,
+    ) : Exception("gate blocked: $block")
 
     enum class JobStatus { ACTIVE, QUEUED, DONE, FAILED, CANCELLED }
 
@@ -659,27 +710,195 @@ object DownloadQueue {
         publishStatus()
     }
 
+    /**
+     * Cancel every QUEUED job only (v4.34, queue screen
+     * "Cancel all queued"): pending plus auto-retry
+     * backoff jobs leave, the running download is never
+     * touched, and nothing is deleted — history rows,
+     * finished files and kept .part resume bytes all
+     * stay exactly as they were. Callbacks run outside
+     * the lock, each isolated. Returns how many queued
+     * jobs were removed.
+     */
+    fun cancelQueued(): Int {
+        val removed: List<Task>
+        synchronized(lock) {
+            removed = pending.toList() + retryWaiting.toList()
+            retryWaiting.forEach {
+                retryCancelled.add(pairKey(it))
+            }
+            retryWaiting.clear()
+            pending.clear()
+        }
+        removed.forEach {
+            runCatching { it.onRemovedFromQueue() }
+        }
+        publishStatus()
+        return removed.size
+    }
+
+    /** Queued + retry-backoff jobs, for the confirm count. */
+    fun queuedCount(): Int = synchronized(lock) {
+        pending.size + retryWaiting.size
+    }
+
+    /**
+     * Foreground-service re-arm decision (v4.34): when
+     * the app comes back to the foreground, the service
+     * must come up again if either queue still has work
+     * — Android may have stopped it while the app was
+     * away, leaving a running download unprotected.
+     */
+    fun shouldRearmForeground(
+        songQueueActive: Boolean,
+        podcastQueueActive: Boolean,
+    ): Boolean = songQueueActive || podcastQueueActive
+
+    /**
+     * True while this task's explicit grant is live
+     * right now (v4.34): read from the task at start
+     * time, expiry included.
+     */
+    fun gateOverrideLive(
+        task: Task,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean = DownloadQueueUx.effectiveGateOverride(
+        task.gateOverride, task.gateOverrideAtMs, nowMs,
+    )
+
+    /**
+     * Pick the next task to run (v4.34 gate recheck):
+     * pending is scanned in queue order outside the
+     * lock; gate-blocked non-override jobs eject back
+     * to held through their own callback, and the first
+     * eligible job whose engine is free is claimed.
+     * A live grant is never ejected; an expired grant
+     * is gated again and its job kept. Callbacks never
+     * run under the lock, a throwing gate check fails
+     * closed, and a throwing eject callback puts that
+     * job back at the front of pending — the worker
+     * never sticks and no job is ever lost here.
+     */
+    private suspend fun selectNextTask(): Task? {
+        val candidates: List<Task>
+        val busyOwners: Set<String>
+        synchronized(lock) {
+            if (activeTasks.size >=
+                maxConcurrent.coerceIn(1, 3)
+            ) {
+                // No slot: no scan, no eject. A running
+                // download is never killed; only the
+                // next start rechecks its gates.
+                return null
+            }
+            candidates = pending.toList()
+            busyOwners = activeTasks.map { it.owner }.toSet()
+        }
+        if (candidates.isEmpty()) return null
+        val nowMs = System.currentTimeMillis()
+        // Evaluate lazily in queue order and stop at the
+        // first claimable job: jobs behind it recheck at
+        // their own start, and a long queue never pays
+        // a full gate evaluation per scan.
+        val evaluated = mutableListOf<
+            QueueGateSelection.Candidate>()
+        for (task in candidates) {
+            val block = when {
+                task.gateCheck == null -> null
+                gateOverrideLive(task, nowMs) -> null
+                else -> try {
+                    task.gateCheck.invoke(task)
+                } catch (e: kotlinx.coroutines
+                    .CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Fail closed: held is recoverable,
+                    // spent mobile data is not.
+                    DownloadGatePolicy.Block.WIFI
+                }
+            }
+            evaluated.add(
+                QueueGateSelection.Candidate(
+                    owner = task.owner,
+                    block = block,
+                    ejectable = task.onGateBlocked != null,
+                ),
+            )
+            if (block == null && task.owner !in busyOwners) {
+                break
+            }
+        }
+        val selection = QueueGateSelection.select(
+            evaluated, busyOwners, slotAvailable = true,
+        )
+        val ejectTasks = mutableListOf<Pair<Task,
+            DownloadGatePolicy.Block>>()
+        var claimed: Task? = null
+        synchronized(lock) {
+            // Revalidate under the lock: a job cancelled
+            // or upgraded to a live grant while gates
+            // were evaluated outside it must not eject.
+            selection.ejectIndices.forEach { index ->
+                val task = candidates[index]
+                val block = evaluated[index].block
+                if (block != null && task in pending &&
+                    !gateOverrideLive(task)
+                ) {
+                    pending.remove(task)
+                    ejectTasks.add(task to block)
+                }
+            }
+            val claimIndex = selection.claimIndex
+            if (claimIndex != null) {
+                val task = candidates[claimIndex]
+                if (task in pending &&
+                    activeTasks.size <
+                    maxConcurrent.coerceIn(1, 3) &&
+                    activeTasks.none { it.owner == task.owner }
+                ) {
+                    pending.remove(task)
+                    activeTasks.add(task)
+                    claimed = task
+                }
+            }
+        }
+        var ejectFailed = false
+        ejectTasks.forEach { (task, block) ->
+            val parked = runCatching {
+                task.onGateBlocked?.invoke(task, block)
+            }.isSuccess && task.onGateBlocked != null
+            if (!parked) {
+                // Never lose the job: back to the front
+                // of pending, retried on a later scan.
+                synchronized(lock) {
+                    if (task !in pending &&
+                        task !in activeTasks &&
+                        task !in retryWaiting
+                    ) {
+                        pending.addFirst(task)
+                    }
+                }
+                ejectFailed = true
+            }
+        }
+        if (ejectTasks.isNotEmpty()) publishStatus()
+        if (claimed == null && ejectFailed) {
+            // Bounded retry pace: a persistently failing
+            // held-save must not spin the worker.
+            delay(500)
+        }
+        return claimed
+    }
+
     private suspend fun runLoop() {
         while (true) {
-            val task = synchronized(lock) {
-                // One active task per engine (shared state), up to
-                // maxConcurrent engines in parallel.
-                val busyOwners = activeTasks.map { it.owner }.toSet()
-                // v4.06: lowering maxConcurrent takes
-                // effect for the next task, not next batch.
-                val next = if (
-                    activeTasks.size >= maxConcurrent.coerceIn(1, 3)
-                ) {
-                    null
-                } else {
-                    pending.firstOrNull { it.owner !in busyOwners }
-                }
-                if (next != null) {
-                    pending.remove(next)
-                    activeTasks.add(next)
-                }
-                next
-            }
+            // v4.34: gate recheck at start time. Pending
+            // is scanned in order, blocked non-override
+            // jobs eject back to held, the first eligible
+            // job (one active per engine, up to
+            // maxConcurrent engines; v4.06 lowering the
+            // cap takes effect for the next task) runs.
+            val task = selectNextTask()
             if (task == null) {
                 // v3.98: pending-check and workers-- in ONE lock.
                 // Split locks let an enqueue slip between them:
@@ -720,8 +939,18 @@ object DownloadQueue {
                 )
                 var startFailed = false
                 var startFailure: DownloadState.Error? = null
+                var gateBlocked: DownloadGatePolicy.Block? =
+                    null
                 try {
-                    task.start()
+                    task.start(task)
+                } catch (e: GateBlockedException) {
+                    // v4.34 last-moment gate recheck: the
+                    // gate closed between claim and start
+                    // (or the grant expired). Eject to
+                    // held below — not a cancel, so no
+                    // CANCELLED history and no .part
+                    // sweep, and cancelActive never runs.
+                    gateBlocked = e.block
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -743,6 +972,37 @@ object DownloadQueue {
                     // Isolated: a throwing cancel must not kill
                     // this worker and strand the queue.
                     runCatching { task.cancelActive() }
+                }
+                val ejectedBlock = gateBlocked
+                if (ejectedBlock != null) {
+                    synchronized(lock) {
+                        activeTasks.remove(task)
+                    }
+                    val parked = task.onGateBlocked != null &&
+                        runCatching {
+                            task.onGateBlocked.invoke(
+                                task, ejectedBlock,
+                            )
+                        }.isSuccess
+                    if (!parked) {
+                        // No held home / callback failed:
+                        // the job goes back to the front
+                        // of pending, never dropped, at a
+                        // bounded retry pace.
+                        synchronized(lock) {
+                            if (task !in pending &&
+                                task !in activeTasks &&
+                                task !in retryWaiting
+                            ) {
+                                pending.addFirst(task)
+                            }
+                        }
+                        publishStatus()
+                        delay(500)
+                    } else {
+                        publishStatus()
+                    }
+                    continue
                 }
                 // Stall watchdog (v4.24): poll the shared
                 // state; a progress signature unchanged for
@@ -789,6 +1049,16 @@ object DownloadQueue {
                     }
                 }
                 val terminalState: DownloadState = terminal!!
+                if (DownloadQueueGuard.isGateHeld(terminalState)) {
+                    // v4.34 eject finish: the engine parked
+                    // this job back to held (playlist
+                    // pre-fetch recheck). Not a cancel and
+                    // not a failure — no history row, no
+                    // .part sweep, no auto-retry. The
+                    // finally below frees the engine.
+                    publishStatus()
+                    continue
+                }
                 synchronized(lock) {
                     if (terminalState is DownloadState.Done ||
                         terminalState is DownloadState.Error

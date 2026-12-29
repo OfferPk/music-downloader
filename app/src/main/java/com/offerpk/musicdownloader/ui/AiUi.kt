@@ -60,6 +60,7 @@ import com.offerpk.musicdownloader.ai.AiRecordStore
 import com.offerpk.musicdownloader.ai.AiSongStatus
 import com.offerpk.musicdownloader.ai.AiSongsPolicy
 import com.offerpk.musicdownloader.ai.AiSongsStore
+import com.offerpk.musicdownloader.ai.AiTombstone
 import com.offerpk.musicdownloader.ai.AiVault
 import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import com.offerpk.musicdownloader.ai.GeminiKeyStatus
@@ -77,7 +78,9 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.download.PodcastEpisode
 import com.offerpk.musicdownloader.download.PodcastSubscription
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Pure status -> reason mapping (v3.91): exact
@@ -1170,6 +1173,19 @@ fun AiDownloadsSection(
         mutableStateOf<Set<String>>(emptySet())
     }
     var tombstoneClearConfirm by remember { mutableStateOf(false) }
+    // Single unblock (v4.34): the exact row tapped, one
+    // in-flight write at a time, and an honest status —
+    // success only after the multi-store WriteResult.
+    var tombstoneUnblockItem by remember(section) {
+        mutableStateOf<AiTombstone?>(null)
+    }
+    var tombstoneBusy by remember { mutableStateOf(false) }
+    var tombstoneStatusRes by remember(section) {
+        mutableStateOf<Int?>(null)
+    }
+    var tombstoneErrorRes by remember(section) {
+        mutableStateOf<Int?>(null)
+    }
     var indexDeleteItem by remember {
         mutableStateOf<AiIndexEntry?>(null)
     }
@@ -1731,6 +1747,13 @@ fun AiDownloadsSection(
             // Muted sources are untouched either way.
             val tombstoneCounts = AiGeminiIdeasPolicy
                 .tombstoneCounts(ideasState.tombstones, section)
+            // Outside the blocking check: after the last
+            // unblock the list is gone, but the honest
+            // "may choose again" status must still show.
+            LiveStatusText(
+                text = tombstoneStatusRes
+                    ?.let { stringResource(it) }.orEmpty(),
+            )
             if (tombstoneCounts.blocking > 0) {
                 Text(
                     text = localizedCategoryLabel(section) + ": " +
@@ -1753,9 +1776,144 @@ fun AiDownloadsSection(
                             .onSurfaceVariant,
                     )
                 }
+                // Single unblock list (v4.34): scoped +
+                // legacy rows blocking this section, newest
+                // first, capped. Keys show exactly as
+                // stored; the noise/symbol buckets get a
+                // plain label, never the raw bucket key.
+                Text(
+                    text = stringResource(
+                        R.string.ai_tombstone_list_title,
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
+                val visibleTombstones = AiGeminiIdeasPolicy
+                    .visibleTombstones(
+                        ideasState.tombstones, section,
+                    )
+                if (visibleTombstones.size <
+                    tombstoneCounts.blocking
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.ai_tombstone_list_showing,
+                            visibleTombstones.size,
+                            tombstoneCounts.blocking,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                visibleTombstones.forEach { stone ->
+                    val titleText = when (
+                        AiGeminiIdeasPolicy
+                            .tombstoneLabelKind(stone)
+                    ) {
+                        AiGeminiIdeasPolicy
+                            .TombstoneLabelKind.NOISE_ONLY ->
+                            stringResource(
+                                R.string
+                                    .ai_tombstone_noise_label,
+                            )
+                        AiGeminiIdeasPolicy
+                            .TombstoneLabelKind.SYMBOL_ONLY ->
+                            stringResource(
+                                R.string
+                                    .ai_tombstone_symbol_label,
+                            )
+                        AiGeminiIdeasPolicy
+                            .TombstoneLabelKind.KEY ->
+                            stone.titleKey
+                    }
+                    val artistText = stone.artistKey.ifBlank {
+                        stringResource(
+                            R.string.library_unknown_artist,
+                        )
+                    }
+                    val durationText = if (stone.durationSec > 0L) {
+                        "%d:%02d".format(
+                            stone.durationSec / 60,
+                            stone.durationSec % 60,
+                        )
+                    } else {
+                        stringResource(
+                            R.string
+                                .ai_tombstone_duration_unknown,
+                        )
+                    }
+                    val badgeText = stone.category?.let {
+                        localizedCategoryLabel(it)
+                    } ?: stringResource(
+                        R.string.ai_tombstone_badge_legacy,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment =
+                        Alignment.CenterVertically,
+                        horizontalArrangement =
+                        Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = titleText,
+                                style = MaterialTheme.typography
+                                    .bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string
+                                        .ai_tombstone_row_meta,
+                                    artistText,
+                                    durationText,
+                                    badgeText,
+                                ),
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        val unblockLabel = stringResource(
+                            R.string.ai_tombstone_unblock_for,
+                            titleText,
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                tombstoneErrorRes = null
+                                tombstoneStatusRes = null
+                                tombstoneUnblockItem = stone
+                            },
+                            enabled = !tombstoneBusy,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription =
+                                        unblockLabel
+                                },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.ai_tombstone_unblock,
+                                ),
+                            )
+                        }
+                    }
+                }
                 if (tombstoneCounts.scoped > 0) {
                     OutlinedButton(
-                        onClick = { tombstoneClearConfirm = true },
+                        onClick = {
+                            tombstoneErrorRes = null
+                            tombstoneStatusRes = null
+                            tombstoneClearConfirm = true
+                        },
+                        enabled = !tombstoneBusy,
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(
                             stringResource(
@@ -1767,7 +1925,10 @@ fun AiDownloadsSection(
                 if (tombstoneClearConfirm) {
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = {
-                            tombstoneClearConfirm = false
+                            if (!tombstoneBusy) {
+                                tombstoneClearConfirm = false
+                                tombstoneErrorRes = null
+                            }
                         },
                         title = {
                             Text(
@@ -1778,33 +1939,84 @@ fun AiDownloadsSection(
                             )
                         },
                         text = {
-                            Text(
-                                stringResource(
-                                    R.string
-                                        .ai_tombstone_clear_desc,
-                                    tombstoneCounts.scoped,
-                                ),
-                            )
+                            Column(
+                                verticalArrangement =
+                                Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .ai_tombstone_clear_desc,
+                                        tombstoneCounts.scoped,
+                                    ),
+                                )
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .ai_tombstone_muted_note,
+                                    ),
+                                )
+                                tombstoneErrorRes?.let { errorRes ->
+                                    Text(
+                                        text = stringResource(
+                                            errorRes,
+                                        ),
+                                        color = MaterialTheme
+                                            .colorScheme.error,
+                                    )
+                                }
+                            }
                         },
                         confirmButton = {
                             Button(
                                 onClick = {
-                                    val store =
-                                        AiGeminiIdeasStore(context)
-                                    val state = store.load()
-                                    store.save(
-                                        state.copy(
-                                            tombstones =
-                                            AiGeminiIdeasPolicy
-                                                .clearScopedTombstones(
-                                                    state.tombstones,
-                                                    section,
-                                                ),
-                                        ),
-                                    )
-                                    tombstoneClearConfirm = false
-                                    refresh++
+                                    if (tombstoneBusy) {
+                                        return@Button
+                                    }
+                                    tombstoneBusy = true
+                                    scope.launch {
+                                        // Multi-store clear
+                                        // (v4.34): Index
+                                        // deleted keys and
+                                        // scoped tombstones,
+                                        // result checked
+                                        // before any success
+                                        // is claimed.
+                                        val (result, keys) =
+                                            withContext(
+                                                Dispatchers.IO,
+                                            ) {
+                                                val store =
+                                                    AiIndexStore(
+                                                        context,
+                                                    )
+                                                val cleared = store
+                                                    .clearScopedTombstones(
+                                                        section,
+                                                    )
+                                                cleared to
+                                                    store
+                                                        .deletedKeys()
+                                            }
+                                        tombstoneBusy = false
+                                        indexDeleted = keys
+                                        refresh++
+                                        if (result.ok) {
+                                            tombstoneClearConfirm =
+                                                false
+                                            tombstoneErrorRes =
+                                                null
+                                            tombstoneStatusRes =
+                                                R.string
+                                                    .ai_tombstone_clear_done
+                                        } else {
+                                            tombstoneErrorRes =
+                                                R.string
+                                                    .ai_tombstone_clear_failed
+                                        }
+                                    }
                                 },
+                                enabled = !tombstoneBusy,
                             ) {
                                 Text(
                                     stringResource(
@@ -1817,7 +2029,142 @@ fun AiDownloadsSection(
                             OutlinedButton(
                                 onClick = {
                                     tombstoneClearConfirm = false
+                                    tombstoneErrorRes = null
                                 },
+                                enabled = !tombstoneBusy,
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.ai_cleanup_cancel,
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
+                // Single unblock confirm (v4.34). Wording
+                // stays honest: AI may choose the song
+                // again — no guarantee, nothing downloads
+                // now, and a muted source can still stop
+                // it. A legacy row says plainly that
+                // allowing it applies in all categories.
+                tombstoneUnblockItem?.let { stone ->
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = {
+                            if (!tombstoneBusy) {
+                                tombstoneUnblockItem = null
+                                tombstoneErrorRes = null
+                            }
+                        },
+                        title = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .ai_tombstone_unblock_title,
+                                ),
+                            )
+                        },
+                        text = {
+                            Column(
+                                verticalArrangement =
+                                Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    if (stone.category == null) {
+                                        stringResource(
+                                            R.string
+                                                .ai_tombstone_unblock_legacy_desc,
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string
+                                                .ai_tombstone_unblock_desc,
+                                            localizedCategoryLabel(
+                                                stone.category
+                                                    ?: section,
+                                            ),
+                                        )
+                                    },
+                                )
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .ai_tombstone_muted_note,
+                                    ),
+                                )
+                                tombstoneErrorRes?.let { errorRes ->
+                                    Text(
+                                        text = stringResource(
+                                            errorRes,
+                                        ),
+                                        color = MaterialTheme
+                                            .colorScheme.error,
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    if (tombstoneBusy) {
+                                        return@Button
+                                    }
+                                    tombstoneBusy = true
+                                    scope.launch {
+                                        val (result, keys) =
+                                            withContext(
+                                                Dispatchers.IO,
+                                            ) {
+                                                val store =
+                                                    AiIndexStore(
+                                                        context,
+                                                    )
+                                                val unblocked =
+                                                    store
+                                                        .unblockTombstone(
+                                                            stone,
+                                                        )
+                                                unblocked to
+                                                    store
+                                                        .deletedKeys()
+                                            }
+                                        tombstoneBusy = false
+                                        indexDeleted = keys
+                                        refresh++
+                                        if (result.ok) {
+                                            tombstoneUnblockItem =
+                                                null
+                                            tombstoneErrorRes =
+                                                null
+                                            tombstoneStatusRes =
+                                                R.string
+                                                    .ai_tombstone_unblock_done
+                                        } else {
+                                            // Still blocked:
+                                            // dialog stays
+                                            // open for retry.
+                                            tombstoneErrorRes =
+                                                R.string
+                                                    .ai_tombstone_unblock_failed
+                                        }
+                                    }
+                                },
+                                enabled = !tombstoneBusy,
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.ai_confirm_yes,
+                                    ),
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            OutlinedButton(
+                                onClick = {
+                                    tombstoneUnblockItem = null
+                                    tombstoneErrorRes = null
+                                },
+                                enabled = !tombstoneBusy,
                             ) {
                                 Text(
                                     stringResource(

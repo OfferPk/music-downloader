@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.activity.compose.BackHandler
@@ -61,6 +63,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
@@ -78,10 +81,12 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.ai.AiSongsStore
@@ -234,6 +239,23 @@ fun LibraryScreen(
     // v4.07: rotation must not reset filter/selection.
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    // v4.34: suggestion chips show only while the search
+    // box holds focus; they never push the list around
+    // when the user is just browsing.
+    var searchFocused by remember { mutableStateOf(false) }
+    var suggestionsVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(searchFocused) {
+        if (searchFocused) {
+            suggestionsVisible = true
+        } else {
+            // A chip tap first moves focus off the field;
+            // hiding in the same frame would cancel the
+            // tap before it lands, so the row leaves a
+            // beat after blur instead.
+            delay(200)
+            suggestionsVisible = false
+        }
+    }
     var sort by rememberSaveable {
         mutableStateOf(initialSort)
     }
@@ -596,8 +618,59 @@ fun LibraryScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, top = 12.dp, end = 16.dp),
+                    .padding(start = 16.dp, top = 12.dp, end = 16.dp)
+                    .onFocusChanged { searchFocused = it.isFocused },
             )
+            // v4.34 suggestions: from this section's base
+            // only (never another section, never the online
+            // recent searches). Focused + empty shows the
+            // strongest artists / title openings; typing
+            // narrows to prefix completions. A tap only
+            // sets the query — nothing plays.
+            if (suggestionsVisible) {
+                val suggestions = remember(base, searchQuery) {
+                    LibrarySearchSuggestions.suggest(base, searchQuery)
+                }
+                if (suggestions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(
+                                start = 16.dp, top = 8.dp, end = 16.dp,
+                            ),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        suggestions.forEach { suggestion ->
+                            val suggestionDescription = stringResource(
+                                R.string.v434_library_search_suggestion,
+                                suggestion,
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { searchQuery = suggestion },
+                                label = {
+                                    Text(
+                                        text = suggestion,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                modifier = Modifier.semantics {
+                                    contentDescription =
+                                        suggestionDescription
+                                },
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // v4.21: debounced result count, polite live region;
@@ -994,12 +1067,13 @@ fun LibraryScreen(
 
         }
 
-        Row(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        // v4.34: the selected filter chip scrolls into
+        // view at 360dp (enum order = chip order).
+        SelectedChipScrollRow(
+            selectedIndex = filter.ordinal,
+            topPadding = 12.dp,
+            bottomPadding = 12.dp,
+        ) { chipModifier ->
             FilterChip(
                 selected = filter == LibraryFilter.ALL,
                 onClick = { filter = LibraryFilter.ALL },
@@ -1009,6 +1083,7 @@ fun LibraryScreen(
                             "${categoryCounts[section.name] ?: 0})",
                     )
                 },
+                modifier = chipModifier(0),
             )
             FilterChip(
                 selected = filter == LibraryFilter.FAVOURITES,
@@ -1019,21 +1094,25 @@ fun LibraryScreen(
                             "${favouriteCounts[section.name] ?: 0})",
                     )
                 },
+                modifier = chipModifier(1),
             )
             FilterChip(
                 selected = filter == LibraryFilter.BROWSE,
                 onClick = { filter = LibraryFilter.BROWSE },
                 label = { Text(stringResource(R.string.library_browse)) },
+                modifier = chipModifier(2),
             )
             FilterChip(
                 selected = filter == LibraryFilter.SMART,
                 onClick = { filter = LibraryFilter.SMART },
                 label = { Text(stringResource(R.string.library_smart)) },
+                modifier = chipModifier(3),
             )
             FilterChip(
                 selected = filter == LibraryFilter.LIBRARIES,
                 onClick = { filter = LibraryFilter.LIBRARIES },
                 label = { Text("${stringResource(R.string.library_my_libraries)} (${libraries.size})") },
+                modifier = chipModifier(4),
             )
             // Default 100 (v3.67): its own segment; opening it
             // lands on Songs because every entry is Songs.
@@ -1052,6 +1131,7 @@ fun LibraryScreen(
                 label = {
                     Text(stringResource(R.string.default100_title))
                 },
+                modifier = chipModifier(5),
             )
         }
 
@@ -1451,9 +1531,15 @@ fun LibraryScreen(
                 val browseGroups = remember(base, browseDimension) {
                     LibraryBrowseLogic.groups(base, browseDimension)
                 }
-                val visibleGroups = remember(browseGroups, debouncedQuery) {
+                val visibleGroups = remember(
+                    browseGroups, base, browseDimension, debouncedQuery,
+                ) {
+                    // v4.34: base songs go in too, so a song
+                    // name keeps its group in the list; the
+                    // card count stays the real group count.
                     val exact = LibraryBrowseLogic.filterGroups(
                         browseGroups, debouncedQuery,
+                        base, browseDimension,
                     )
                     // v4.33 fuzzy fallback for browse search
                     // only: exact/alias found no group, so
@@ -1461,25 +1547,40 @@ fun LibraryScreen(
                     val tokens =
                         LibrarySearchText.tokens(debouncedQuery)
                     if (exact.isEmpty() && tokens.isNotEmpty()) {
+                        // v4.34: the fuzzy chance covers song
+                        // names inside the group too.
+                        val phoneticSongKeys = base
+                            .filter { song ->
+                                LibrarySearchText
+                                    .matchesPhonetic(song, tokens)
+                            }
+                            .map {
+                                LibraryBrowseLogic.keyOf(
+                                    it, browseDimension,
+                                )
+                            }
+                            .toSet()
                         browseGroups.filter { group ->
                             val label = if (group.isUnknown) {
                                 "unknown نامعلوم"
                             } else {
                                 group.label
                             }
-                            LibrarySearchText
-                                .matchesPhoneticText(label, tokens)
+                            group.key in phoneticSongKeys ||
+                                LibrarySearchText
+                                    .matchesPhoneticText(label, tokens)
                         }
                     } else {
                         exact
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                // v4.34: selected dimension chip scrolls
+                // into view at 360dp (enum order = chip order).
+                SelectedChipScrollRow(
+                    selectedIndex = browseDimension.ordinal,
+                    topPadding = 0.dp,
+                    bottomPadding = 12.dp,
+                ) { chipModifier ->
                     FilterChip(
                         selected = browseDimension ==
                             LibraryBrowseDimension.ARTIST,
@@ -1490,6 +1591,7 @@ fun LibraryScreen(
                         label = {
                             Text(stringResource(R.string.browse_artist))
                         },
+                        modifier = chipModifier(0),
                     )
                     FilterChip(
                         selected = browseDimension ==
@@ -1501,6 +1603,7 @@ fun LibraryScreen(
                         label = {
                             Text(stringResource(R.string.browse_album))
                         },
+                        modifier = chipModifier(1),
                     )
                     FilterChip(
                         selected = browseDimension ==
@@ -1512,6 +1615,7 @@ fun LibraryScreen(
                         label = {
                             Text(stringResource(R.string.browse_genre))
                         },
+                        modifier = chipModifier(2),
                     )
                     FilterChip(
                         selected = browseDimension ==
@@ -1524,6 +1628,7 @@ fun LibraryScreen(
                         label = {
                             Text(stringResource(R.string.browse_year))
                         },
+                        modifier = chipModifier(3),
                     )
                 }
                 val groupKey = browseGroupKey
@@ -2210,6 +2315,10 @@ private fun BrowseGroupCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
+            // v4.34: one TalkBack stop for the whole card —
+            // name, count and duration read together, then
+            // the tap action. No inner button to keep apart.
+            .semantics(mergeDescendants = true) {}
             .clickable(role = Role.Button, onClick = onTap),
     ) {
         Row(
@@ -2286,6 +2395,11 @@ private fun LibraryCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
+            // v4.34: one TalkBack stop for name + count +
+            // duration; the Play button below merges its
+            // own descendants, so it stays a separate stop
+            // and is never swallowed by the card.
+            .semantics(mergeDescendants = true) {}
             .clickable(role = Role.Button, onClick = onTap),
     ) {
         Row(
@@ -2327,7 +2441,9 @@ private fun LibraryCard(
             // player — one "play" treatment everywhere.
             FilledIconButton(
                 onClick = onPlay,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics(mergeDescendants = true) {},
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -2640,6 +2756,7 @@ private fun SmartCollectionsSection(
             publicCopyRunning = publicCopyRunning,
             onCustomArtwork = onCustomArtwork,
             onEditMetadata = onEditMetadata,
+            onGoToArtist = onGoToArtist,
         )
         items(
             collections,
@@ -2903,37 +3020,151 @@ private fun SmartCollectionCard(
 }
 
 
+/**
+ * Scroll offset that brings the selected chip fully into
+ * view (v4.34), in logical content coordinates (0 = the
+ * row's start in either layout direction, so Urdu RTL
+ * behaves the same). A chip already fully visible with
+ * [edgePaddingPx] to spare keeps the current offset — the
+ * row never yanks itself around under the user's finger.
+ * A chip wider than the viewport aligns its start.
+ */
+internal fun selectedChipScrollOffset(
+    chipStartPx: Int,
+    chipEndPx: Int,
+    viewportWidthPx: Int,
+    currentScrollPx: Int,
+    maxScrollPx: Int,
+    edgePaddingPx: Int,
+): Int {
+    val max = maxScrollPx.coerceAtLeast(0)
+    val current = currentScrollPx.coerceIn(0, max)
+    if (viewportWidthPx <= 0 || chipEndPx <= chipStartPx) {
+        return current
+    }
+    val edge = edgePaddingPx.coerceIn(0, viewportWidthPx / 4)
+    val visibleStart = current + edge
+    val visibleEnd = current + viewportWidthPx - edge
+    val target = when {
+        chipEndPx - chipStartPx > viewportWidthPx - 2 * edge ->
+            chipStartPx - edge
+        chipStartPx < visibleStart -> chipStartPx - edge
+        chipEndPx > visibleEnd ->
+            chipEndPx - viewportWidthPx + edge
+        else -> current
+    }
+    return target.coerceIn(0, max)
+}
+
+/**
+ * One horizontally scrolling chip row whose selected chip
+ * scrolls itself into view (v4.34) — at 360dp the later
+ * sort / filter / browse-dimension chips used to sit
+ * off-screen with no sign the selection was out there.
+ * [content] receives a modifier factory; each chip passes
+ * its own index so its width can be measured. The row
+ * scrolls only when the selection changes (or first
+ * appears), never while the user scrolls it by hand.
+ */
+@Composable
+private fun SelectedChipScrollRow(
+    selectedIndex: Int,
+    topPadding: Dp,
+    bottomPadding: Dp,
+    content: @Composable ((Int) -> Modifier) -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+    val chipWidths = remember { mutableStateMapOf<Int, Int>() }
+    val density = LocalDensity.current
+    val startPaddingPx = with(density) { 16.dp.roundToPx() }
+    val spacingPx = with(density) { 8.dp.roundToPx() }
+    val selectedStartPx: Int? =
+        if ((0..selectedIndex).all { chipWidths.containsKey(it) }) {
+            startPaddingPx + (0 until selectedIndex).sumOf {
+                (chipWidths[it] ?: 0) + spacingPx
+            }
+        } else {
+            null
+        }
+    val selectedEndPx = selectedStartPx?.plus(
+        chipWidths[selectedIndex] ?: 0,
+    )
+    var handledIndex by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(
+        selectedIndex, selectedStartPx, selectedEndPx,
+        viewportWidthPx,
+    ) {
+        val start = selectedStartPx
+        val end = selectedEndPx
+        if (start != null && end != null &&
+            viewportWidthPx > 0 &&
+            handledIndex != selectedIndex &&
+            scrollState.maxValue != Int.MAX_VALUE
+        ) {
+            val target = selectedChipScrollOffset(
+                chipStartPx = start,
+                chipEndPx = end,
+                viewportWidthPx = viewportWidthPx,
+                currentScrollPx = scrollState.value,
+                maxScrollPx = scrollState.maxValue,
+                edgePaddingPx = startPaddingPx,
+            )
+            if (target != scrollState.value) {
+                scrollState.animateScrollTo(target)
+            }
+            handledIndex = selectedIndex
+        }
+    }
+    Row(
+        modifier = Modifier
+            .onSizeChanged { viewportWidthPx = it.width }
+            .horizontalScroll(scrollState)
+            .padding(
+                start = 16.dp, end = 16.dp,
+                top = topPadding, bottom = bottomPadding,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        content { index ->
+            Modifier.onSizeChanged { chipWidths[index] = it.width }
+        }
+    }
+}
+
 /** Sort chips (v4.32): one row, scrolls at 360dp. */
 @Composable
 private fun LibrarySortChips(
     sort: LibrarySort,
     onSort: (LibrarySort) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .horizontalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        listOf(
-            LibrarySort.NEWEST to R.string.library_sort_newest,
-            LibrarySort.TITLE to R.string.library_sort_title,
-            LibrarySort.ARTIST to R.string.library_sort_artist,
-            LibrarySort.MOST_PLAYED to
-                R.string.library_sort_most_played,
-            LibrarySort.RECENTLY_PLAYED to
-                R.string.library_sort_recently_played,
-            LibrarySort.DURATION to
-                R.string.library_sort_duration,
-            LibrarySort.OLDEST to
-                R.string.library_sort_oldest,
-            LibrarySort.LONGEST to
-                R.string.library_sort_longest,
-        ).forEach { (choice, labelRes) ->
+    val choices = listOf(
+        LibrarySort.NEWEST to R.string.library_sort_newest,
+        LibrarySort.TITLE to R.string.library_sort_title,
+        LibrarySort.ARTIST to R.string.library_sort_artist,
+        LibrarySort.MOST_PLAYED to
+            R.string.library_sort_most_played,
+        LibrarySort.RECENTLY_PLAYED to
+            R.string.library_sort_recently_played,
+        LibrarySort.DURATION to
+            R.string.library_sort_duration,
+        LibrarySort.OLDEST to
+            R.string.library_sort_oldest,
+        LibrarySort.LONGEST to
+            R.string.library_sort_longest,
+    )
+    SelectedChipScrollRow(
+        selectedIndex = choices.indexOfFirst { it.first == sort }
+            .coerceAtLeast(0),
+        topPadding = 0.dp,
+        bottomPadding = 12.dp,
+    ) { chipModifier ->
+        choices.forEachIndexed { index, (choice, labelRes) ->
             FilterChip(
                 selected = sort == choice,
                 onClick = { onSort(choice) },
                 label = { Text(stringResource(labelRes)) },
+                modifier = chipModifier(index),
             )
         }
     }

@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +68,12 @@ import com.offerpk.musicdownloader.data.RestoreUndoJournal
 import com.offerpk.musicdownloader.data.EncryptedBackupError
 import com.offerpk.musicdownloader.data.EncryptedBackupException
 import com.offerpk.musicdownloader.data.EncryptedBackupFormat
+import com.offerpk.musicdownloader.ai.AiGeminiIdeasPolicy
+import com.offerpk.musicdownloader.ai.AiGeminiIdeasStore
+import com.offerpk.musicdownloader.data.BackupMissingDownloadOutcomes
+import com.offerpk.musicdownloader.data.BackupMissingDownloadPlan
+import com.offerpk.musicdownloader.data.BackupMissingDownloadPlanner
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ImportResult
 import com.offerpk.musicdownloader.data.JournalSnapshotRecovery
 import com.offerpk.musicdownloader.data.SettingsStore
@@ -87,6 +94,24 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.withContext
+
+/**
+ * Missing-songs download offer callback (v4.34), provided
+ * by MainActivity: it owns the download engine and the
+ * pending AI-tag marks, this section owns the dialogs.
+ * A CompositionLocal carries it past DownloadScreen
+ * without widening that screen's parameter list. Null
+ * (no provider) hides the offer entirely — the summary
+ * then only reports the missing count, as before.
+ * The handler runs off the UI thread and must hand each
+ * item to the engine in its own category with no gate
+ * override; the returned outcomes are counted truthfully.
+ */
+val LocalBackupMissingDownload =
+    compositionLocalOf<
+        ((BackupMissingDownloadPlan) ->
+            BackupMissingDownloadOutcomes)?,
+        > { null }
 
 /**
  * Smart network controls + playlist backup/restore (SAF, no extra
@@ -188,6 +213,28 @@ fun NetworkBackupSection(
     }
     var summaryUndoJournal by remember {
         mutableStateOf<RestoreUndoJournal?>(null)
+    }
+    // Missing-songs download offer (v4.34): the plan is
+    // bound to the exact summary text it was computed
+    // for, so an error/undo summary can never inherit a
+    // stale offer. Computed off-thread after import
+    // (tombstone store read); the button appears only
+    // when the plan lands and still matches.
+    val missingDownloadHandler =
+        LocalBackupMissingDownload.current
+    var summaryMissingPlan by remember {
+        mutableStateOf<
+            Pair<String, BackupMissingDownloadPlan>?,
+            >(null)
+    }
+    var showMissingConfirm by remember {
+        mutableStateOf(false)
+    }
+    var missingDownloadBusy by remember {
+        mutableStateOf(false)
+    }
+    var missingOutcome by remember {
+        mutableStateOf<BackupMissingDownloadOutcomes?>(null)
     }
     // Decode-valid only (v3.85): Undo is offered when the
     // journal file actually decodes, not when a string is
@@ -347,7 +394,8 @@ fun NetworkBackupSection(
         // refresh the switches above and the download queue.
         refreshSettingsUi()
         summaryUndoJournal = result.undoJournal
-        summary = listOf(
+        summaryMissingPlan = null
+        val summaryText = listOf(
             context.getString(
                 R.string.backup_summary_playlists,
                 result.librariesCreated,
@@ -401,6 +449,41 @@ fun NetworkBackupSection(
                 ""
             },
         ).joinToString("\n")
+        summary = summaryText
+        // v4.34 offer plan: eligibility is pure, the
+        // tombstone read is not. Category-scoped check
+        // against this phone's AI tombstones — a song
+        // removed here as an AI song is excluded from
+        // the bulk offer and counted, never silently
+        // brought back. Manual links stay untouched.
+        val missing = result.missingSongs
+        if (missing.isNotEmpty() &&
+            missingDownloadHandler != null
+        ) {
+            scope.launch {
+                val plan = withContext(Dispatchers.IO) {
+                    val tombstones = runCatching {
+                        AiGeminiIdeasStore(
+                            context.applicationContext,
+                        ).load().tombstones
+                    }.getOrDefault(emptyList())
+                    BackupMissingDownloadPlanner.plan(
+                        missing,
+                    ) { song, category ->
+                        AiGeminiIdeasPolicy.isTombstoned(
+                            song.title,
+                            song.uploader,
+                            song.durationSec,
+                            tombstones,
+                            category,
+                        )
+                    }
+                }
+                if (summary == summaryText) {
+                    summaryMissingPlan = summaryText to plan
+                }
+            }
+        }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -1874,27 +1957,75 @@ fun NetworkBackupSection(
 
     summary?.let { text ->
         ResponsiveAlertDialog(
-            onDismissRequest = { summary = null },
+            onDismissRequest = {
+                summary = null
+                summaryMissingPlan = null
+            },
             title = { Text(stringResource(R.string.backup_restore_summary)) },
             text = {
-                Text(
-                    text,
-                    modifier = Modifier.semantics {
-                        liveRegion = LiveRegionMode.Polite
-                    },
-                )
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text,
+                        modifier = Modifier.semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    )
+                    // v4.34 opt-in offer: only for the
+                    // summary this plan was computed from,
+                    // only when something is honestly
+                    // downloadable. Exclusions are said
+                    // here too when nothing can be offered,
+                    // so a missing count with no button is
+                    // never a silent dead end.
+                    val plan = summaryMissingPlan
+                        ?.takeIf { it.first == text }
+                        ?.second
+                    if (plan != null && plan.total > 0) {
+                        Button(
+                            enabled = !missingDownloadBusy,
+                            onClick = {
+                                showMissingConfirm = true
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .backup_missing_download_offer,
+                                    plan.total,
+                                ),
+                            )
+                        }
+                    } else if (plan != null &&
+                        plan.excludedCount > 0
+                    ) {
+                        MissingExclusionLines(plan)
+                    }
+                }
             },
             confirmButton = {
-                TextButton(onClick = { summary = null }) { Text(stringResource(R.string.update_ok)) }
+                TextButton(
+                    onClick = {
+                        summary = null
+                        summaryMissingPlan = null
+                    },
+                ) { Text(stringResource(R.string.update_ok)) }
             },
             dismissButton = {
                 val journal = summaryUndoJournal
                 if (journal != null && backupManager != null) {
                     TextButton(
+                        // v4.34: no undo mid-batch while the
+                        // missing downloads are being handed
+                        // to the engine.
+                        enabled = !missingDownloadBusy,
                         onClick = {
                             val manager = backupManager
                             summary = null
                             summaryUndoJournal = null
+                            summaryMissingPlan = null
                             scope.launch {
                                 try {
                                     val result =
@@ -1916,6 +2047,211 @@ fun NetworkBackupSection(
                             }
                         },
                     ) { Text(stringResource(R.string.backup_undo)) }
+                }
+            },
+        )
+    }
+
+    // Missing-download confirm (v4.34): exact count,
+    // per-section counts, every exclusion said plainly,
+    // and the honest limits before anything is queued.
+    // Nothing downloads from the summary button alone.
+    val confirmPlan = if (showMissingConfirm) {
+        summaryMissingPlan?.second
+    } else {
+        null
+    }
+    confirmPlan?.let { plan ->
+        ResponsiveAlertDialog(
+            onDismissRequest = { showMissingConfirm = false },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.backup_missing_download_title,
+                    ),
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string
+                                .backup_missing_download_count,
+                            plan.total,
+                        ),
+                    )
+                    ContentCategory.entries.forEach { category ->
+                        val count = plan.countFor(category)
+                        if (count > 0) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .backup_missing_download_category,
+                                    stringResource(
+                                        category.labelRes,
+                                    ),
+                                    count,
+                                ),
+                            )
+                        }
+                    }
+                    MissingExclusionLines(plan)
+                    if (plan.aiTagCount > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_missing_download_ai_tag,
+                                plan.aiTagCount,
+                            ),
+                        )
+                    }
+                    Text(
+                        stringResource(
+                            R.string
+                                .backup_missing_download_truth,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = missingDownloadHandler != null &&
+                        !missingDownloadBusy,
+                    onClick = {
+                        val handler = missingDownloadHandler
+                            ?: return@TextButton
+                        // One tap, one batch: busy guards
+                        // the double-tap, and the offer is
+                        // spent once confirmed.
+                        missingDownloadBusy = true
+                        showMissingConfirm = false
+                        scope.launch {
+                            try {
+                                val outcomes = withContext(
+                                    Dispatchers.Default,
+                                ) {
+                                    handler(plan)
+                                }
+                                summary = null
+                                summaryMissingPlan = null
+                                missingOutcome = outcomes
+                            } catch (e: Exception) {
+                                summaryMissingPlan = null
+                                summary = context.getString(
+                                    R.string
+                                        .backup_failed_plain,
+                                )
+                            } finally {
+                                missingDownloadBusy = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string
+                                .backup_missing_download_start,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !missingDownloadBusy,
+                    onClick = { showMissingConfirm = false },
+                ) {
+                    Text(stringResource(R.string.update_cancel))
+                }
+            },
+        )
+    }
+
+    // Missing-download outcome (v4.34): queued / held /
+    // already / not-started, exactly as the engine
+    // answered. Held by a gate is said as held, never
+    // folded into "queued".
+    missingOutcome?.let { outcomes ->
+        ResponsiveAlertDialog(
+            onDismissRequest = { missingOutcome = null },
+            title = {
+                Text(
+                    stringResource(
+                        R.string
+                            .backup_missing_download_outcome_title,
+                    ),
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                ) {
+                    if (outcomes.queued > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_missing_download_outcome_queued,
+                                outcomes.queued,
+                            ),
+                        )
+                    }
+                    if (outcomes.held > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_missing_download_outcome_held,
+                                outcomes.held,
+                            ),
+                        )
+                    }
+                    if (outcomes.already > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_missing_download_outcome_already,
+                                outcomes.already,
+                            ),
+                        )
+                    }
+                    if (outcomes.notStarted > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_missing_download_outcome_not_started,
+                                outcomes.notStarted,
+                            ),
+                        )
+                    }
+                    Text(
+                        stringResource(
+                            R.string
+                                .backup_missing_download_reimport_note,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { missingOutcome = null },
+                ) {
+                    Text(stringResource(R.string.update_ok))
                 }
             },
         )
@@ -2223,6 +2559,44 @@ fun NetworkBackupSection(
  * -1h, -15m, the time, +15m, +1h. Wraps past midnight, matching
  * [DownloadScheduler.sanitizeMinute].
  */
+/**
+ * The three honest exclusion lines of the missing-
+ * download offer (v4.34), shared by the summary (when
+ * nothing can be offered) and the confirm dialog.
+ * Only non-zero buckets speak.
+ */
+@Composable
+private fun MissingExclusionLines(
+    plan: BackupMissingDownloadPlan,
+) {
+    if (plan.notDownloadableCount > 0) {
+        Text(
+            stringResource(
+                R.string
+                    .backup_missing_download_not_downloadable,
+                plan.notDownloadableCount,
+            ),
+        )
+    }
+    if (plan.tombstonedCount > 0) {
+        Text(
+            stringResource(
+                R.string.backup_missing_download_tombstoned,
+                plan.tombstonedCount,
+            ),
+        )
+    }
+    if (plan.unknownCategoryCount > 0) {
+        Text(
+            stringResource(
+                R.string
+                    .backup_missing_download_unknown_category,
+                plan.unknownCategoryCount,
+            ),
+        )
+    }
+}
+
 /**
  * v4.33: backup failures show localized text chosen by
  * the typed [BackupErrorCode], never the raw English

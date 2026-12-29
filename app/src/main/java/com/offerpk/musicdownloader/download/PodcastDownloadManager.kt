@@ -96,6 +96,46 @@ object PodcastDownloadManager {
      */
     val status: StateFlow<PodcastForegroundStatus?> = _status.asStateFlow()
 
+    private val _storageBanner =
+        MutableStateFlow<PodcastStorageBanner?>(null)
+
+    /**
+     * Low-storage auto-download banner (v4.34): non-null
+     * only while auto work is actually halted below
+     * 500 MiB free, with the measured free MB and the
+     * halted auto count. UI wiring (PodcastScreen /
+     * DownloadsQueueScreen) collects this and shows
+     * the banner while it is non-null.
+     */
+    val storageBanner: StateFlow<PodcastStorageBanner?> =
+        _storageBanner.asStateFlow()
+
+    /**
+     * Last measured podcast-folder free bytes; -1 =
+     * unknown (never halts). Measured on queue/start/
+     * refresh, read from cache by [publishStatus] so
+     * progress ticks never touch the file system.
+     */
+    @Volatile
+    private var cachedFreeBytes: Long = -1L
+
+    /** Measure free space now and refresh banner/FGS. */
+    fun refreshStorageFreeBytes(): Long {
+        val eng = engine
+        val ctx = appContext
+        cachedFreeBytes = if (eng != null && ctx != null) {
+            SaveFolderPolicy.freeBytesIn(ctx, eng.podcastDir)
+        } else {
+            -1L
+        }
+        publishStatus()
+        return cachedFreeBytes
+    }
+
+    /** True while auto-download is storage-halted now. */
+    fun autoStorageHalted(): Boolean =
+        LowStoragePolicy.haltAuto(refreshStorageFreeBytes())
+
     /**
      * Load episodes, re-queue whatever a process death interrupted,
      * and start the queue once the engine is ready. Idempotent:
@@ -117,6 +157,10 @@ object PodcastDownloadManager {
         // Persist the restart re-queue at once, so a second kill
         // before the engine is ready still restores the same queue.
         saveEpisodes(restored)
+        // v4.34: first storage reading, so a restored
+        // auto queue under 500 MiB free halts (and the
+        // banner/FGS truth lands) from process start.
+        refreshStorageFreeBytes()
         publishStatus()
         scope.launch {
             downloadEngine.engineReady.collect { ready ->
@@ -166,6 +210,12 @@ object PodcastDownloadManager {
 
     private fun publishStatus() {
         val eng = engine
+        val storageHaltAuto =
+            LowStoragePolicy.haltAuto(cachedFreeBytes)
+        _storageBanner.value =
+            PodcastStorageBannerPolicy.banner(
+                _episodes.value, cachedFreeBytes,
+            )
         _status.value = PodcastForegroundPolicy.from(
             _episodes.value,
             wifiBlocked = eng?.wifiOnlyBlocked() ?: false,
@@ -175,6 +225,9 @@ object PodcastDownloadManager {
                 ScheduleKind.PODCAST,
             )?.decision == ScheduleDecision.WAIT,
             metered = eng?.isMetered() ?: false,
+            // v4.34: storage-held auto work alone keeps
+            // no foreground service.
+            storageHaltAuto = storageHaltAuto,
         )
     }
 
@@ -346,6 +399,21 @@ object PodcastDownloadManager {
         autoQueued: Boolean = false,
     ) {
         val eng = engine ?: return
+        // v4.34 storage halt: subscription auto-queueing
+        // and cap-held promotion both arrive here with
+        // autoQueued = true. Below 500 MiB free the
+        // episode is NOT queued; it parks cap-held so
+        // promotion retries when space returns, the
+        // banner shows the real reason, and a manual
+        // episode behind it still starts. A manual tap
+        // (autoQueued = false) never halts here and
+        // clears the auto flag in the planner.
+        if (autoQueued && autoStorageHalted()) {
+            markCapHeld(setOf(id))
+            publishStatus()
+            startNextEpisodeDownload()
+            return
+        }
         // Data saver: WARN toasts and starts; PAUSE waits as
         // WAITING_BUDGET until unmetered Wi-Fi releases it.
         // Scheduler (v2.74): outside the window / quiet hours /
@@ -395,6 +463,10 @@ object PodcastDownloadManager {
 
     /** Re-check Wi-Fi gating and start the next queued episode. */
     fun refreshEpisodeQueue() {
+        // v4.34: fresh storage reading on every wake, so
+        // freed space releases the auto halt (and a
+        // filling phone raises it) without a restart.
+        refreshStorageFreeBytes()
         publishStatus()
         startNextEpisodeDownload()
     }
@@ -449,6 +521,10 @@ object PodcastDownloadManager {
                 BudgetDecision.PAUSE,
             scheduleBlocked = scheduleBlocked,
             onlyId = manualOverrideId,
+            // v4.34: measured at start time; only auto
+            // episodes stop, manual behind them runs,
+            // and a running episode is never killed.
+            storageHaltAuto = autoStorageHalted(),
         )
         if (next == null) {
             publishStatus()

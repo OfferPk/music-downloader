@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.data
 
+import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -705,6 +706,248 @@ data class ImportResult(
      */
     val undoJournal: RestoreUndoJournal? = null,
 )
+
+/**
+ * One missing backup song the user may opt to download
+ * (v4.34): a clean YouTube id plus the exact section the
+ * backup recorded, so the download lands in its own
+ * Songs/Naat/Qawwali section and never mixes. [isAiDownload]
+ * carries the backup's durable AI tag for the pending-mark
+ * store; it is restored only when this exact
+ * (videoId, category) pair lands.
+ */
+data class BackupMissingDownloadItem(
+    val videoId: String,
+    val category: ContentCategory,
+    val title: String,
+    val uploader: String,
+    val durationSec: Long,
+    val isAiDownload: Boolean,
+) {
+    /** The only link a backup can honestly rebuild. */
+    val watchUrl: String
+        get() = "https://www.youtube.com/watch?v=$videoId"
+}
+
+/**
+ * The whole opt-in offer, counted truthfully (v4.34):
+ * [items] may be downloaded; every other unique missing
+ * row is counted in exactly one exclusion bucket, so
+ * items + buckets always add up to the unique missing
+ * count the summary reported. Nothing is guessed.
+ */
+data class BackupMissingDownloadPlan(
+    val items: List<BackupMissingDownloadItem>,
+    /**
+     * Rows a backup cannot download: Instagram ("ig-"),
+     * web ("web-"), Facebook ("fb-") and TikTok numeric
+     * ids carry no YouTube link in the backup, and no
+     * other id shape is trusted either.
+     */
+    val notDownloadableCount: Int,
+    /**
+     * Rows left out because this phone tombstoned that
+     * AI song in that section: a bulk offer must never
+     * bring back what the user removed here. A manual
+     * link stays the user's own decision.
+     */
+    val tombstonedCount: Int,
+    /**
+     * Rows whose backup records no section (pre-category
+     * backup): downloading would mean guessing
+     * Songs/Naat/Qawwali, so they are left out and said.
+     */
+    val unknownCategoryCount: Int,
+) {
+    val total: Int get() = items.size
+
+    /** Exact per-section count for the confirm dialog. */
+    fun countFor(category: ContentCategory): Int =
+        items.count { it.category == category }
+
+    /** Offered rows whose AI tag must survive the landing. */
+    val aiTagCount: Int get() = items.count { it.isAiDownload }
+
+    val excludedCount: Int
+        get() = notDownloadableCount + tombstonedCount +
+            unknownCategoryCount
+}
+
+/**
+ * Pure eligibility planner for the missing-songs download
+ * offer (v4.34). No IO, no engine, no guessing:
+ *  - only a clean 11-character YouTube videoId is
+ *    downloadable; "ig-"/"web-"/"fb-" prefixed ids and
+ *    all-numeric (TikTok) ids are counted, never
+ *    reinterpreted as a YouTube id;
+ *  - the section must be recorded in the backup
+ *    (strict parse, unknown never reads as Songs);
+ *  - a row this phone tombstoned in that section is
+ *    excluded via the caller's category-scoped check;
+ *  - duplicate (videoId, category) rows collapse into
+ *    one item (the AI tag merges upward), while the
+ *    same videoId in two sections stays two items —
+ *    the pair is the identity, as everywhere else.
+ */
+object BackupMissingDownloadPlanner {
+
+    private val CLEAN_ID = Regex("[A-Za-z0-9_-]{11}")
+
+    /** Prefixes other platforms stamp on library ids. */
+    private val FOREIGN_PREFIXES = listOf(
+        "ig-", "web-", "fb-", "tiktok",
+    )
+
+    /**
+     * True only for an id that can honestly rebuild a
+     * YouTube watch link. An 11-character "ig-…" id
+     * passes the charset alone, so the foreign prefixes
+     * and the all-numeric TikTok shape are refused
+     * explicitly, before the charset is trusted.
+     */
+    fun isCleanYouTubeVideoId(videoId: String): Boolean {
+        val id = videoId.trim()
+        if (id.length != 11) return false
+        val lower = id.lowercase()
+        if (FOREIGN_PREFIXES.any { lower.startsWith(it) }) {
+            return false
+        }
+        if (id.all { it.isDigit() }) return false
+        return CLEAN_ID.matches(id)
+    }
+
+    fun plan(
+        missing: List<BackupSong>,
+        isTombstoned: (BackupSong, ContentCategory) -> Boolean =
+            { _, _ -> false },
+    ): BackupMissingDownloadPlan {
+        // Collapse duplicate rows first so every bucket
+        // counts unique songs, matching the summary.
+        val unique = linkedMapOf<String, BackupSong>()
+        for (song in missing) {
+            val key = backupSongKey(
+                song.category ?: "", song.videoId.trim(),
+            )
+            val prior = unique[key]
+            unique[key] = if (prior == null) {
+                song
+            } else {
+                prior.copy(
+                    title = prior.title.ifBlank { song.title },
+                    uploader = prior.uploader
+                        .ifBlank { song.uploader },
+                    durationSec = if (prior.durationSec > 0L) {
+                        prior.durationSec
+                    } else {
+                        song.durationSec
+                    },
+                    isAiDownload = prior.isAiDownload ||
+                        song.isAiDownload,
+                )
+            }
+        }
+        val items = mutableListOf<BackupMissingDownloadItem>()
+        var notDownloadable = 0
+        var tombstoned = 0
+        var unknownCategory = 0
+        for (song in unique.values) {
+            val videoId = song.videoId.trim()
+            if (!isCleanYouTubeVideoId(videoId)) {
+                notDownloadable++
+                continue
+            }
+            val category = ContentCategory
+                .parseStrict(song.category)
+            if (category == null) {
+                unknownCategory++
+                continue
+            }
+            if (isTombstoned(song, category)) {
+                tombstoned++
+                continue
+            }
+            items += BackupMissingDownloadItem(
+                videoId = videoId,
+                category = category,
+                title = song.title,
+                uploader = song.uploader,
+                durationSec = song.durationSec,
+                isAiDownload = song.isAiDownload,
+            )
+        }
+        return BackupMissingDownloadPlan(
+            items = items,
+            notDownloadableCount = notDownloadable,
+            tombstonedCount = tombstoned,
+            unknownCategoryCount = unknownCategory,
+        )
+    }
+}
+
+/**
+ * What the engine honestly did with the offered items
+ * (v4.34), counted for the outcome dialog. Gates are
+ * never bypassed for a bulk restore, so held is a
+ * normal, reported result — not a failure hidden
+ * inside "queued".
+ */
+data class BackupMissingDownloadOutcomes(
+    /** Accepted: in the queue or duplicate-checking. */
+    val queued: Int,
+    /** Held by the Wi-Fi / budget / schedule gates. */
+    val held: Int,
+    /** The exact pair was already queued. */
+    val already: Int,
+    /** Nothing was started for these. */
+    val notStarted: Int,
+) {
+    val total: Int
+        get() = queued + held + already + notStarted
+
+    companion object {
+        fun count(
+            outcomes: List<ShareDownloadOutcome>,
+        ): BackupMissingDownloadOutcomes {
+            var queued = 0
+            var held = 0
+            var already = 0
+            var notStarted = 0
+            for (outcome in outcomes) {
+                when (outcome) {
+                    ShareDownloadOutcome.QUEUED,
+                    ShareDownloadOutcome.CHECKING_DUPLICATE ->
+                        queued++
+                    ShareDownloadOutcome.WAITING_WIFI,
+                    ShareDownloadOutcome.WAITING_BUDGET,
+                    ShareDownloadOutcome.WAITING_SCHEDULE,
+                    ShareDownloadOutcome.HELD_SAVED ->
+                        held++
+                    ShareDownloadOutcome.ALREADY_QUEUED ->
+                        already++
+                    ShareDownloadOutcome.PAUSED_NOT_SAVED,
+                    ShareDownloadOutcome.NOT_STARTED ->
+                        notStarted++
+                }
+            }
+            return BackupMissingDownloadOutcomes(
+                queued = queued,
+                held = held,
+                already = already,
+                notStarted = notStarted,
+            )
+        }
+
+        /**
+         * True when the engine took the item into its
+         * pipeline, so a pending AI-tag mark may wait
+         * for its landing. A not-started item earns no
+         * mark: nothing is on its way.
+         */
+        fun accepted(outcome: ShareDownloadOutcome): Boolean =
+            outcome != ShareDownloadOutcome.NOT_STARTED &&
+                outcome != ShareDownloadOutcome.PAUSED_NOT_SAVED
+    }
+}
 
 /** How a backup category merges into the category already on the phone. */
 enum class CategoryMerge { APPLY, KEEP_EXISTING, NO_CHANGE }

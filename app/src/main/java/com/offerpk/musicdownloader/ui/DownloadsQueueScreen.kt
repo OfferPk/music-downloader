@@ -39,8 +39,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.data.ContentCategory
+import androidx.compose.material3.AlertDialog
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadQueueUx
+import com.offerpk.musicdownloader.download.NetworkBadge
+import com.offerpk.musicdownloader.download.NetworkBadgeStore
 import com.offerpk.musicdownloader.download.DownloadRepair
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.PodcastQueueJobs
@@ -94,6 +97,16 @@ fun DownloadsQueueScreen(
     val snapshots by DownloadQueue.snapshots.collectAsState()
     val failedDroppedCount by DownloadQueue
         .failedDroppedCount.collectAsState()
+    // v4.34 truthful network badge for the summary card.
+    val networkBadge by NetworkBadgeStore.badge.collectAsState()
+    // v4.34: podcast auto-download low-storage banner,
+    // non-null only when auto work is truly storage-held.
+    val podcastStorageBanner by com.offerpk.musicdownloader
+        .download.PodcastDownloadManager.storageBanner
+        .collectAsState()
+    var showCancelQueuedConfirm by remember {
+        mutableStateOf(false)
+    }
     val active = snapshots.filter { it.status == DownloadQueue.JobStatus.ACTIVE }
     val queued = snapshots.filter { it.status == DownloadQueue.JobStatus.QUEUED }
     val failed = snapshots.filter { it.status == DownloadQueue.JobStatus.FAILED }
@@ -313,7 +326,16 @@ fun DownloadsQueueScreen(
                     ) {
                         Text(
                             stringResource(
-                                R.string.downloads_feedback_retrying,
+                                if (feedback.startsWith(
+                                        "cancelled:",
+                                    )
+                                ) {
+                                    R.string
+                                        .downloads_feedback_cancelled_queued
+                                } else {
+                                    R.string
+                                        .downloads_feedback_retrying
+                                },
                                 count,
                             ),
                             color = MaterialTheme.colorScheme
@@ -357,6 +379,74 @@ fun DownloadsQueueScreen(
                             ),
                             style = MaterialTheme.typography.titleSmall,
                         )
+                        // v4.34 network badge chip: the real
+                        // connection, so a Wi-Fi/budget wait
+                        // explains itself. Offline is never
+                        // labelled mobile.
+                        val badgeLabel = stringResource(
+                            when (networkBadge) {
+                                NetworkBadge.OFFLINE -> R.string
+                                    .downloads_network_offline
+                                NetworkBadge.LIMITED -> R.string
+                                    .downloads_network_limited
+                                NetworkBadge.WIFI_UNMETERED ->
+                                    R.string
+                                        .downloads_network_wifi_unmetered
+                                NetworkBadge.WIFI_METERED ->
+                                    R.string
+                                        .downloads_network_wifi_metered
+                                NetworkBadge.MOBILE_METERED ->
+                                    R.string
+                                        .downloads_network_mobile_metered
+                                NetworkBadge.MOBILE_UNMETERED ->
+                                    R.string
+                                        .downloads_network_mobile_unmetered
+                                NetworkBadge.ETHERNET -> R.string
+                                    .downloads_network_ethernet
+                                NetworkBadge.UNKNOWN -> R.string
+                                    .downloads_network_unknown
+                            },
+                        )
+                        Row(
+                            modifier = Modifier
+                                .background(
+                                    MaterialTheme.colorScheme
+                                        .primaryContainer,
+                                    MaterialTheme.shapes.small,
+                                )
+                                .padding(
+                                    horizontal = 10.dp,
+                                    vertical = 4.dp,
+                                )
+                                .semantics {
+                                    stateDescription = badgeLabel
+                                },
+                        ) {
+                            Text(
+                                badgeLabel,
+                                style = MaterialTheme.typography
+                                    .labelMedium,
+                                color = MaterialTheme.colorScheme
+                                    .onPrimaryContainer,
+                            )
+                        }
+                        // v4.34 cancel all queued only; the
+                        // running download keeps going.
+                        if (queued.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    showCancelQueuedConfirm = true
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .downloads_cancel_all_queued,
+                                        queued.size,
+                                    ),
+                                )
+                            }
+                        }
                         if (waitingJobs.isNotEmpty()) {
                             Text(
                                 stringResource(
@@ -417,6 +507,39 @@ fun DownloadsQueueScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                }
+            }
+        }
+        podcastStorageBanner?.let { banner ->
+            item(key = "podcast-storage-banner") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .pc_storage_auto_paused_title,
+                            ),
+                            style = MaterialTheme.typography
+                                .titleMedium,
+                            modifier = Modifier.semantics {
+                                heading()
+                            },
+                        )
+                        Text(
+                            stringResource(
+                                R.string
+                                    .pc_storage_auto_paused_body,
+                                banner.freeMb,
+                                banner.haltedAutoCount,
+                            ),
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                        )
                     }
                 }
             }
@@ -1259,6 +1382,57 @@ fun DownloadsQueueScreen(
                 }
             }
         }
+    }
+    // v4.34 cancel-all-queued confirm: count named, the
+    // running download and every file/partial stay safe.
+    if (showCancelQueuedConfirm) {
+        AlertDialog(
+            onDismissRequest = {
+                showCancelQueuedConfirm = false
+            },
+            title = {
+                Text(
+                    stringResource(
+                        R.string
+                            .downloads_cancel_all_queued_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string
+                            .downloads_cancel_all_queued_body,
+                        queued.size,
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showCancelQueuedConfirm = false
+                    val removed = DownloadQueue.cancelQueued()
+                    queueFeedback = "cancelled:$removed"
+                }) {
+                    Text(
+                        stringResource(
+                            R.string
+                                .downloads_cancel_all_queued_confirm,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showCancelQueuedConfirm = false
+                }) {
+                    Text(
+                        stringResource(
+                            R.string.downloads_feedback_dismiss,
+                        ),
+                    )
+                }
+            },
+        )
     }
 }
 
