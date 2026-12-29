@@ -208,6 +208,7 @@ fun PodcastScreen(
         )
     }
     val urduState by urduController.state.collectAsState()
+    val podcastListState = rememberLazyListState()
     val urduLanguageAnchor = remember { BringIntoViewRequester() }
     LaunchedEffect(urduLandingRequest) {
         if (urduLandingRequest > 0) {
@@ -240,9 +241,8 @@ fun PodcastScreen(
     // Episode filter chips (v4.38): display-only, the
     // whole list still drives storage/cleanup/delete.
     var episodeFilter by rememberSaveable {
-        mutableStateOf(PodcastEpisodeFilter.ALL)
+        mutableStateOf<PodcastEpisodeFilter>(PodcastEpisodeFilter.ALL)
     }
-    val podcastListState = rememberLazyListState()
     var unsubscribeConfirmUrl by remember { mutableStateOf<String?>(null) }
 
     val resolving = state is PodcastState.Resolving
