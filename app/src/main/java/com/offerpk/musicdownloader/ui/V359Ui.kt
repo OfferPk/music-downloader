@@ -153,8 +153,18 @@ fun SkipBoostDialog(
                         ?: return@runCatching R.string.v359_silence_none
                     val start = range.startMs ?: 0L
                     val end = range.endMs ?: song.durationSec * 1000L
-                    val stem = song.title.replace(Regex("[^A-Za-z0-9 ]"), "")
-                        .trim().ifBlank { "song" } + " (silence trimmed)"
+                    // v4.39: Urdu title stem kept; suffix
+                    // localized.
+                    val suffix = context.getString(
+                        R.string.file_suffix_silence_trimmed,
+                    )
+                    val stem = com.offerpk.musicdownloader
+                        .download.PublicFileName.derivedStem(
+                            song.title, suffix,
+                            context.getString(
+                                R.string.file_stem_fallback_song,
+                            ),
+                        )
                     var output = AudioTrimmer.uniqueClipFile(dir, stem, "m4a")
                     var ok = AudioTrimmer.trimToM4a(source, start, end, output)
                     if (!ok) {
@@ -166,7 +176,7 @@ fun SkipBoostDialog(
                         song.copy(
                             id = 0,
                             videoId = song.videoId + "-silence-" + System.currentTimeMillis(),
-                            title = song.title + " (silence trimmed)",
+                            title = song.title + " (" + suffix + ")",
                             filePath = output.absolutePath,
                             durationSec = ((end - start) / 1000L).coerceAtLeast(1L),
                             isFavourite = false, favoritedAt = null, sourceHash = null,

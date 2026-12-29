@@ -93,6 +93,10 @@ class TikTokAudioEngine(
     @Volatile
     private var currentJob: Job? = null
 
+    /** Running queue task identity (v4.39 Wi-Fi park). */
+    @Volatile
+    private var activeTaskRef: DownloadQueue.Task? = null
+
     /**
      * The live attempt's cookie request + orphan handle
      * (v4.24): one holder, so cancel always abandons the
@@ -522,6 +526,8 @@ class TikTokAudioEngine(
 
     /** Queue callback: cancel the download that is actually running. */
     private fun cancelActiveDownload() {
+        activeTaskRef = null
+        downloadEngine.flushUsageAccumulator()
         val (job, attempt) = gate.invalidateAndTake {
             val taken = currentJob
             currentJob = null
@@ -533,6 +539,46 @@ class TikTokAudioEngine(
         // here while the process may still be running.
         attempt?.orphan?.abandon()
         _state.value = DownloadState.Idle
+    }
+
+    /**
+     * Park the running job for Wi-Fi (v4.39 queue
+     * callback): stop the transfer WITHOUT the cancel
+     * path — no Idle, no .part sweep, no history row —
+     * and publish QueuedForWifi with the task's exact
+     * url/category/options; the waiting release
+     * auto-resumes it on unmetered. False when [task]
+     * is not this engine's running job.
+     */
+    private fun parkActiveDownloadForWifi(
+        task: DownloadQueue.Task,
+    ): Boolean {
+        synchronized(this) {
+            if (activeTaskRef !== task) return false
+            val state = _state.value
+            if (state !is DownloadState.FetchingInfo &&
+                state !is DownloadState.Downloading &&
+                state !== DownloadState.Preparing
+            ) {
+                return false
+            }
+            activeTaskRef = null
+        }
+        val (job, attempt) = gate.invalidateAndTake {
+            val taken = currentJob
+            currentJob = null
+            taken to takeCurrentAttempt()
+        }
+        job?.cancel()
+        attempt?.orphan?.abandon()
+        activeDownloadStartedAtMs = 0L
+        // Terminal usage flush (v4.39).
+        downloadEngine.flushUsageAccumulator()
+        _state.value = DownloadState.QueuedForWifi(
+            task.url, task.category, task.options,
+        )
+        watchForBudgetRelease()
+        return true
     }
 
     /**
@@ -737,7 +783,7 @@ context.getString(R.string.err_not_tiktok_link),
                     // v4.34 start-time gate recheck,
                     // grant read live from the task.
                     downloadEngine.gateGuardOrThrow(task)
-                    beginDownload(url, category)
+                    beginDownload(url, category, task = task)
                 },
                 gateCheck = { downloadEngine.gateBlockNow() },
                 onGateBlocked = { task, block ->
@@ -754,6 +800,9 @@ context.getString(R.string.err_not_tiktok_link),
                     )
                 },
                 cancelActive = { cancelActiveDownload() },
+                parkActiveForWifi = { task ->
+                    parkActiveDownloadForWifi(task)
+                },
                 onRemovedFromQueue = {
                     // Queued-cancel isolation (v2.96): only
                     // reset the shared engine state when no
@@ -1009,7 +1058,14 @@ context.getString(R.string.err_not_tiktok_link),
         attempt: Int = 0,
         photoRetryDone: Boolean = false,
         shortResolved: Boolean = false,
+        task: DownloadQueue.Task? = null,
     ) {
+        // v4.39: exact running-task identity for the
+        // active Wi-Fi park (first attempt only;
+        // retries are the same task).
+        if (attempt == 0 && task != null) {
+            activeTaskRef = task
+        }
         if (attempt == 0 && !photoRetryDone &&
             !shortResolved
         ) {

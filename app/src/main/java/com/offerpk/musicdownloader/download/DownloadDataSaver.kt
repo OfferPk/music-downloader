@@ -317,3 +317,71 @@ object DownloadDataSaver {
     private fun saturatingAdd(a: Long, b: Long): Long =
         if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
 }
+
+/**
+ * Usage-ledger write accumulator (v4.39): progress
+ * ticks used to write the ledger prefs on EVERY tick
+ * from every engine. Recordable deltas now buffer
+ * here and flush to the ledger only when 256 KB has
+ * gathered or 2 s has passed since the first buffered
+ * byte — whichever first — plus a terminal flush when
+ * a job finishes, parks or is reset, so no measured
+ * byte is ever dropped, only batched. Pure and
+ * clock-fed: the engine passes nowMs, tests drive it
+ * without Android. Not thread-safe by itself; the
+ * engine calls it under its usage lock.
+ */
+class UsageAccumulator(
+    private val flushBytes: Long = FLUSH_BYTES,
+    private val flushAfterMs: Long = FLUSH_AFTER_MS,
+) {
+    private var bufferedBytes: Long = 0L
+    private var firstBufferedAtMs: Long = 0L
+
+    /** Bytes waiting for the next flush (tests/UI truth). */
+    val pendingBytes: Long
+        get() = bufferedBytes
+
+    /**
+     * Add one recordable delta; returns the bytes to
+     * write to the ledger now (0 = keep buffering).
+     * A non-positive delta writes nothing and does not
+     * start the clock.
+     */
+    fun add(deltaBytes: Long, nowMs: Long): Long {
+        if (deltaBytes <= 0L) return 0L
+        if (bufferedBytes == 0L) firstBufferedAtMs = nowMs
+        bufferedBytes =
+            if (bufferedBytes > Long.MAX_VALUE - deltaBytes) {
+                Long.MAX_VALUE
+            } else {
+                bufferedBytes + deltaBytes
+            }
+        return if (bufferedBytes >= flushBytes ||
+            nowMs - firstBufferedAtMs >= flushAfterMs
+        ) {
+            drain()
+        } else {
+            0L
+        }
+    }
+
+    /**
+     * Terminal flush: everything buffered, exactly
+     * once. A second call returns 0 — the ledger can
+     * never double-count a job's tail.
+     */
+    fun flush(): Long = drain()
+
+    private fun drain(): Long {
+        val out = bufferedBytes
+        bufferedBytes = 0L
+        firstBufferedAtMs = 0L
+        return out
+    }
+
+    companion object {
+        const val FLUSH_BYTES: Long = 256L * 1024L
+        const val FLUSH_AFTER_MS: Long = 2_000L
+    }
+}

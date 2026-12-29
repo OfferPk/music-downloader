@@ -210,41 +210,66 @@ fun carOpenOnLaunch(
         isCarConnected &&
         !alreadyOpenedThisLaunch
 
-/** One voice-safe label in English and Roman Urdu. */
-data class CarLabel(val english: String, val romanUrdu: String)
+/** One voice-safe label in English, Roman Urdu and Urdu script. */
+data class CarLabel(
+    val english: String,
+    /**
+     * Internal voice matching only (v4.39): never shown
+     * on screen and never read by TalkBack — the visible
+     * and spoken Urdu is [urduScript], salees aap-form.
+     */
+    val romanUrdu: String,
+    /** Visible + TalkBack Urdu, salees script, aap-form. */
+    val urduScript: String,
+)
 
 /**
  * Voice-safe labels: every action names its section, so "Play
  * Naat favourites" / "Naat pasandeeda chalayein" can never be
  * mistaken for the Songs or Qawwali list, and transport labels
  * are whole words a voice assistant can match unambiguously.
+ * Roman Urdu stays inside for voice matching; what the
+ * driver sees and TalkBack reads is English or Urdu
+ * script (v4.39), following the app language chosen.
  */
 object CarLabels {
 
-    val title = CarLabel("Car Mode", "Car Mode")
-    val exit = CarLabel("Exit Car Mode", "Car Mode band karein")
+    val title = CarLabel("Car Mode", "Car Mode", "کار موڈ")
+    val exit = CarLabel(
+        "Exit Car Mode", "Car Mode band karein",
+        "کار موڈ بند کریں",
+    )
     val warning = CarLabel(
         "Do not type while driving. Use only the big buttons, " +
             "or stop the car first.",
         "Driving mein type na karein. Sirf bare button use " +
             "karein, ya pehle gaari rok lein.",
+        "ڈرائیونگ کے دوران ٹائپ نہ کریں۔ صرف بڑے بٹن " +
+            "استعمال کریں، یا پہلے گاڑی روک لیں۔",
     )
-    val play = CarLabel("Play", "Chalayein")
-    val pause = CarLabel("Pause", "Rokein")
-    val next = CarLabel("Next track", "Agla track")
-    val previous = CarLabel("Previous track", "Pichla track")
-    val nowPlaying = CarLabel("Now playing", "Ab chal raha hai")
+    val play = CarLabel("Play", "Chalayein", "چلائیں")
+    val pause = CarLabel("Pause", "Rokein", "روکیں")
+    val next = CarLabel("Next track", "Agla track", "اگلا ٹریک")
+    val previous = CarLabel(
+        "Previous track", "Pichla track", "پچھلا ٹریک",
+    )
+    val nowPlaying = CarLabel(
+        "Now playing", "Ab chal raha hai", "اب چل رہا ہے",
+    )
     val nothingPlaying = CarLabel(
         "Nothing is playing yet",
         "Abhi kuch nahi chal raha",
+        "ابھی کچھ نہیں چل رہا",
     )
     val openOnConnect = CarLabel(
         "Open Car Mode when the car connects",
         "Gaari connect ho to Car Mode kholein",
+        "گاڑی منسلک ہو تو کار موڈ کھولیں",
     )
     val autoPlayOnConnect = CarLabel(
         "Auto-play when the car connects",
         "Gaari connect ho to khud chalayein",
+        "گاڑی منسلک ہو تو خود چلائیں",
     )
 
     /**
@@ -257,17 +282,29 @@ object CarLabels {
      */
     fun repeat(repeatMode: Int): CarLabel = when (repeatMode) {
         RepeatCounter.MODE_ALL ->
-            CarLabel("Repeat all", "Saaray dohrayein")
+            CarLabel(
+                "Repeat all", "Saaray dohrayein",
+                "تمام دہرائیں",
+            )
         RepeatCounter.MODE_ONE ->
-            CarLabel("Repeat one", "Ek hi dohrayein")
-        else -> CarLabel("Repeat off", "Dohraana band hai")
+            CarLabel(
+                "Repeat one", "Ek hi dohrayein",
+                "ایک ہی دہرائیں",
+            )
+        else -> CarLabel(
+            "Repeat off", "Dohraana band hai",
+            "دہرانا بند ہے",
+        )
     }
 
     fun sectionName(section: ContentCategory): CarLabel =
         when (section) {
-            ContentCategory.SONGS -> CarLabel("Songs", "Songs")
-            ContentCategory.NAAT -> CarLabel("Naat", "Naat")
-            ContentCategory.QAWWALI -> CarLabel("Qawwali", "Qawwali")
+            ContentCategory.SONGS ->
+                CarLabel("Songs", "Songs", "گانے")
+            ContentCategory.NAAT ->
+                CarLabel("Naat", "Naat", "نعت")
+            ContentCategory.QAWWALI ->
+                CarLabel("Qawwali", "Qawwali", "قوالی")
         }
 
     /** "Show Naat" / "Naat dikhayein" — a tab, never a play command. */
@@ -276,6 +313,7 @@ object CarLabels {
         return CarLabel(
             "Show ${name.english}",
             "${name.romanUrdu} dikhayein",
+            "${name.urduScript} دکھائیں",
         )
     }
 
@@ -289,14 +327,17 @@ object CarLabels {
             CarListKind.FAVOURITES -> CarLabel(
                 "${name.english} favourites",
                 "${name.romanUrdu} pasandeeda",
+                "${name.urduScript} پسندیدہ",
             )
             CarListKind.RECENT -> CarLabel(
                 "Recent ${name.english}",
                 "Haaliya ${name.romanUrdu}",
+                "حالیہ ${name.urduScript}",
             )
             CarListKind.ALL -> CarLabel(
                 "All ${name.english}",
                 "Saaray ${name.romanUrdu}",
+                "تمام ${name.urduScript}",
             )
         }
     }
@@ -310,6 +351,7 @@ object CarLabels {
         return CarLabel(
             "Play ${list.english}",
             "${list.romanUrdu} chalayein",
+            "${list.urduScript} چلائیں",
         )
     }
 
@@ -320,6 +362,7 @@ object CarLabels {
         return CarLabel(
             "Play ${name.english}: $cleanTitle",
             "${name.romanUrdu} chalayein: $cleanTitle",
+            "${name.urduScript} چلائیں: $cleanTitle",
         )
     }
 }

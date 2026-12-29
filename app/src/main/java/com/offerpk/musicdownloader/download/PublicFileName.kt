@@ -85,6 +85,44 @@ object PublicFileName {
         return stem
     }
 
+    /**
+     * Stem for a derived file (remix / silence-trimmed,
+     * v4.39): the title through [safeStem], so an Urdu
+     * title keeps its Urdu script instead of being
+     * stripped to a blank fallback, plus the localized
+     * suffix in brackets. [fallback] is the localized
+     * word for a title with nothing file-safe in it.
+     * Byte-fitted like every other name here, suffix
+     * kept whole.
+     */
+    fun derivedStem(
+        title: String,
+        suffix: String,
+        fallback: String,
+    ): String {
+        val cleanSuffix = safeStem(suffix)
+        val base = safeStem(title).ifBlank { fallback }
+        val full = if (cleanSuffix.isBlank()) {
+            base
+        } else {
+            "$base ($cleanSuffix)"
+        }
+        if (full.toByteArray(Charsets.UTF_8).size <=
+            MAX_NAME_BYTES
+        ) {
+            return full
+        }
+        val suffixPart = if (cleanSuffix.isBlank()) {
+            ""
+        } else {
+            " ($cleanSuffix)"
+        }
+        val budget = MAX_NAME_BYTES -
+            suffixPart.toByteArray(Charsets.UTF_8).size
+        return truncateUtf8(base, budget)
+            .trimEnd('.', ' ') + suffixPart
+    }
+
     /** Truncate [base] so "<base>.<ext>" fits the byte budget. */
     private fun fitBytes(base: String, ext: String): String {
         val suffix = ".$ext"

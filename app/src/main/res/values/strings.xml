@@ -2489,6 +2489,11 @@
     <string name="settings_reset_undo">Undo</string>
     <string name="settings_reset_undone">%1$s: your previous values are back.</string>
     <string name="settings_reset_failed">Reset could not be saved. Please try again.</string>
+    <string name="tools_settings_reset_sub">Reset one settings group, with undo</string>
+    <string name="file_suffix_silence_trimmed">silence trimmed</string>
+    <string name="file_suffix_preview">preview</string>
+    <string name="file_stem_fallback_remix">remix</string>
+    <string name="file_stem_fallback_song">song</string>
     <string name="tools_lyrics_size_title">Lyrics text size</string>
     <string name="tools_lyrics_size_sub">Small, medium, large or extra large, remembered</string>
     <string name="pc_filter_all">All (%1$d)</string>

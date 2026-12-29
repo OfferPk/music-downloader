@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.update.LatestRelease
 import com.offerpk.musicdownloader.update.UpdateCheckResult
 import com.offerpk.musicdownloader.update.UpdateLastCheck
@@ -407,6 +408,7 @@ fun updateLastCheckText(lastCheck: UpdateLastCheck): String? {
         .getDateTimeInstance(
             java.text.DateFormat.SHORT,
             java.text.DateFormat.SHORT,
+            EffectiveAppLanguage.locale(),
         ).format(java.util.Date(lastCheck.checkedAtMs))
     return when (lastCheck.result) {
         null -> stringResource(

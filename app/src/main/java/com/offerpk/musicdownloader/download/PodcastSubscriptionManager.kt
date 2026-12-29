@@ -253,6 +253,22 @@ object PodcastSubscriptionManager {
         } else {
             due
         }
+        // Deferred Wi-Fi wake (v4.39 enhancement
+        // candidate): due shows held only by the Wi-Fi
+        // rule used to wait for the next 12-hour periodic
+        // run even if Wi-Fi arrived minutes later. One
+        // UNMETERED one-time wake (KEEP, never stacked)
+        // re-runs this same due check when an unmetered
+        // network appears; every gate is re-read there,
+        // so captive Wi-Fi defers again honestly and the
+        // periodic run remains the backstop.
+        if (PodcastWifiWakePolicy.shouldArm(
+                dueCount = due.size,
+                allowedCount = allowed.size,
+            )
+        ) {
+            scheduleWifiWake()
+        }
         if (allowed.isEmpty()) {
             scheduleFailedRetry()
             return
@@ -275,6 +291,12 @@ object PodcastSubscriptionManager {
                 System.currentTimeMillis(),
             ) ?: return
         PodcastCheckWork.scheduleRetry(context, delayMs)
+    }
+
+    /** Arm the one deferred Wi-Fi wake (v4.39). */
+    private fun scheduleWifiWake() {
+        val context = appContext ?: return
+        runCatching { PodcastCheckWork.scheduleWifiWake(context) }
     }
 
     /** Check exactly one subscription (its own card button). */
@@ -739,6 +761,18 @@ object PodcastCheckRetryPolicy {
         runAttemptCount < MAX_RETRIES
 }
 
+/**
+ * Deferred Wi-Fi wake decision (v4.39 enhancement
+ * candidate): arm only when at least one due show was
+ * actually held back by the Wi-Fi rule. Nothing due or
+ * everything allowed arms nothing, so the wake can
+ * never become a polling loop.
+ */
+object PodcastWifiWakePolicy {
+    fun shouldArm(dueCount: Int, allowedCount: Int): Boolean =
+        dueCount > 0 && allowedCount < dueCount
+}
+
 class PodcastCheckWorker(
     appContext: Context,
     params: WorkerParameters,
@@ -775,6 +809,8 @@ object PodcastCheckWork {
 
     private const val UNIQUE_WORK = "podcast-subscription-check"
     private const val RETRY_WORK = "podcast-subscription-retry"
+    private const val WIFI_WAKE_WORK =
+        "podcast-subscription-wifi-wake"
 
     /**
      * One bounded retry after a failed check, at the backed-off
@@ -802,11 +838,36 @@ object PodcastCheckWork {
         )
     }
 
+    /**
+     * One deferred wake for Wi-Fi-deferred due shows
+     * (v4.39 enhancement candidate): UNMETERED one-time
+     * work, KEEP so repeated deferrals never stack
+     * wake-ups. WorkManager holds it at no battery cost
+     * until an unmetered network appears, then the same
+     * worker re-runs the due check and every Wi-Fi /
+     * backoff gate is re-read — captive Wi-Fi defers
+     * again and the 12-hour periodic run stays the
+     * backstop. Manual Check now is untouched.
+     */
+    fun scheduleWifiWake(context: Context) {
+        val request = OneTimeWorkRequestBuilder<PodcastCheckWorker>()
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.UNMETERED)
+                    .build(),
+            )
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            WIFI_WAKE_WORK, ExistingWorkPolicy.KEEP, request,
+        )
+    }
+
     fun sync(context: Context, hasSubscriptions: Boolean) {
         val workManager = WorkManager.getInstance(context)
         if (!hasSubscriptions) {
             workManager.cancelUniqueWork(UNIQUE_WORK)
             workManager.cancelUniqueWork(RETRY_WORK)
+            workManager.cancelUniqueWork(WIFI_WAKE_WORK)
             return
         }
         val request = PeriodicWorkRequestBuilder<PodcastCheckWorker>(

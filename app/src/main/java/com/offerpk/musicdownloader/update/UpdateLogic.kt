@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.update
 
 import com.offerpk.musicdownloader.LocalizedMessage
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import java.net.URI
 import java.util.Locale
 
@@ -296,7 +297,7 @@ object UpdateLogic {
     /** "12.4 MB" / "820 KB" / "512 B" — one decimal, never negative. */
     fun formatBytes(
         bytes: Long,
-        urdu: Boolean = Locale.getDefault().language == "ur",
+        urdu: Boolean = EffectiveAppLanguage.isUrdu(),
     ): String {
         val safe = bytes.coerceAtLeast(0L)
         val mb = if (urdu) "ایم بی" else "MB"
@@ -318,7 +319,7 @@ object UpdateLogic {
     fun progressLabel(
         doneBytes: Long,
         totalBytes: Long,
-        urdu: Boolean = Locale.getDefault().language == "ur",
+        urdu: Boolean = EffectiveAppLanguage.isUrdu(),
     ): String =
         if (totalBytes > 0L) {
             if (urdu) {

@@ -45,6 +45,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.ScheduleWaitReason
 import com.offerpk.musicdownloader.download.DownloadedSong
@@ -56,7 +57,6 @@ import kotlinx.coroutines.delay
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 @Composable
 fun TikTokScreen(
@@ -611,7 +611,10 @@ private fun SongRow(
                 )
                 Text(
                     text = "${formatFileSize(song.sizeBytes)} • " +
-                        SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+                        SimpleDateFormat(
+                            "d MMM yyyy",
+                            EffectiveAppLanguage.locale(),
+                        )
                             .format(Date(song.modifiedAt)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

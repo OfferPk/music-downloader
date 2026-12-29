@@ -117,6 +117,8 @@ enum class DownloadAnchor {
     LANGUAGE, SMART_SHUFFLE, AUTO_RESUME,
     // v4.37: auto-start share downloads landing.
     AUTO_START_SHARE,
+    // v4.39: settings reset hub landing.
+    SETTINGS_RESET,
 }
 
 object DownloadAnchors {
@@ -136,6 +138,7 @@ object DownloadAnchors {
         "smart_shuffle" to DownloadAnchor.SMART_SHUFFLE,
         "auto_resume" to DownloadAnchor.AUTO_RESUME,
         "auto_start_share" to DownloadAnchor.AUTO_START_SHARE,
+        "settings_reset" to DownloadAnchor.SETTINGS_RESET,
     )
 
     fun forEntry(entry: ToolsEntry): DownloadAnchor? =
@@ -412,6 +415,13 @@ object ToolsCatalog {
             ToolsDestination.NOW_PLAYING_OR_LIBRARY,
             "lyrics talkback read aloud accessibility bol sunayen ٹاک بیک بول سنائیں",
         ),
+        // v4.39: settings reset was unfindable from hub
+        // search; exact anchor on the reset hub.
+        ToolsEntry(
+            "settings_reset", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "reset settings undo default first time restore group wapas pehli halat ترتیبات دوبارہ مقرر واپس پہلی حالت",
+        ),
         ToolsEntry(
             "lyrics_size", ToolsGroup.SETTINGS,
             ToolsDestination.NOW_PLAYING_OR_LIBRARY,
@@ -522,6 +532,7 @@ private fun titleRes(id: String): Int = when (id) {
     "sleep_dim" -> R.string.sleep_dim_label
     "lyrics_talkback" -> R.string.lyrics_talkback_label
     "lyrics_size" -> R.string.tools_lyrics_size_title
+    "settings_reset" -> R.string.settings_reset_title
     else -> R.string.tools_hub_title
 }
 
@@ -575,6 +586,7 @@ private fun subtitleRes(id: String): Int = when (id) {
     "sleep_dim" -> R.string.sleep_dim_note
     "lyrics_talkback" -> R.string.lyrics_talkback_note
     "lyrics_size" -> R.string.tools_lyrics_size_sub
+    "settings_reset" -> R.string.tools_settings_reset_sub
     else -> R.string.tools_hub_sub
 }
 

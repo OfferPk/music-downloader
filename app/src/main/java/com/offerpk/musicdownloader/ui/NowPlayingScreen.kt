@@ -643,7 +643,7 @@ fun NowPlayingScreen(
             horizontalArrangement = Arrangement.Center,
         ) {
             Text(
-                text = song.uploader,
+                text = displayArtist(song.uploader, stringResource(R.string.library_unknown_artist)),
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (canGoToArtist) {
                     MaterialTheme.colorScheme.primary

@@ -120,6 +120,21 @@ object DownloadQueue {
          */
         val onGateBlocked:
             ((Task, DownloadGatePolicy.Block) -> Unit)? = null,
+        /**
+         * Active Wi-Fi park (v4.39): Wi-Fi Only is on
+         * and the connection went metered under this
+         * RUNNING job. The engine stops its transfer
+         * and publishes QueuedForWifi with THIS task's
+         * exact url/category/options; the worker reads
+         * that gate-held state as an eject — no history
+         * row, no .part sweep, auto-resume on unmetered
+         * through the waiting release. Returns false
+         * when this task is no longer the engine's
+         * running job (finished/cancelled in the race),
+         * so a stale park can never stop the next job.
+         * Null = legacy job, never parked.
+         */
+        val parkActiveForWifi: ((Task) -> Boolean)? = null,
     )
 
     /**
@@ -938,7 +953,49 @@ object DownloadQueue {
     fun shouldRearmForeground(
         songQueueActive: Boolean,
         podcastQueueActive: Boolean,
-    ): Boolean = songQueueActive || podcastQueueActive
+        // v4.39: the updater lane rides the same
+        // service; an updater-only transfer whose
+        // service Android stopped must re-arm too,
+        // exactly like a song/podcast queue.
+        updaterLaneActive: Boolean = false,
+    ): Boolean = songQueueActive || podcastQueueActive ||
+        updaterLaneActive
+
+    /**
+     * Park every RUNNING job for Wi-Fi (v4.39), after
+     * the engine's flap-confirm recheck said Wi-Fi
+     * Only + metered still hold. A job with a live
+     * explicit grant is exempt and keeps running on
+     * metered data, as the user ordered. Each park
+     * callback is revalidated against the live active
+     * list right before it runs and isolated: one
+     * engine refusing/throwing never parks or stops
+     * another engine's job. Queued jobs are untouched
+     * here — their start-time gate recheck already
+     * holds them. Returns how many jobs parked.
+     */
+    fun parkActiveForWifi(): Int {
+        val candidates = synchronized(lock) {
+            activeTasks.filter {
+                it.parkActiveForWifi != null &&
+                    !gateOverrideLive(it)
+            }
+        }
+        var parked = 0
+        for (task in candidates) {
+            val stillActive = synchronized(lock) {
+                task in activeTasks &&
+                    !gateOverrideLive(task)
+            }
+            if (!stillActive) continue
+            val didPark = runCatching {
+                task.parkActiveForWifi?.invoke(task) == true
+            }.getOrDefault(false)
+            if (didPark) parked++
+        }
+        if (parked > 0) publishStatus()
+        return parked
+    }
 
     /**
      * True while this task's explicit grant is live

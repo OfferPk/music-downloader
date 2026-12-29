@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
+
 /** "3:45" for a song length in seconds (or milliseconds when [millis] is true). */
 fun formatDuration(totalSeconds: Long): String {
     val seconds = totalSeconds.coerceAtLeast(0L)
@@ -22,8 +24,7 @@ fun formatDurationMillis(millis: Long): String = formatDuration(millis / 1000)
  */
 fun formatSpokenDurationMillis(
     millis: Long,
-    urdu: Boolean = java.util.Locale.getDefault()
-        .language == "ur",
+    urdu: Boolean = EffectiveAppLanguage.isUrdu(),
 ): String {
     val seconds = (millis / 1000).coerceAtLeast(0L)
     val h = seconds / 3600
@@ -51,8 +52,7 @@ fun formatSpokenDurationMillis(
  */
 fun formatTotalDuration(
     totalSeconds: Long,
-    urdu: Boolean = java.util.Locale.getDefault()
-        .language == "ur",
+    urdu: Boolean = EffectiveAppLanguage.isUrdu(),
 ): String {
     val seconds = totalSeconds.coerceAtLeast(0L)
     val hours = seconds / 3600
@@ -81,8 +81,7 @@ fun formatTotalDuration(
  */
 fun formatFileSize(
     bytes: Long,
-    urdu: Boolean = java.util.Locale.getDefault()
-        .language == "ur",
+    urdu: Boolean = EffectiveAppLanguage.isUrdu(),
 ): String {
     val b = if (urdu) "بائٹ" else "B"
     val kbUnit = if (urdu) "کے بی" else "KB"
@@ -113,8 +112,7 @@ private fun formatCompact(value: Double, suffix: String): String {
  */
 fun formatViews(
     views: Long,
-    urdu: Boolean = java.util.Locale.getDefault()
-        .language == "ur",
+    urdu: Boolean = EffectiveAppLanguage.isUrdu(),
 ): String {
     val v = views.coerceAtLeast(0L)
     if (urdu) {
@@ -132,5 +130,24 @@ fun formatViews(
         v >= 1_000_000 -> formatCompact(v / 1_000_000.0, "M")
         v >= 1_000 -> formatCompact(v / 1_000.0, "K")
         else -> "$v"
+    }
+}
+
+/**
+ * Stored artist for display (v4.39): a blank or stored
+ * "Unknown artist" shows the localized unknown-artist
+ * label; a real name shows exactly as stored. Display
+ * only — the stored value is never rewritten, so
+ * search, grouping and backup keep the original.
+ */
+fun displayArtist(stored: String, unknownLabel: String): String {
+    val clean = stored.trim()
+    return if (
+        clean.isEmpty() ||
+        clean.equals("Unknown artist", ignoreCase = true)
+    ) {
+        unknownLabel
+    } else {
+        stored
     }
 }

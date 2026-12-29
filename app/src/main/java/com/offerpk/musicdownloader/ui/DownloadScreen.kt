@@ -62,8 +62,13 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiDailySongsWork
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.data.SettingsResetGroup
+import com.offerpk.musicdownloader.data.SettingsResetPolicy
+import com.offerpk.musicdownloader.data.SettingsResetResyncPolicy
 import com.offerpk.musicdownloader.data.SettingsResetStore
+import com.offerpk.musicdownloader.download.PodcastSubscriptionManager
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SharedFileGuard
 import com.offerpk.musicdownloader.playback.parseSmartShuffleSeed
@@ -330,7 +335,8 @@ fun DownloadScreen(
     var networkSettingsNonce by remember { mutableStateOf(0) }
     LaunchedEffect(resetBanner) {
         if (resetBanner != null) {
-            delay(5_000)
+            // v4.39: 15s undo window (was 5s inline).
+            delay(SettingsResetPolicy.UNDO_WINDOW_MS)
             resetBanner = null
         }
     }
@@ -392,6 +398,33 @@ fun DownloadScreen(
             }
             SettingsResetGroup.PLAYBACK -> Unit
         }
+        // Worker resync (v4.39): reset/undo rewrote the
+        // keys, but the AI daily worker and the podcast
+        // prefetch trigger only follow when re-armed.
+        // The plan reads the RESULTING settings, so both
+        // directions land: AI reset back to on re-arms
+        // (fresh Wi-Fi constraint), AI undo back to off
+        // cancels, prefetch undo back to on runs the
+        // same trigger its toggle runs. Resulting-off
+        // prefetch queues nothing new (fresh-read opt-in)
+        // and already-queued episodes are never touched.
+        val resync = SettingsResetResyncPolicy.plan(
+            group = group,
+            podcastPrefetchEnabled =
+            settings.podcastBacklogPrefetchEnabled,
+        )
+        if (resync.syncAiWorker) {
+            runCatching {
+                AiDailySongsWork.sync(
+                    resetContext, updateExisting = true,
+                )
+            }
+        }
+        if (resync.runPodcastPrefetch) {
+            runCatching {
+                PodcastSubscriptionManager.runBacklogPrefetch()
+            }
+        }
     }
 
     fun resetGroupLabel(group: SettingsResetGroup): String =
@@ -422,6 +455,70 @@ fun DownloadScreen(
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
             OutlinedButton(onClick = onOpenDownloads) { Text(stringResource(R.string.downloads_title)) }
+        }
+
+        // Hoisted reset/undo banner (v4.39): visible at
+        // the top of the tab for the full 15s window,
+        // wherever the reset was tapped from.
+        resetBanner?.let { banner ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = banner.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f).semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+                if (banner.snapshot != null) {
+                    OutlinedButton(
+                        onClick = {
+                            val group = banner.group
+                            val snapshot = banner.snapshot
+                            if (SettingsResetStore.undo(
+                                    resetContext, group, snapshot,
+                                )
+                            ) {
+                                refreshSettingsUi(
+                                    group, snapshot,
+                                    resetting = false,
+                                )
+                                resetBanner = SettingsResetBanner(
+                                    group = group,
+                                    snapshot = null,
+                                    message = resetContext
+                                        .getString(
+                                            R.string
+                                                .settings_reset_undone,
+                                            resetGroupLabel(group),
+                                        ),
+                                )
+                            } else {
+                                resetBanner = SettingsResetBanner(
+                                    group = group,
+                                    snapshot = null,
+                                    message = resetContext
+                                        .getString(
+                                            R.string
+                                                .settings_reset_failed,
+                                        ),
+                                )
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.settings_reset_undo,
+                            ),
+                        )
+                    }
+                }
+            }
         }
 
         // World Live Radio (v3.67): front-door card at the top,
@@ -845,7 +942,7 @@ fun DownloadScreen(
                             R.string.cookies_expiry,
                             java.text.DateFormat.getDateInstance(
                                 java.text.DateFormat.MEDIUM,
-                                java.util.Locale.getDefault(),
+                                EffectiveAppLanguage.locale(),
                             ).format(
                                 java.util.Date(
                                     cookieSummary
@@ -1176,13 +1273,15 @@ fun DownloadScreen(
         )
 
         // Settings group reset (v4.37): one group at a
-        // time, allow-list only, honest confirm, undo
-        // banner for about five seconds (the same inline
-        // pattern as the library move undo).
+        // time, allow-list only, honest confirm. The
+        // undo banner is hoisted to the top of this tab
+        // for 15 seconds (v4.39).
         Text(
             text = stringResource(R.string.settings_reset_title),
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.semantics { heading() },
+            modifier = anchorModifier(
+                DownloadAnchor.SETTINGS_RESET,
+            ).semantics { heading() },
         )
         Text(
             text = stringResource(R.string.settings_reset_note),
@@ -1199,66 +1298,6 @@ fun DownloadScreen(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(resetGroupLabel(group))
-                }
-            }
-        }
-        resetBanner?.let { banner ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = banner.message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f).semantics {
-                        liveRegion = LiveRegionMode.Polite
-                    },
-                )
-                if (banner.snapshot != null) {
-                    OutlinedButton(
-                        onClick = {
-                            val group = banner.group
-                            val snapshot = banner.snapshot
-                            if (SettingsResetStore.undo(
-                                    resetContext, group, snapshot,
-                                )
-                            ) {
-                                refreshSettingsUi(
-                                    group, snapshot,
-                                    resetting = false,
-                                )
-                                resetBanner = SettingsResetBanner(
-                                    group = group,
-                                    snapshot = null,
-                                    message = resetContext
-                                        .getString(
-                                            R.string
-                                                .settings_reset_undone,
-                                            resetGroupLabel(group),
-                                        ),
-                                )
-                            } else {
-                                resetBanner = SettingsResetBanner(
-                                    group = group,
-                                    snapshot = null,
-                                    message = resetContext
-                                        .getString(
-                                            R.string
-                                                .settings_reset_failed,
-                                        ),
-                                )
-                            }
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            stringResource(
-                                R.string.settings_reset_undo,
-                            ),
-                        )
-                    }
                 }
             }
         }

@@ -1012,7 +1012,9 @@ private fun AddSongsPicker(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = song.uploader,
+                                text = displayArtist(
+                                    song.uploader, stringResource(R.string.library_unknown_artist),
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

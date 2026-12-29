@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -42,6 +43,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,7 +52,6 @@ import com.offerpk.musicdownloader.data.LyricsAlternateKind
 import com.offerpk.musicdownloader.data.LyricsAlternateLanguage
 import com.offerpk.musicdownloader.data.LyricsAlternateRejection
 import com.offerpk.musicdownloader.data.LyricsTranslation
-import java.util.Locale
 import com.offerpk.musicdownloader.data.LyricsDisplay
 import com.offerpk.musicdownloader.data.LyricsDisplayPolicy
 import com.offerpk.musicdownloader.data.LyricsOffset
@@ -60,6 +61,12 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackLyrics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * v4.39: buttons keep a 48dp floor and grow with a
+ * large font instead of clipping their label.
+ */
+private val lyricsButtonModifier = Modifier.heightIn(min = 48.dp)
 
 /**
  * Pure decisions behind the lyrics TalkBack
@@ -151,7 +158,7 @@ fun LyricsSheet(
             (settings.lyricsAlternateLanguageTag?.let {
                 LyricsAlternateLanguage.fromTag(it)
             } ?: LyricsAlternateLanguage.defaultForUiLanguage(
-                Locale.getDefault().language,
+                EffectiveAppLanguage.locale().language,
             )).name,
         )
     }
@@ -160,7 +167,7 @@ fun LyricsSheet(
             LyricsAlternateLanguage.valueOf(alternateLanguageName)
         }.getOrDefault(
             LyricsAlternateLanguage.defaultForUiLanguage(
-                Locale.getDefault().language,
+                EffectiveAppLanguage.locale().language,
             ),
         )
     var alternateVisible by rememberSaveable(song.id) {
@@ -249,6 +256,7 @@ fun LyricsSheet(
                 listOf(stringResource(R.string.lyrics_size_small) to 14, stringResource(R.string.lyrics_size_medium) to 16, stringResource(R.string.lyrics_size_large) to 20, stringResource(R.string.lyrics_size_xlarge) to 24)
                     .forEach { (label, size) ->
                         FilterChip(
+                            modifier = lyricsButtonModifier,
                             selected = fontSize == size,
                             onClick = {
                                 fontSize = size
@@ -258,20 +266,21 @@ fun LyricsSheet(
                             label = { Text(label) },
                         )
                     }
-                TextButton(onClick = {
+                TextButton(modifier = lyricsButtonModifier, onClick = {
                     loading = true
                     scope.launch {
                         lyrics = repository.fetchAndCache(song)
                         loading = false
                     }
                 }) { Text(stringResource(R.string.lyrics_refresh)) }
-                TextButton(onClick = {
+                TextButton(modifier = lyricsButtonModifier, onClick = {
                     pasteText = lyrics?.plainLyrics ?: lyrics?.syncedLrc ?: ""
                     showPaste = true
                 }) { Text(stringResource(R.string.lyrics_paste_edit)) }
                 // TalkBack announcements opt-in (v4.35),
                 // default off.
                 FilterChip(
+                    modifier = lyricsButtonModifier,
                     selected = talkBackAnnounce,
                     onClick = {
                         talkBackAnnounce = !talkBackAnnounce
@@ -321,6 +330,7 @@ fun LyricsSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (alternate != null) {
                         FilterChip(
+                            modifier = lyricsButtonModifier,
                             selected = alternateVisible,
                             onClick = {
                                 alternateVisible = !alternateVisible
@@ -336,7 +346,7 @@ fun LyricsSheet(
                             },
                         )
                     }
-                    TextButton(onClick = {
+                    TextButton(modifier = lyricsButtonModifier, onClick = {
                         alternateText = alternate?.text ?: ""
                         alternateKindName = (alternate?.kind
                             ?: LyricsAlternateKind.TRANSLATION).name
@@ -513,6 +523,7 @@ fun LyricsSheet(
                     }
                     if (followPaused) {
                         FilterChip(
+                            modifier = lyricsButtonModifier,
                             selected = false,
                             onClick = { followPaused = false },
                             label = {
@@ -558,7 +569,7 @@ fun LyricsSheet(
                                     LyricsOffset.adjust(offsetMs, 1),
                                 )
                             },
-                            modifier = Modifier.semantics {
+                            modifier = lyricsButtonModifier.semantics {
                                 contentDescription = songEarlierDesc
                             },
                         ) { Text(stringResource(R.string.lyrics_timing_earlier)) }
@@ -571,7 +582,7 @@ fun LyricsSheet(
                                     LyricsOffset.adjust(offsetMs, -1),
                                 )
                             },
-                            modifier = Modifier.semantics {
+                            modifier = lyricsButtonModifier.semantics {
                                 contentDescription = songLaterDesc
                             },
                         ) { Text(stringResource(R.string.lyrics_timing_later)) }
@@ -594,7 +605,7 @@ fun LyricsSheet(
                                         repository.save(updated)
                                     }
                                 },
-                                modifier = Modifier.semantics {
+                                modifier = lyricsButtonModifier.semantics {
                                     contentDescription = songResetDesc
                                 },
                             ) {
@@ -625,7 +636,7 @@ fun LyricsSheet(
                                 settings.lyricsGlobalOffsetMs =
                                     globalOffsetMs
                             },
-                            modifier = Modifier.semantics {
+                            modifier = lyricsButtonModifier.semantics {
                                 contentDescription = defaultEarlierDesc
                             },
                         ) { Text(stringResource(R.string.lyrics_timing_earlier)) }
@@ -640,7 +651,7 @@ fun LyricsSheet(
                                 settings.lyricsGlobalOffsetMs =
                                     globalOffsetMs
                             },
-                            modifier = Modifier.semantics {
+                            modifier = lyricsButtonModifier.semantics {
                                 contentDescription = defaultLaterDesc
                             },
                         ) { Text(stringResource(R.string.lyrics_timing_later)) }
@@ -653,7 +664,7 @@ fun LyricsSheet(
                                     globalOffsetMs = 0L
                                     settings.lyricsGlobalOffsetMs = 0L
                                 },
-                                modifier = Modifier.semantics {
+                                modifier = lyricsButtonModifier.semantics {
                                     contentDescription = defaultResetDesc
                                 },
                             ) {
@@ -665,6 +676,7 @@ fun LyricsSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         FilterChip(
+                            modifier = lyricsButtonModifier,
                             selected = syncMode,
                             onClick = {
                                 syncMode = !syncMode
@@ -781,6 +793,10 @@ fun LyricsSheet(
                                         R.string.lyrics_alternate_line_desc,
                                         pair.alternate,
                                     )
+                                    // v4.39: alternate line is
+                                    // selectable/copyable; the
+                                    // original keeps tap-to-seek.
+                                    SelectionContainer {
                                     Text(
                                         text = pair.alternate,
                                         fontSize = (fontSize - 2).sp,
@@ -804,6 +820,7 @@ fun LyricsSheet(
                                                 bottom = 6.dp,
                                             ),
                                     )
+                                    }
                                 }
                             }
                         }
@@ -827,6 +844,8 @@ fun LyricsSheet(
                                 alternate.text,
                             )
                         }
+                        // v4.39: plain lyrics selectable.
+                        SelectionContainer {
                         Column(
                             modifier = Modifier.fillMaxWidth()
                                 .heightIn(max = 420.dp)
@@ -870,7 +889,9 @@ fun LyricsSheet(
                                 }
                             }
                         }
+                        }
                     } else {
+                        SelectionContainer {
                         Text(
                             text = current.plainLyrics.orEmpty(),
                             fontSize = fontSize.sp,
@@ -882,6 +903,7 @@ fun LyricsSheet(
                                 .heightIn(max = 420.dp)
                                 .verticalScroll(rememberScrollState()),
                         )
+                        }
                     }
                 }
                 else -> Text(stringResource(R.string.lyrics_none))
@@ -910,7 +932,7 @@ fun LyricsSheet(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(modifier = lyricsButtonModifier, onClick = {
                     // Blank paste must not wipe lyrics already saved.
                     if (pasteText.isNotBlank()) {
                         val isSynced = pasteText.contains(
@@ -950,7 +972,7 @@ fun LyricsSheet(
                 }) { Text(stringResource(R.string.lyrics_save)) }
             },
             dismissButton = {
-                TextButton(onClick = { showPaste = false }) { Text(stringResource(R.string.library_cancel)) }
+                TextButton(modifier = lyricsButtonModifier, onClick = { showPaste = false }) { Text(stringResource(R.string.library_cancel)) }
             },
         )
     }
@@ -974,6 +996,7 @@ fun LyricsSheet(
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
+                            modifier = lyricsButtonModifier,
                             selected = alternateKind ==
                                 LyricsAlternateKind.TRANSLATION,
                             onClick = {
@@ -990,6 +1013,7 @@ fun LyricsSheet(
                             },
                         )
                         FilterChip(
+                            modifier = lyricsButtonModifier,
                             selected = alternateKind ==
                                 LyricsAlternateKind.TRANSLITERATION,
                             onClick = {
@@ -1008,6 +1032,7 @@ fun LyricsSheet(
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
+                            modifier = lyricsButtonModifier,
                             selected = alternateLanguage ==
                                 LyricsAlternateLanguage.ENGLISH,
                             onClick = {
@@ -1024,6 +1049,7 @@ fun LyricsSheet(
                             },
                         )
                         FilterChip(
+                            modifier = lyricsButtonModifier,
                             selected = alternateLanguage ==
                                 LyricsAlternateLanguage.ROMAN_URDU,
                             onClick = {
@@ -1040,6 +1066,7 @@ fun LyricsSheet(
                             },
                         )
                         FilterChip(
+                            modifier = lyricsButtonModifier,
                             selected = alternateLanguage ==
                                 LyricsAlternateLanguage.URDU_SCRIPT,
                             onClick = {
@@ -1097,7 +1124,7 @@ fun LyricsSheet(
                         )
                     }
                     if (lyrics?.currentAlternate() != null) {
-                        TextButton(onClick = {
+                        TextButton(modifier = lyricsButtonModifier, onClick = {
                             // Removes only the alternate; the
                             // original lyrics and timing stay.
                             val currentRow = lyrics ?: return@TextButton
@@ -1120,7 +1147,7 @@ fun LyricsSheet(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(modifier = lyricsButtonModifier, onClick = {
                     val currentRow = lyrics
                     if (currentRow == null) {
                         showAlternateDialog = false
@@ -1154,7 +1181,7 @@ fun LyricsSheet(
                 }) { Text(stringResource(R.string.lyrics_save)) }
             },
             dismissButton = {
-                TextButton(onClick = { showAlternateDialog = false }) {
+                TextButton(modifier = lyricsButtonModifier, onClick = { showAlternateDialog = false }) {
                     Text(stringResource(R.string.library_cancel))
                 }
             },

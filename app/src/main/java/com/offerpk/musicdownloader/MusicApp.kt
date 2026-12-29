@@ -27,6 +27,8 @@ import coil.memory.MemoryCache
 import com.offerpk.musicdownloader.download.FacebookVideoEngine
 import com.offerpk.musicdownloader.download.TikTokAudioEngine
 import com.offerpk.musicdownloader.download.WifiOnlyGate
+import com.offerpk.musicdownloader.download.restoreOutcomeRetains
+import com.offerpk.musicdownloader.update.UpdateViewModel
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
 import com.offerpk.musicdownloader.playback.LoudnessAnalysisManager
 import com.offerpk.musicdownloader.search.SearchEngine
@@ -448,8 +450,29 @@ class MusicApp : Application(), ImageLoaderFactory {
                 // after the user cancels the live copy.
                 return outcome
             }
-            savedJobs.forEach(::submitRestored)
-            notYetRestored.set(emptyList())
+            // Per-job isolation (v4.39): one saved job
+            // throwing must not strand every job behind
+            // it, and a job that only reached
+            // CHECKING_DUPLICATE / NOT_STARTED (or threw)
+            // stays in notYetRestored — its mirror line
+            // survives process death — until it is
+            // visible queued/waiting and the mirror
+            // collector prunes the retained copy.
+            val retained = mutableListOf<
+                DownloadQueueUx.PendingJob>()
+            for (job in savedJobs) {
+                val outcome = try {
+                    submitRestored(job)
+                } catch (_: Exception) {
+                    null
+                }
+                if (outcome == null ||
+                    restoreOutcomeRetains(outcome)
+                ) {
+                    retained.add(job)
+                }
+            }
+            notYetRestored.set(retained)
             // Held overflow links (v2.95): saved behind another
             // held/running job. Each link re-enters
             // through its engine's gates; one that still
@@ -462,7 +485,10 @@ class MusicApp : Application(), ImageLoaderFactory {
                 val outcome = try {
                     submitRestored(held)
                 } catch (e: Exception) {
-                    break
+                    // v4.39 isolation: this link keeps
+                    // its saved line; links behind it
+                    // still get their restore chance.
+                    continue
                 }
                 if (DownloadQueueUx.heldDrainAction(
                         outcome,
@@ -529,13 +555,36 @@ class MusicApp : Application(), ImageLoaderFactory {
                         )
                     else -> null
                 }
+                val current = pending + listOfNotNull(
+                    waitingJob("youtube", engineState),
+                    waitingJob("tiktok", tiktokState),
+                    waitingJob("facebook", facebookState),
+                )
+                // Prune retained restore jobs (v4.39)
+                // once the same pair is visible queued/
+                // waiting: the current mirror line owns
+                // it now, and keeping the retained copy
+                // would resurrect it after a cancel.
+                val retainedNow = notYetRestored.get()
+                if (retainedNow.isNotEmpty()) {
+                    val stillRetained = retainedNow.filter {
+                        job ->
+                        current.none { live ->
+                            live.owner == job.owner &&
+                                live.url == job.url &&
+                                live.category == job.category &&
+                                live.options == job.options
+                        }
+                    }
+                    if (stillRetained.size !=
+                        retainedNow.size
+                    ) {
+                        notYetRestored.set(stillRetained)
+                    }
+                }
                 DownloadQueueUx.mergePendingMirror(
                     notYetRestored.get(),
-                    pending + listOfNotNull(
-                        waitingJob("youtube", engineState),
-                        waitingJob("tiktok", tiktokState),
-                        waitingJob("facebook", facebookState),
-                    ),
+                    current,
                 )
             // v4.04: progress ticks re-emit snapshots many
             // times a second. Only an actual pending-list
@@ -582,6 +631,9 @@ class MusicApp : Application(), ImageLoaderFactory {
                     DownloadQueue.status.value != null,
                 podcastQueueActive =
                     PodcastDownloadManager.status.value != null,
+                // v4.39: updater lane alone re-arms too.
+                updaterLaneActive =
+                    UpdateViewModel.laneStatus.value != null,
             )
         ) {
             return
