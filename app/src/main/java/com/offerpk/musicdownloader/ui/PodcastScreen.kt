@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,11 +71,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.offerpk.musicdownloader.MusicApp
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.PodcastDownloadStatus
 import com.offerpk.musicdownloader.download.PodcastEpisode
@@ -208,7 +210,30 @@ fun PodcastScreen(
         )
     }
     val urduState by urduController.state.collectAsState()
-    val podcastListState = rememberLazyListState()
+    // Episode filter chips (v4.38): display-only, the
+    // whole list still drives storage/cleanup/delete.
+    var episodeFilter by rememberSaveable {
+        mutableStateOf<PodcastEpisodeFilter>(PodcastEpisodeFilter.ALL)
+    }
+    // Per-filter scroll (v4.39): each filter keeps its
+    // own saveable list state, so switching All ->
+    // Unplayed -> Downloaded and back lands exactly
+    // where that filter was left, rotation included.
+    // The filter still only changes what is displayed.
+    val allListState = rememberSaveable(
+        saver = LazyListState.Saver,
+    ) { LazyListState() }
+    val unplayedListState = rememberSaveable(
+        saver = LazyListState.Saver,
+    ) { LazyListState() }
+    val downloadedListState = rememberSaveable(
+        saver = LazyListState.Saver,
+    ) { LazyListState() }
+    val podcastListState = when (episodeFilter) {
+        PodcastEpisodeFilter.ALL -> allListState
+        PodcastEpisodeFilter.UNPLAYED -> unplayedListState
+        PodcastEpisodeFilter.DOWNLOADED -> downloadedListState
+    }
     val urduLanguageAnchor = remember { BringIntoViewRequester() }
     LaunchedEffect(urduLandingRequest) {
         if (urduLandingRequest > 0) {
@@ -238,11 +263,6 @@ fun PodcastScreen(
         mutableStateOf(false)
     }
     var cleanupConfirm by remember { mutableStateOf(false) }
-    // Episode filter chips (v4.38): display-only, the
-    // whole list still drives storage/cleanup/delete.
-    var episodeFilter by rememberSaveable {
-        mutableStateOf<PodcastEpisodeFilter>(PodcastEpisodeFilter.ALL)
-    }
     var unsubscribeConfirmUrl by remember { mutableStateOf<String?>(null) }
 
     val resolving = state is PodcastState.Resolving
@@ -1583,6 +1603,18 @@ private fun PodcastNowPlayingCard(
                 modifier = Modifier.fillMaxWidth().semantics {
                     contentDescription = seekLabel
                     stateDescription = seekState
+                    // v4.39: TalkBack setProgress quantised
+                    // to the same 15s step as the jump
+                    // buttons, never a huge slice.
+                    setProgress { requested ->
+                        onSeek(
+                            SeekBarPolicy.accessibilityTargetMs(
+                                requested, positionMs, durationMs,
+                                stepMs = 15_000L,
+                            ),
+                        )
+                        true
+                    }
                     customActions = listOf(
                         CustomAccessibilityAction(seekBackLabel) {
                             onJump(-15_000L); true
@@ -1931,6 +1963,7 @@ private fun PodcastSubscriptionCard(
                         java.text.DateFormat.getDateTimeInstance(
                             java.text.DateFormat.SHORT,
                             java.text.DateFormat.SHORT,
+                            EffectiveAppLanguage.locale(),
                         ).format(
                             java.util.Date(subscription.lastCheckedMs),
                         ),
@@ -2019,6 +2052,7 @@ private fun PodcastSubscriptionCard(
                         java.text.DateFormat.getDateTimeInstance(
                             java.text.DateFormat.SHORT,
                             java.text.DateFormat.SHORT,
+                            EffectiveAppLanguage.locale(),
                         ).format(java.util.Date(nextMs)),
                     )
                 },

@@ -1,8 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
+import com.offerpk.musicdownloader.ai.AiNetworkPolicy
 import com.offerpk.musicdownloader.data.SettingsStore
 
 /**
@@ -89,18 +88,17 @@ object AiPrivacySettings {
             .apply()
     }
 
-    /** True on an unmetered connection (normally Wi-Fi). */
-    fun isUnmetered(context: Context): Boolean {
-        val manager = context.applicationContext
-            .getSystemService(ConnectivityManager::class.java)
-            ?: return false
-        val network = manager.activeNetwork ?: return false
-        val capabilities =
-            manager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasCapability(
-            NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
-        )
-    }
+    /**
+     * True only on validated unmetered Wi-Fi (v4.39).
+     * This used to read NOT_METERED alone, so captive
+     * Wi-Fi (hotel/cafe sign-in page, no real internet)
+     * counted as Wi-Fi and automatic Podcast AI / index
+     * traffic fired into a dead network. The shared
+     * [AiNetworkPolicy] truth now decides; manual taps
+     * never come through here and stay exempt.
+     */
+    fun isUnmetered(context: Context): Boolean =
+        AiNetworkPolicy.isValidatedUnmetered(context)
 
     /** May the Podcast AI card fetch by itself right now? */
     fun mayAutoFetchPodcastAi(context: Context): Boolean =
@@ -125,7 +123,8 @@ object AiAutoNetworkPolicy {
     /**
      * Automatic network use is allowed only when the feature's
      * own switch is on and, if the Wi-Fi gate is on, the
-     * connection is unmetered. Manual taps never come here.
+     * connection is validated unmetered (v4.39: captive
+     * Wi-Fi does not count). Manual taps never come here.
      */
     fun mayAutoNetwork(
         enabled: Boolean,

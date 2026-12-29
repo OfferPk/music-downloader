@@ -906,7 +906,8 @@ internal fun SmartPlaylistEditorDialog(
                 )
                 preview.songs.take(5).forEach { song ->
                     Text(
-                        text = "• ${song.title} — ${song.uploader}",
+                        text = "• ${song.title} — " +
+                        displayArtist(song.uploader, stringResource(R.string.library_unknown_artist)),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme
                             .onSurfaceVariant,

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.playback.CarControlSizes
 import com.offerpk.musicdownloader.playback.CarDashboardState
@@ -67,11 +68,18 @@ import com.offerpk.musicdownloader.playback.carSectionCounts
 import com.offerpk.musicdownloader.playback.carVisibleSongs
 import com.offerpk.musicdownloader.playback.initialCarState
 
+/**
+ * TalkBack name (v4.39): the app language the user
+ * chose decides — Urdu script aap-form in an Urdu app
+ * even on an English phone, English in an English app
+ * even on an Urdu phone. Roman Urdu is internal voice
+ * matching only and is never spoken or shown.
+ */
 private fun carTalkBack(
     label: com.offerpk.musicdownloader.playback.CarLabel,
 ): String =
-    if (java.util.Locale.getDefault().language == "ur") {
-        label.romanUrdu
+    if (EffectiveAppLanguage.isUrdu()) {
+        label.urduScript
     } else {
         label.english
     }
@@ -83,8 +91,8 @@ private fun carTalkBack(
  * controls big enough for a thumb. There is deliberately no
  * search box and no typing anywhere on this screen — the warning
  * at the top says so — and every control carries a voice-safe
- * label naming its section, in English with a Roman Urdu line
- * under it. Opening this screen never starts playback; the
+ * label naming its section, with the Urdu-script line
+ * under it (Roman Urdu is voice matching only, v4.39). Opening this screen never starts playback; the
  * Bluetooth switches at the bottom are explicit opt-ins, set
  * before driving.
  */
@@ -198,11 +206,14 @@ fun CarModeScreen(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.semantics { heading() },
                     )
-                    Text(
-                        text = CarLabels.title.romanUrdu,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (!EffectiveAppLanguage.isUrdu()) {
+                        Text(
+                            text = CarLabels.title.urduScript,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
                 }
                 val exitLabel = stringResource(R.string.car_exit)
                 OutlinedButton(
@@ -254,10 +265,13 @@ fun CarModeScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
-                        Text(
-                            text = CarLabels.warning.romanUrdu,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
+                        if (!EffectiveAppLanguage.isUrdu()) {
+                            Text(
+                                text = CarLabels.warning.urduScript,
+                                style = MaterialTheme.typography
+                                    .bodyLarge,
+                            )
+                        }
                     }
                 }
             }
@@ -553,7 +567,7 @@ fun CarModeScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = song.uploader,
+                            text = displayArtist(song.uploader, stringResource(R.string.library_unknown_artist)),
                             fontSize = 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -609,8 +623,8 @@ fun CarModeScreen(
                         title = stringResource(
                             R.string.settings_car_open,
                         ),
-                        romanUrdu =
-                            CarLabels.openOnConnect.romanUrdu,
+                        urduScript =
+                            CarLabels.openOnConnect.urduScript,
                         checked = openOnConnect,
                         onCheckedChange = onOpenOnConnectChange,
                     )
@@ -618,8 +632,8 @@ fun CarModeScreen(
                         title = stringResource(
                             R.string.settings_bt_autoplay,
                         ),
-                        romanUrdu =
-                            CarLabels.autoPlayOnConnect.romanUrdu,
+                        urduScript =
+                            CarLabels.autoPlayOnConnect.urduScript,
                         checked = autoPlayOnConnect,
                         onCheckedChange = onAutoPlayOnConnectChange,
                     )
@@ -668,7 +682,9 @@ private fun CarNowPlayingCard(
                                 currentSong.category,
                             ),
                         ),
-                    ) + " · " + currentSong.uploader,
+                    ) + " · " + displayArtist(
+                        currentSong.uploader, stringResource(R.string.library_unknown_artist),
+                    ),
                     style = MaterialTheme.typography.bodyLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -778,14 +794,16 @@ private fun CarNowPlayingCard(
                         modifier = Modifier.padding(start = 12.dp),
                     ) {
                         Text(
-                            text = playListLabel.english,
+                            text = carTalkBack(playListLabel),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                         )
-                        Text(
-                            text = playListLabel.romanUrdu,
-                            fontSize = 15.sp,
-                        )
+                        if (!EffectiveAppLanguage.isUrdu()) {
+                            Text(
+                                text = playListLabel.urduScript,
+                                fontSize = 15.sp,
+                            )
+                        }
                     }
                 }
             }
@@ -838,10 +856,12 @@ private fun CarNowPlayingCard(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(
-                        text = repeatLabel.romanUrdu,
-                        fontSize = 15.sp,
-                    )
+                    if (!EffectiveAppLanguage.isUrdu()) {
+                        Text(
+                            text = repeatLabel.urduScript,
+                            fontSize = 15.sp,
+                        )
+                    }
                 }
             }
             if (repeatMode != Player.REPEAT_MODE_OFF) {
@@ -862,7 +882,7 @@ private fun CarNowPlayingCard(
 @Composable
 private fun CarSwitchRow(
     title: String,
-    romanUrdu: String,
+    urduScript: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -880,7 +900,16 @@ private fun CarSwitchRow(
                 onValueChange = onCheckedChange,
             )
             .semantics {
-                contentDescription = title + ". " + romanUrdu
+                // TalkBack: localized title, plus the
+                // Urdu-script line only in an English app
+                // (in Urdu the title already says it).
+                contentDescription = if (
+                    EffectiveAppLanguage.isUrdu()
+                ) {
+                    title
+                } else {
+                    title + ". " + urduScript
+                }
             },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -890,11 +919,14 @@ private fun CarSwitchRow(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
             )
-            Text(
-                text = romanUrdu,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (!EffectiveAppLanguage.isUrdu()) {
+                Text(
+                    text = urduScript,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
         }
         Switch(
             checked = checked,

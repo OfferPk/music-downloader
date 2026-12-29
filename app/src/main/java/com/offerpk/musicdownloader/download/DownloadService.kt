@@ -52,6 +52,15 @@ import kotlinx.coroutines.launch
  * a background refusal parks the transfer in the
  * ViewModel, so this service never has to guess.
  *
+ * Lifecycle (v4.39): stopping rechecks the current
+ * lane flows and uses stopSelf(latestStartId), so a
+ * stale idle emission or an older start can never
+ * pull protection from a lane that just woke; the
+ * updater lane re-arms this service on foreground
+ * return like the queues; onTimeout consumes the
+ * session summary and posts a paused note without
+ * killing any transfer.
+ *
  * Notification channel: the existing "downloads" (Download
  * Progress) channel is deliberately reused for podcast episodes
  * instead of adding a second channel. Audit (v2.62): it is the
@@ -87,6 +96,10 @@ class DownloadService : Service() {
     // reports. Starts false so a podcast-only service
     // start never summarises a session it did not see.
     private var songsWereActive = false
+    // Latest start id (v4.39): stopSelf(startId) so
+    // a stop decided for an older start can never
+    // kill a service a newer start just re-armed.
+    private var latestStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -119,6 +132,7 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         when (intent?.action) {
             ACTION_CANCEL -> {
                 // Current only (v4.37): queued and
@@ -179,8 +193,13 @@ class DownloadService : Service() {
                         if (songs == null && podcast == null &&
                             updater == null
                         ) {
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                            stopSelf()
+                            // Recheck the CURRENT flows
+                            // before stopping (v4.39): this
+                            // emission may already be stale
+                            // — a lane that just started
+                            // must not lose its service to
+                            // an older idle reading.
+                            stopIfStillIdle()
                         } else {
                             showNotification(
                                 songs, podcast, updater,
@@ -199,8 +218,84 @@ class DownloadService : Service() {
      * resume from their saved state on next launch.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        // v4.39: consume the session summary either
+        // way (it must never replay later) and tell
+        // the user plainly that downloads paused —
+        // transfers themselves are NOT killed here:
+        // queue/updater jobs keep their saved state
+        // and resume on next launch/foreground re-arm,
+        // .part bytes untouched. Only the foreground
+        // protection ends, as Android requires.
+        postSessionSummaryIfDue()
+        songsWereActive = false
+        postPausedNotification()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
+    }
+
+    /**
+     * Stop only if every lane is STILL idle on a
+     * fresh read (v4.39), and only for the latest
+     * start: stopSelf(latestStartId) is a no-op when
+     * a newer start has already re-armed the service.
+     * If a lane woke in the race, refresh its
+     * notification instead of stopping under it.
+     */
+    private fun stopIfStillIdle() {
+        val songs = DownloadQueue.status.value
+        val podcast = PodcastDownloadManager.status.value
+        val updater = UpdateViewModel.laneStatus.value
+        if (songs == null && podcast == null &&
+            updater == null
+        ) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(latestStartId)
+        } else {
+            showNotification(
+                songs, podcast, updater, force = true,
+            )
+        }
+    }
+
+    /**
+     * Paused note after an FGS timeout (v4.39),
+     * reusing existing strings: downloads are paused
+     * safely and continue by themselves — no new
+     * string keys in this slice.
+     */
+    private fun postPausedNotification() {
+        val openApp = PendingIntent.getActivity(
+            this,
+            5,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = getString(
+            R.string.err_update_paused_continue,
+        )
+        val notification = NotificationCompat.Builder(
+            this, SUMMARY_CHANNEL_ID,
+        )
+            .setSmallIcon(
+                android.R.drawable.stat_sys_download_done,
+            )
+            .setContentTitle(
+                getString(R.string.notif_downloads_channel),
+            )
+            .setContentText(text)
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(text),
+            )
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setContentIntent(openApp)
+            .build()
+        runCatching {
+            getSystemService(NotificationManager::class.java)
+                .notify(PAUSED_NOTIFICATION_ID, notification)
+        }
     }
 
     override fun onDestroy() {
@@ -222,7 +317,7 @@ class DownloadService : Service() {
             updater == null
         ) {
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopSelf(latestStartId)
         } else {
             showNotification(
                 songs, podcast, updater, force = true,
@@ -236,13 +331,15 @@ class DownloadService : Service() {
         updater: UpdaterLaneStatus?,
         force: Boolean = false,
     ) {
-        val notification =
-            buildNotification(songs, podcast, updater)
-        // Progress callbacks fire often; only re-post when something
-        // the user can see actually changed.
+        // Key first (v4.39): progress callbacks fire
+        // often; an unchanged key must not pay for
+        // building a whole notification (strings,
+        // PendingIntents) only to throw it away.
         val key = notificationKey(songs, podcast, updater)
         if (!force && key == lastNotificationKey) return
         lastNotificationKey = key
+        val notification =
+            buildNotification(songs, podcast, updater)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -621,6 +718,7 @@ class DownloadService : Service() {
         private const val SUMMARY_CHANNEL_ID = "download_summary"
         private const val NOTIFICATION_ID = 2001
         private const val SUMMARY_NOTIFICATION_ID = 2002
+        private const val PAUSED_NOTIFICATION_ID = 2003
         private const val ACTION_CANCEL =
             "com.offerpk.musicdownloader.action.CANCEL_DOWNLOADS"
         private const val ACTION_CANCEL_PODCAST =

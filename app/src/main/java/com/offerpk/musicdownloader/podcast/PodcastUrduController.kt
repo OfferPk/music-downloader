@@ -1,8 +1,7 @@
 package com.offerpk.musicdownloader.podcast
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
+import com.offerpk.musicdownloader.ai.AiNetworkPolicy
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -162,13 +161,17 @@ class PodcastUrduController(
 
     /**
      * The user pressed "download the Urdu model": only then, and
-     * only on an unmetered connection, may ~30 MB move.
+     * only on validated unmetered Wi-Fi, may ~30 MB move.
+     * Captive Wi-Fi (v4.39) is NOT_METERED but unvalidated,
+     * so it no longer counts as the Wi-Fi the button
+     * promises; the press itself stays the user's choice
+     * and is never blocked by the auto-network switches.
      */
     fun downloadModel() {
         val id = videoId ?: return
         if (!PodcastUrduPolicy.mayDownloadModel(
                 userPressedDownload = true,
-                unmeteredConnection = isUnmetered(),
+                unmeteredConnection = isValidatedUnmetered(),
             )
         ) {
             _state.value = PodcastUrduState.Fallback(
@@ -582,17 +585,9 @@ class PodcastUrduController(
         }
     }
 
-    private fun isUnmetered(): Boolean {
-        val manager = appContext.getSystemService(
-            ConnectivityManager::class.java,
-        ) ?: return false
-        val network = manager.activeNetwork ?: return false
-        val capabilities =
-            manager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasCapability(
-            NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
-        )
-    }
+    /** Shared validated-unmetered truth (v4.39). */
+    private fun isValidatedUnmetered(): Boolean =
+        AiNetworkPolicy.isValidatedUnmetered(appContext)
 
     companion object {
         /** Urdu/Arabic script block check for translated text. */

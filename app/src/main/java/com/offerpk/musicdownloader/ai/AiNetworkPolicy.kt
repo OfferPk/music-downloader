@@ -58,6 +58,17 @@ object AiNetworkPolicy {
         metered: Boolean,
     ): Boolean = !validatedInternet || metered
 
+    /**
+     * Validated-unmetered truth (v4.39): the only network
+     * automatic AI / Urdu-model traffic may spend on when
+     * its Wi-Fi gate is on. Captive Wi-Fi is NOT_METERED
+     * but unvalidated, so it never counts as Wi-Fi here.
+     */
+    fun validatedUnmetered(
+        validatedInternet: Boolean,
+        metered: Boolean,
+    ): Boolean = validatedInternet && !metered
+
     fun mayUseNetwork(decision: AiAutoNetworkDecision): Boolean =
         decision == AiAutoNetworkDecision.ALLOWED ||
             decision == AiAutoNetworkDecision.MANUAL
@@ -109,6 +120,16 @@ object AiNetworkPolicy {
             ),
         )
     }
+
+    /**
+     * True only on a validated, unmetered connection
+     * (v4.39): the single Wi-Fi truth for automatic AI
+     * traffic and the Urdu model download. Every caller
+     * that used to read NOT_METERED alone (captive Wi-Fi
+     * passed) goes through here instead.
+     */
+    fun isValidatedUnmetered(context: Context): Boolean =
+        !isMetered(context)
 }
 
 /**

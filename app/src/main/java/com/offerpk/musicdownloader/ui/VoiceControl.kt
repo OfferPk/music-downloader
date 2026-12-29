@@ -40,9 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.playback.VoiceCommandParser
 import com.offerpk.musicdownloader.playback.VoiceParseResult
-import java.util.Locale
 
 /** What the user is told after a voice command (toast + TalkBack). */
 data class VoiceFeedback(
@@ -123,12 +123,14 @@ fun VoiceCommandButton(
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
                 )
-                // The phone's language decides what the service
-                // expects; the parser accepts English, Roman
-                // Urdu and Urdu script either way.
+                // v4.39: the app language the user chose
+                // decides what the service expects (Phone
+                // still follows the phone); the parser
+                // accepts English, Roman Urdu and Urdu
+                // script either way.
                 putExtra(
                     RecognizerIntent.EXTRA_LANGUAGE,
-                    Locale.getDefault().toLanguageTag(),
+                    EffectiveAppLanguage.languageTag(),
                 )
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)

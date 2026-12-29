@@ -277,17 +277,26 @@ class DownloadEngine(
                     .NetworkCallback() {
                     override fun onAvailable(
                         network: android.net.Network,
-                    ) = refreshNetworkBadge()
+                    ) {
+                        refreshNetworkBadge()
+                        onNetworkTruthChanged()
+                    }
 
                     override fun onLost(
                         network: android.net.Network,
-                    ) = refreshNetworkBadge()
+                    ) {
+                        refreshNetworkBadge()
+                        onNetworkTruthChanged()
+                    }
 
                     override fun onCapabilitiesChanged(
                         network: android.net.Network,
                         capabilities: android.net
                             .NetworkCapabilities,
-                    ) = refreshNetworkBadge()
+                    ) {
+                        refreshNetworkBadge()
+                        onNetworkTruthChanged()
+                    }
                 }
             try {
                 manager.registerDefaultNetworkCallback(callback)
@@ -410,6 +419,110 @@ class DownloadEngine(
         gateBlockNow()?.let { block ->
             throw DownloadQueue.GateBlockedException(block)
         }
+    }
+
+    // ---- Active Wi-Fi park (v4.39) ------------------------------
+    // Wi-Fi loss under a RUNNING song/Facebook/TikTok/
+    // shared download parks it as QueuedForWifi instead
+    // of spending metered data. One confirm job at a
+    // time: the first metered reading starts the flap
+    // window, an unmetered reading cancels it, and at
+    // the end the truth is re-read before anything
+    // stops. Schedule/budget closings never park a
+    // running job — only the Wi-Fi gate does.
+    private var wifiParkConfirmJob: Job? = null
+
+    /**
+     * Network truth changed (badge callback, waiting
+     * watcher, scheduler wake, Wi-Fi Only toggled):
+     * arm or disarm the active-park confirm window.
+     * Cheap when nothing can park: no confirm job is
+     * started while unmetered or Wi-Fi Only is off.
+     */
+    fun onNetworkTruthChanged() {
+        synchronized(this) {
+            if (DownloadQueue.activeCount() == 0 ||
+                !WifiOnlyGate.shouldParkActive(
+                    wifiOnlyEnabled =
+                        settings.wifiOnlyDownloads,
+                    metered = isMeteredConnection(),
+                    // Per-job grant exemption is the
+                    // queue's call at park time; here a
+                    // granted job simply does not park.
+                    liveExplicitGrant = false,
+                )
+            ) {
+                wifiParkConfirmJob?.cancel()
+                wifiParkConfirmJob = null
+                return
+            }
+            if (wifiParkConfirmJob?.isActive == true) return
+            wifiParkConfirmJob = scope.launch {
+                delay(WifiOnlyGate.PARK_CONFIRM_DELAY_MS)
+                synchronized(this@DownloadEngine) {
+                    wifiParkConfirmJob = null
+                }
+                // Re-read the truth at confirm time: a
+                // roam that healed, the setting turned
+                // off, or unmetered back — no park.
+                if (WifiOnlyGate.parkConfirmed(
+                        wifiOnlyEnabled =
+                            settings.wifiOnlyDownloads,
+                        metered = isMeteredConnection(),
+                        liveExplicitGrant = false,
+                    )
+                ) {
+                    DownloadQueue.parkActiveForWifi()
+                }
+            }
+        }
+    }
+
+    /**
+     * Park THIS engine's running job for Wi-Fi
+     * (v4.39 queue callback): stop the transfer
+     * WITHOUT the cancel path — no Idle (the queue
+     * would read cancelled + sweep .part), no history
+     * row, .part and measured usage kept — and publish
+     * QueuedForWifi with the task's exact
+     * url/category/options, so the waiting release
+     * auto-resumes the same job on unmetered and the
+     * pending mirror persists it across process death.
+     * False when [task] is not the running job.
+     */
+    private fun parkActiveDownloadForWifi(
+        task: DownloadQueue.Task,
+    ): Boolean {
+        synchronized(this) {
+            if (activeTaskRef !== task) return false
+            val state = _state.value
+            if (state !is DownloadState.FetchingInfo &&
+                state !is DownloadState.Downloading &&
+                state !== DownloadState.Preparing
+            ) {
+                return false
+            }
+            activeTaskRef = null
+            duplicateCheckEpoch++
+            // Late callbacks of the stopped transfer
+            // carry the old generation and cannot
+            // overwrite the parked state.
+            generation++
+            activeJob?.cancel()
+            activeJob = null
+            currentJob?.cancel()
+            currentJob = null
+            activeDownloadStartedAtMs = 0L
+            // Terminal usage flush (v4.39): bytes
+            // already measured land in the ledger now,
+            // not at some later job's tick.
+            flushUsageAccumulator()
+            _state.value = DownloadState.QueuedForWifi(
+                task.url, task.category, task.options,
+            )
+        }
+        watchForUnmeteredNetwork()
+        return true
     }
 
     /** Import a user-picked cookies.txt; false = not usable. */
@@ -585,6 +698,15 @@ class DownloadEngine(
     /** The coroutine running the single download / whole playlist. */
     @Volatile
     private var activeJob: Job? = null
+
+    /**
+     * The queue task running right now (v4.39), set at
+     * job start: the active Wi-Fi park may only stop
+     * THIS exact task — a park racing a finish must
+     * never stop the next job on the shared state.
+     */
+    @Volatile
+    private var activeTaskRef: DownloadQueue.Task? = null
 
     /**
      * App-owned music folder — no storage permission needed
@@ -894,8 +1016,35 @@ class DownloadEngine(
     /** Last cumulative progress bytes per owner, for usage deltas. */
     private val usageLastBytes = mutableMapOf<String, Long>()
 
+    /**
+     * Ledger write batching (v4.39): recordable deltas
+     * buffer 256 KB / 2 s before one prefs write,
+     * instead of a write per progress tick per engine.
+     * Guarded by the same lock as [usageLastBytes];
+     * terminal paths flush it whole (see [flushUsage],
+     * the Wi-Fi park, and [resetUsageTracker]).
+     */
+    private val usageAccumulator = UsageAccumulator()
+
+    /**
+     * Write whatever the accumulator holds right now
+     * (v4.39 terminal flush). Safe any time: an empty
+     * accumulator writes nothing, and a second flush
+     * can never double-count.
+     */
+    fun flushUsageAccumulator() {
+        val bytes = synchronized(usageLastBytes) {
+            usageAccumulator.flush()
+        }
+        if (bytes > 0L) settings.recordDownloadUsage(bytes)
+    }
+
     /** A new job for [owner]: its first progress tick counts fresh. */
     fun resetUsageTracker(owner: String) {
+        // v4.39: the previous job's buffered bytes are
+        // flushed before the baseline resets — a reset
+        // must never drop measured usage.
+        flushUsageAccumulator()
         synchronized(usageLastBytes) { usageLastBytes.remove(owner) }
     }
 
@@ -906,22 +1055,30 @@ class DownloadEngine(
      * when Wi-Fi-unlimited is off).
      */
     fun recordProgressUsage(owner: String, downloadedBytes: Long) {
-        val delta = synchronized(usageLastBytes) {
-            val d = DownloadDataSaver.progressDelta(
+        val recordable = DownloadDataSaver.shouldRecordUsage(
+            metered = isMeteredConnection(),
+            wifiUnlimited = settings.wifiUnlimitedDataSaver,
+        )
+        val toWrite = synchronized(usageLastBytes) {
+            val delta = DownloadDataSaver.progressDelta(
                 usageLastBytes[owner], downloadedBytes,
             )
             if (downloadedBytes > 0L) {
                 usageLastBytes[owner] = downloadedBytes
             }
-            d
+            // v4.39: buffer, don't write per tick. The
+            // recordable decision is still made per
+            // tick on THIS connection, exactly as
+            // before — only the prefs write batches.
+            if (delta > 0L && recordable) {
+                usageAccumulator.add(
+                    delta, System.currentTimeMillis(),
+                )
+            } else {
+                0L
+            }
         }
-        if (delta > 0L && DownloadDataSaver.shouldRecordUsage(
-                metered = isMeteredConnection(),
-                wifiUnlimited = settings.wifiUnlimitedDataSaver,
-            )
-        ) {
-            settings.recordDownloadUsage(delta)
-        }
+        if (toWrite > 0L) settings.recordDownloadUsage(toWrite)
     }
 
     /**
@@ -931,20 +1088,27 @@ class DownloadEngine(
      * next job starts from its own baseline.
      */
     fun flushUsage(owner: String, finalBytes: Long) {
-        val delta = synchronized(usageLastBytes) {
-            val d = DownloadDataSaver.finalFlushDelta(
+        val recordable = DownloadDataSaver.shouldRecordUsage(
+            metered = isMeteredConnection(),
+            wifiUnlimited = settings.wifiUnlimitedDataSaver,
+        )
+        val toWrite = synchronized(usageLastBytes) {
+            val delta = DownloadDataSaver.finalFlushDelta(
                 usageLastBytes[owner], finalBytes,
             )
             usageLastBytes.remove(owner)
-            d
+            // Terminal flush (v4.39): the tail delta
+            // AND everything still buffered write in
+            // one ledger update; nothing measured is
+            // left behind for a later job to inherit.
+            val tail = if (delta > 0L && recordable) {
+                delta
+            } else {
+                0L
+            }
+            usageAccumulator.flush() + tail
         }
-        if (delta > 0L && DownloadDataSaver.shouldRecordUsage(
-                metered = isMeteredConnection(),
-                wifiUnlimited = settings.wifiUnlimitedDataSaver,
-            )
-        ) {
-            settings.recordDownloadUsage(delta)
-        }
+        if (toWrite > 0L) settings.recordDownloadUsage(toWrite)
     }
 
     /**
@@ -1175,6 +1339,9 @@ class DownloadEngine(
 
     /** Queue callback: cancel the download that is actually running. */
     private fun cancelActiveDownload() {
+        activeTaskRef = null
+        // Terminal usage flush (v4.39).
+        flushUsageAccumulator()
         duplicateCheckEpoch++
         generation++
         // Cancelling the coroutine stops a playlist between songs;
@@ -1821,6 +1988,13 @@ class DownloadEngine(
                         onNetworkChanged()
                     }
 
+                    // v4.39: Wi-Fi loss is the active-park
+                    // trigger; without onLost a drop to
+                    // no-network never reached the watcher.
+                    override fun onLost(network: android.net.Network) {
+                        onNetworkChanged()
+                    }
+
                     override fun onCapabilitiesChanged(
                         network: android.net.Network,
                         capabilities: android.net.NetworkCapabilities,
@@ -1843,6 +2017,9 @@ class DownloadEngine(
     }
 
     private fun onNetworkChanged() {
+        // v4.39: arm/disarm the active Wi-Fi park
+        // confirm window on every network change.
+        onNetworkTruthChanged()
         maybeStartWifiWaiting()
         val actions = synchronized(networkWatchers) {
             networkWatchers.toList()
@@ -1855,7 +2032,13 @@ class DownloadEngine(
      * the window/quiet/Wi-Fi/charging rules and the older gates.
      * Safe to call any time; it only acts on a waiting state.
      */
-    fun onScheduleWake() = maybeStartWifiWaiting()
+    fun onScheduleWake() {
+        // v4.39: a wake (incl. Wi-Fi Only just turned
+        // on) also re-checks the active park; schedule
+        // closings themselves never park a running job.
+        onNetworkTruthChanged()
+        maybeStartWifiWaiting()
+    }
 
     private fun maybeStartWifiWaiting() {
         // A job held by the Wi-Fi gate or the budget gate starts
@@ -2158,6 +2341,9 @@ class DownloadEngine(
                     parkYoutubeGateBlocked(task, block)
                 },
                 cancelActive = { cancelActiveDownload() },
+                parkActiveForWifi = { task ->
+                    parkActiveDownloadForWifi(task)
+                },
                 onRemovedFromQueue = {
                     // Queued-cancel isolation (v2.96): only
                     // reset the shared engine state when no
@@ -2563,6 +2749,7 @@ class DownloadEngine(
                     gateGuardOrThrow(task)
                     beginSharedAudioDownload(
                         url, sourceLabel, category, snapshot,
+                        task,
                     )
                 },
                 gateCheck = { gateBlockNow() },
@@ -2570,6 +2757,9 @@ class DownloadEngine(
                     parkYoutubeGateBlocked(task, block)
                 },
                 cancelActive = { cancelActiveDownload() },
+                parkActiveForWifi = { task ->
+                    parkActiveDownloadForWifi(task)
+                },
                 onRemovedFromQueue = {
                     // Queued-cancel isolation (v2.96): only
                     // reset the shared engine state when no
@@ -2609,7 +2799,11 @@ class DownloadEngine(
         sourceLabel: String,
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
+        task: DownloadQueue.Task,
     ) {
+        // v4.39: exact running-task identity for the
+        // active Wi-Fi park.
+        activeTaskRef = task
         resetUsageTracker(OWNER)
         val gen = ++generation
         activeDownloadStartedAtMs = System.currentTimeMillis()
@@ -2712,6 +2906,9 @@ context.getString(R.string.err_link_unreadable),
         snapshot: QueueDownloadOptions.Snapshot,
         task: DownloadQueue.Task,
     ) {
+        // v4.39: exact running-task identity for the
+        // active Wi-Fi park.
+        activeTaskRef = task
         resetUsageTracker(OWNER)
         val gen = ++generation
         activeDownloadStartedAtMs = System.currentTimeMillis()

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -31,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.data.ContentCategory
 import androidx.compose.material3.AlertDialog
@@ -187,9 +190,15 @@ fun DownloadsQueueScreen(
     // cards, never jobs. Every bulk button below (cancel
     // all queued / held, retry all, clear) and its count
     // stays on the TOTAL list whatever chip is picked.
-    var categoryFilter by remember {
+    // v4.39: filter + scroll survive rotation and tab
+    // switches (saveable). Display only, as before:
+    // bulk actions and counts stay on the total list.
+    var categoryFilter by rememberSaveable {
         mutableStateOf(DownloadQueueUx.CategoryFilter.ALL)
     }
+    val queueListState = rememberSaveable(
+        saver = LazyListState.Saver,
+    ) { LazyListState() }
     val filterCounts = DownloadQueueUx.filterCounts(
         categories = snapshots.map { it.category } +
             waitingJobs.map { it.category } +
@@ -386,6 +395,7 @@ fun DownloadsQueueScreen(
         LocalConfiguration.current.screenWidthDp,
     )
     LazyColumn(
+        state = queueListState,
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -845,6 +855,8 @@ fun DownloadsQueueScreen(
                                                     .SHORT,
                                                 java.text.DateFormat
                                                     .SHORT,
+                                                EffectiveAppLanguage
+                                                    .locale(),
                                             ).format(
                                                 java.util.Date(
                                                     subscriptionSummary

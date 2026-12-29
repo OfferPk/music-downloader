@@ -251,12 +251,12 @@ class JournalAnchorsV384Test {
         )
     }
 
-    @Test fun everyDownloadTabEntryHasAnchorExactly15() {
-        // v4.37: + auto-start-share anchor.
+    @Test fun everyDownloadTabEntryHasAnchorExactly16() {
+        // v4.37: + auto-start-share anchor. v4.39: + settings-reset anchor.
         val downloadEntries = ToolsCatalog.entries.filter {
             it.destination == ToolsDestination.DOWNLOAD_TAB
         }
-        assertEquals(15, downloadEntries.size)
+        assertEquals(16, downloadEntries.size)
         val anchors = downloadEntries.map {
             DownloadAnchors.forEntry(it)
         }

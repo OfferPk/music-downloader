@@ -47,6 +47,13 @@ enum class SettingsResetGroup {
 
 object SettingsResetPolicy {
 
+    /**
+     * Undo window (v4.39): 15 seconds, banner hoisted to
+     * the top of the Download tab so it is seen wherever
+     * the reset was tapped from.
+     */
+    const val UNDO_WINDOW_MS = 15_000L
+
     /** Exact allow-list per group. Nothing outside ever resets. */
     fun keysFor(group: SettingsResetGroup): List<String> =
         when (group) {

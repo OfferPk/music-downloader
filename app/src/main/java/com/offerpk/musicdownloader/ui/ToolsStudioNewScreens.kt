@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
@@ -324,12 +325,29 @@ private fun RemixLabSection(
             val result = withContext(Dispatchers.IO) {
                 val source = File(song.filePath)
                 val dir = source.parentFile ?: context.filesDir
-                val stem = song.title.replace(Regex("[^A-Za-z0-9 ]"), "")
-                    .trim().ifBlank { "remix" } + " (" +
-                    (selectedPreset?.name ?: "Remix") + ")"
+                // v4.39: Urdu title stem kept in Urdu
+                // script; suffix is the localized preset
+                // name, never the enum constant.
+                val suffix = selectedPreset?.let { preset ->
+                    context.getString(
+                        presets.first { it.first == preset }.second,
+                    )
+                } ?: context.getString(
+                    R.string.file_stem_fallback_remix,
+                )
+                val stem = com.offerpk.musicdownloader.download
+                    .PublicFileName.derivedStem(
+                        song.title, suffix,
+                        context.getString(
+                            R.string.file_stem_fallback_remix,
+                        ),
+                    )
+                val previewStem = stem + " " + context.getString(
+                    R.string.file_suffix_preview,
+                )
                 val output = AudioTrimmer.uniqueClipFile(
                     if (previewOnly) context.cacheDir else dir,
-                    if (previewOnly) "$stem preview" else stem,
+                    if (previewOnly) previewStem else stem,
                     "m4a",
                 )
                 var ok = AudioTrimmer.remixToM4a(
@@ -342,7 +360,7 @@ private fun RemixLabSection(
                 if (!ok && !cancelled) {
                     val wav = AudioTrimmer.uniqueClipFile(
                         if (previewOnly) context.cacheDir else dir,
-                        if (previewOnly) "$stem preview" else stem,
+                        if (previewOnly) previewStem else stem,
                         "wav",
                     )
                     ok = AudioTrimmer.remixToWav(
@@ -359,8 +377,7 @@ private fun RemixLabSection(
                             id = 0,
                             videoId = song.videoId + "-remix-" +
                                 System.currentTimeMillis(),
-                            title = song.title + " (" +
-                                (selectedPreset?.name ?: "Remix") + ")",
+                            title = song.title + " (" + suffix + ")",
                             filePath = outFile.absolutePath,
                             durationSec = (song.durationSec /
                                 params.sanitized().speed).toLong(),
@@ -1328,7 +1345,7 @@ private fun stationSubtitle(station: RadioStation): String =
         station.language,
         radioSubTags(
             station.tags,
-            java.util.Locale.getDefault().language == "ur",
+            EffectiveAppLanguage.isUrdu(),
         ).joinToString(", "),
 
         if (station.bitrate > 0) "${station.bitrate} kbps" else "",

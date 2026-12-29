@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.Song
@@ -1127,7 +1128,10 @@ private fun OfflineDownloadedList(
 
 /** Local date/time label for a saved-results cache timestamp. */
 private fun savedTimestamp(epochMs: Long): String =
-    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+    DateFormat.getDateTimeInstance(
+        DateFormat.SHORT, DateFormat.SHORT,
+        EffectiveAppLanguage.locale(),
+    )
         .format(Date(epochMs))
 
 /**

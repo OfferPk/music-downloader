@@ -14,6 +14,7 @@ import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
 import com.offerpk.musicdownloader.MainActivity
+import com.offerpk.musicdownloader.data.AppLanguageContext
 import com.offerpk.musicdownloader.R
 import java.io.File
 
@@ -161,6 +162,10 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             context: Context,
             state: NowPlayingWidgetState?,
         ): RemoteViews {
+            // v4.39: the receiver context follows the
+            // phone; every widget string follows the app
+            // language the user chose instead.
+            val localized = AppLanguageContext.wrap(context)
             val views = RemoteViews(context.packageName, R.layout.widget_now_playing)
 
             // Body tap opens the app (navigation only, never plays).
@@ -197,11 +202,11 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 // nothing here can start playback.
                 views.setTextViewText(
                     R.id.widget_title,
-                    context.getString(R.string.widget_empty_title),
+                    localized.getString(R.string.widget_empty_title),
                 )
                 views.setTextViewText(
                     R.id.widget_artist,
-                    context.getString(R.string.widget_empty_hint),
+                    localized.getString(R.string.widget_empty_hint),
                 )
                 views.setViewVisibility(R.id.widget_category, View.GONE)
                 views.setImageViewResource(
@@ -215,8 +220,8 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 setControlEnabled(views, R.id.widget_next, false)
                 setSummaryDescription(
                     views,
-                    context.getString(R.string.widget_empty_title) + ". " +
-                        context.getString(R.string.widget_empty_hint),
+                    localized.getString(R.string.widget_empty_title) + ". " +
+                        localized.getString(R.string.widget_empty_hint),
                 )
                 return views
             }
@@ -224,7 +229,7 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(
                 R.id.widget_title,
                 state.title.ifBlank {
-                    context.getString(R.string.widget_unknown_title)
+                    localized.getString(R.string.widget_unknown_title)
                 },
             )
             views.setTextViewText(R.id.widget_artist, state.artist)
@@ -235,7 +240,7 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             views.setViewVisibility(R.id.widget_category, View.VISIBLE)
             views.setTextViewText(
                 R.id.widget_category,
-                context.getString(categoryLabelRes(state.category)),
+                localized.getString(categoryLabelRes(state.category)),
             )
 
             val artwork = decodeArtwork(context, state.artworkUri)
@@ -266,13 +271,13 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
 
             setSummaryDescription(
                 views,
-                context.getString(
+                localized.getString(
                     R.string.widget_summary_a11y,
                     state.title.ifBlank {
-                        context.getString(R.string.widget_unknown_title)
+                        localized.getString(R.string.widget_unknown_title)
                     },
                     state.artist,
-                    context.getString(categoryLabelRes(state.category)),
+                    localized.getString(categoryLabelRes(state.category)),
                 ),
             )
             return views

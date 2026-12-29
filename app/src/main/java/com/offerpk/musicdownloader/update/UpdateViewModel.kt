@@ -945,11 +945,9 @@ class UpdateViewModel(
      * Notification Cancel for the updater lane
      * (v4.38), generation-safe: only the exact
      * transfer the notification was posted for can be
-     * cancelled by it. Stopping parks the kept .part
-     * bytes (zero deletion — a later manual Download
-     * resumes from them) and clears the pending
-     * record so the cancelled transfer never
-     * auto-resumes itself on the next launch.
+     * cancelled by it. Parks through the shared
+     * [parkCancelledTransfer] — the same meaning as
+     * dialog Cancel (v4.39).
      */
     private fun cancelFromNotification(generation: Int) {
         if (!UpdaterLanePolicy.cancelApplies(
@@ -960,9 +958,31 @@ class UpdateViewModel(
         ) {
             return
         }
+        // Notification tap while away: park quietly,
+        // no dialog pops on return (v4.38/v4.39).
+        parkCancelledTransfer(dialogHidden = true)
+    }
+
+    /**
+     * The ONE updater Cancel meaning (v4.39): dialog
+     * Cancel and notification Cancel both park here.
+     * The dialog path used to delete every kept
+     * variant (.part AND kept APK) and go Idle, while
+     * the notification path parked — same tap, two
+     * truths, and the dialog one threw away resume
+     * bytes the user had already paid data for. Now:
+     * stop the transfer, keep .part and kept APK
+     * exactly as they are (zero deletion — a later
+     * manual Download resumes/reuses them), clear the
+     * pending record so nothing auto-resumes itself,
+     * drop the lane, and return to Available. Only
+     * dialog visibility differs by where the tap was.
+     */
+    private fun parkCancelledTransfer(dialogHidden: Boolean) {
         unregisterGateWake()
         foregroundParkedRelease = null
         downloadGeneration.incrementAndGet()
+        downloadStarting.set(false)
         downloadJob?.cancel()
         downloadJob = null
         try {
@@ -973,7 +993,7 @@ class UpdateViewModel(
         activeConnection = null
         clearPendingDownload()
         _laneStatus.value = null
-        _downloadDialogHidden.value = true
+        _downloadDialogHidden.value = dialogHidden
         val release = lastRelease
         synchronized(stateGate) {
             _state.value = if (release != null) {
@@ -2006,39 +2026,17 @@ class UpdateViewModel(
         startDownload(release, manualOverride = false)
     }
 
-    /** Stop a running APK download and forget it completely. */
+    /**
+     * Dialog Cancel (v4.39): parks through the shared
+     * [parkCancelledTransfer], exactly like the
+     * notification Cancel — .part/kept APK are never
+     * deleted, the pending record clears so nothing
+     * auto-resumes, and the state returns to
+     * Available with the kept bytes ready to resume.
+     * The dialog stays visible showing that truth.
+     */
     fun cancelDownload() {
-        unregisterGateWake()
-        foregroundParkedRelease = null
-        downloadGeneration.incrementAndGet()
-        keptInstallFile = null
-        val context = getApplication<Application>()
-        downloadJob?.cancel()
-        downloadJob = null
-        try {
-            activeConnection?.disconnect()
-        } catch (_: Exception) {
-            // Already gone — cancelling is still complete.
-        }
-        activeConnection = null
-        clearPendingDownload()
-        // User cancelled: remove every kept update variant
-        // (per-ABI names and the pre-v3.29 single name).
-        listOf(updatesDir(context), legacyUpdatesDir(context))
-            .forEach { dir ->
-                dir.listFiles()?.forEach { kept ->
-                    if (kept.name.startsWith(
-                            "music-downloader-update",
-                        )
-                    ) {
-                        kept.delete()
-                    }
-                }
-            }
-        _downloadDialogHidden.value = false
-        synchronized(stateGate) {
-            _state.value = UpdateState.Idle
-        }
+        parkCancelledTransfer(dialogHidden = false)
     }
 
     /**

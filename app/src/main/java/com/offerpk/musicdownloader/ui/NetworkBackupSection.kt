@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.offerpk.musicdownloader.MusicApp
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.ai.AiDailySongsWork
 import androidx.compose.ui.platform.LocalContext
@@ -804,7 +805,10 @@ fun NetworkBackupSection(
                 onCheckedChange = {
                     wifiOnly = it
                     settings.wifiOnlyDownloads = it
-                    if (!it) pokeHeldDownloads()
+                    // v4.39: poke both ways — off releases
+                    // held jobs, on re-checks the active
+                    // Wi-Fi park for a running download.
+                    pokeHeldDownloads()
                 },
                 modifier = Modifier.semantics {
                     contentDescription = wifiOnlyLabel
@@ -1652,7 +1656,11 @@ fun NetworkBackupSection(
             } else {
                 stringResource(
                     R.string.auto_backup_last_at,
-                    DateFormat.getDateTimeInstance()
+                    DateFormat.getDateTimeInstance(
+                        DateFormat.DEFAULT,
+                        DateFormat.DEFAULT,
+                        EffectiveAppLanguage.locale(),
+                    )
                         .format(Date(lastSuccess)),
                 )
             },
@@ -2396,7 +2404,11 @@ fun NetworkBackupSection(
                         if (preview.exportedAt > 0L) {
                             stringResource(
                                 R.string.backup_preview_exported,
-                                DateFormat.getDateTimeInstance()
+                                DateFormat.getDateTimeInstance(
+                        DateFormat.DEFAULT,
+                        DateFormat.DEFAULT,
+                        EffectiveAppLanguage.locale(),
+                    )
                                     .format(Date(preview.exportedAt)),
                             )
                         } else {

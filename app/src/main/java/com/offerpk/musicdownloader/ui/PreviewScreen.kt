@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -237,6 +238,18 @@ fun PreviewScreen(
                 modifier = Modifier.fillMaxWidth().semantics {
                     contentDescription = seekLabel
                     stateDescription = seekState
+                    // v4.39: TalkBack setProgress quantised
+                    // to the same 10s step as the skip
+                    // buttons, never a huge slice.
+                    setProgress { requested ->
+                        onSeek(
+                            SeekBarPolicy.accessibilityTargetMs(
+                                requested, positionMs, durationMs,
+                                stepMs = 10_000L,
+                            ),
+                        )
+                        true
+                    }
                     customActions = listOf(
                         CustomAccessibilityAction(
                             seekBackLabel,

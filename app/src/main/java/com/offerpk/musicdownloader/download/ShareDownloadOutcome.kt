@@ -62,6 +62,35 @@ enum class ShareDownloadOutcome(val messageKey: String) {
 }
 
 /**
+ * Launch-restore retention (v4.39): a saved job whose
+ * restore submit ended CHECKING_DUPLICATE (the async
+ * library check has not queued it yet) or NOT_STARTED
+ * (engine/link refused this attempt) used to fall out
+ * of the pending mirror the moment restore finished —
+ * process death in that window lost the job for good.
+ * Those two outcomes stay in notYetRestored, so the
+ * mirror keeps their saved line, until the job is
+ * actually visible queued/waiting (then the mirror's
+ * own current line owns it and the retained copy is
+ * pruned). HELD_REFUSED_FULL is retained the same
+ * way: the held store refused it, so the mirror line
+ * is its only home. Every other outcome already has
+ * a live home (queue, waiting slot, held store) or
+ * was deliberately not saved (PAUSED_NOT_SAVED), so
+ * retaining it would resurrect a job the user may
+ * cancel. A restore submit that THROWS is retained
+ * by the caller exactly like NOT_STARTED.
+ */
+fun restoreOutcomeRetains(
+    outcome: ShareDownloadOutcome,
+): Boolean = when (outcome) {
+    ShareDownloadOutcome.CHECKING_DUPLICATE,
+    ShareDownloadOutcome.NOT_STARTED,
+    ShareDownloadOutcome.HELD_REFUSED_FULL -> true
+    else -> false
+}
+
+/**
  * One share tap = one hand-off (v3.16). The sheet stayed up
  * while the engine warmed up and the Download button stayed
  * enabled, so a double tap enqueued the same link twice.

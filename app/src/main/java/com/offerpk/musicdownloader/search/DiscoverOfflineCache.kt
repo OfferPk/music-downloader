@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.search
 
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import java.io.File
@@ -206,8 +207,7 @@ internal fun discoverCachePackInfos(
 /** Human size for a pack: "0 B", "812 B", "12 KB", "1.2 MB". */
 internal fun formatDiscoverCacheSize(
     bytes: Long,
-    urdu: Boolean = java.util.Locale.getDefault()
-        .language == "ur",
+    urdu: Boolean = EffectiveAppLanguage.isUrdu(),
 ): String {
     val safe = bytes.coerceAtLeast(0L)
     val b = if (urdu) "بائٹ" else "B"

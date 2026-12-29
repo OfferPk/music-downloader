@@ -108,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.CustomArtwork
 import com.offerpk.musicdownloader.data.Song
@@ -930,6 +931,7 @@ fun SongInfoSheet(
     val dateFormat = remember {
         java.text.DateFormat.getDateInstance(
             java.text.DateFormat.MEDIUM,
+            EffectiveAppLanguage.locale(),
         )
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -959,9 +961,13 @@ fun SongInfoSheet(
                         text = song.title,
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    if (song.uploader.isNotBlank()) {
+                    // v4.39: unknown artist shows localized,
+                    // stored value unchanged.
+                    run {
                         Text(
-                            text = song.uploader,
+                            text = displayArtist(
+                                song.uploader, stringResource(R.string.library_unknown_artist),
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme
                                 .onSurfaceVariant,
@@ -1622,7 +1628,9 @@ fun MiniPlayer(
                     Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = song.uploader,
+                        text = displayArtist(
+                            song.uploader, stringResource(R.string.library_unknown_artist),
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme
                             .onSurfaceVariant,
@@ -2114,7 +2122,10 @@ fun SearchResultRow(
                             )
                     }
                     val dateText = java.text.DateFormat
-                        .getDateInstance(java.text.DateFormat.MEDIUM)
+                        .getDateInstance(
+                            java.text.DateFormat.MEDIUM,
+                            EffectiveAppLanguage.locale(),
+                        )
                         .format(java.util.Date(uploadedMs))
                     Text(
                         text = "$ageText • $dateText",

@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.MusicApp
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.ai.AiDailySongsManager
 import com.offerpk.musicdownloader.ai.GeminiGeneratePolicy
@@ -77,7 +78,6 @@ import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.download.PodcastEpisode
 import com.offerpk.musicdownloader.download.PodcastSubscription
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -898,7 +898,9 @@ fun PodcastAiCard(
             val excluded = PodcastAiPolicy.seenIds(
                 state.feedback, state.seenIds,
             )
-            val urdu = Locale.getDefault().language == "ur"
+            // v4.39: AI prompt/reason follow the app
+            // language the user chose, not the phone.
+            val urdu = EffectiveAppLanguage.isUrdu(context)
             val app = context.applicationContext as? MusicApp
             // v4.18: podcast prompt carries podcast profile
             // only; AI-song counts are cross-taste noise here.

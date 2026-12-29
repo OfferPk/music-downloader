@@ -52,6 +52,7 @@ class SettingsStore(context: Context) {
             prefs.edit()
                 .putString(KEY_APP_LANGUAGE, value.stored)
                 .commit()
+            EffectiveAppLanguage.noteChosen(value)
         }
 
     /** Library sort choice (v4.32), persisted by name. */

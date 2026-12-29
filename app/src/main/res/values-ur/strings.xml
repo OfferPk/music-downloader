@@ -2489,6 +2489,11 @@
     <string name="settings_reset_undo">واپس لیں</string>
     <string name="settings_reset_undone">%1$s: آپ کی پچھلی قدریں واپس آ گئیں۔</string>
     <string name="settings_reset_failed">دوبارہ مقرر کرنا محفوظ نہیں ہو سکا۔ دوبارہ کوشش کریں۔</string>
+    <string name="tools_settings_reset_sub">ایک ترتیبات گروپ دوبارہ مقرر کریں، واپس لینے کے ساتھ</string>
+    <string name="file_suffix_silence_trimmed">خاموشی کٹی ہوئی</string>
+    <string name="file_suffix_preview">جھلک</string>
+    <string name="file_stem_fallback_remix">ری مکس</string>
+    <string name="file_stem_fallback_song">گانا</string>
     <string name="tools_lyrics_size_title">بولوں کے متن کا سائز</string>
     <string name="tools_lyrics_size_sub">چھوٹا، درمیانہ، بڑا یا بہت بڑا، یاد رکھا جاتا ہے</string>
     <string name="pc_filter_all">تمام (%1$d)</string>

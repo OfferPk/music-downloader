@@ -7,6 +7,8 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -112,6 +114,37 @@ object AiIndexPolicy {
 
     /** Overall fetch deadline (v4.32), all hops + body. */
     const val FETCH_DEADLINE_MS = 20_000L
+
+    /**
+     * Automatic-fetch cache lifetime (v4.39): opening
+     * Library / AI Downloads used to refetch the public
+     * index every time. An automatic fetch now serves
+     * the cached metadata while it is younger than this;
+     * a manual refresh always bypasses the TTL. Metadata
+     * only either way — taste never leaves the phone.
+     */
+    const val AUTO_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+
+    /**
+     * May an automatic fetch serve the cache instead of
+     * the network? Fresh = a real mtime, not in the
+     * future, younger than [AUTO_CACHE_TTL_MS]. Clock
+     * skew is safe both ways: a future mtime (clock set
+     * back, restored file) is stale, so one refetch
+     * rewrites it instead of pinning the cache fresh
+     * forever; an absent/zero mtime is stale. Manual
+     * refresh is never served from TTL.
+     */
+    fun autoCacheFresh(
+        cacheModifiedMs: Long,
+        nowMs: Long,
+        manual: Boolean,
+    ): Boolean {
+        if (manual) return false
+        if (cacheModifiedMs <= 0L) return false
+        if (cacheModifiedMs > nowMs) return false
+        return nowMs - cacheModifiedMs < AUTO_CACHE_TTL_MS
+    }
 
     /** Remaining ms until [deadlineMs]; 0 when expired. */
     fun remainingMs(deadlineMs: Long, nowMs: Long): Long =
@@ -1101,16 +1134,36 @@ class AiIndexStore(private val context: Context) {
      * and the Wi-Fi gate (v3.71) and serve the cache when
      * gated; [manual] is the user's own refresh tap and
      * is never blocked by the auto switches.
+     *
+     * v4.39: single-flight + 6-hour TTL. Every caller
+     * builds its own store, so the mutex is shared: two
+     * sections opening together run one fetch, and the
+     * second automatic caller then sees the fresh cache
+     * mtime inside the lock and serves it with no second
+     * network hit. A manual refresh queued behind an
+     * automatic fetch still fetches for itself (TTL
+     * bypass), never silently served the TTL result.
      */
     suspend fun fetchOrCache(
         manual: Boolean = false,
-    ): List<AiIndexEntry> =
+    ): List<AiIndexEntry> = fetchMutex.withLock {
         withContext(Dispatchers.IO) {
             val decision = AiNetworkPolicy.decide(
                 context, AiAutoNetworkKind.INDEX, manual,
             )
             if (!AiNetworkPolicy.mayUseNetwork(decision)) {
                 return@withContext cached()
+            }
+            if (AiIndexPolicy.autoCacheFresh(
+                    cacheModifiedMs = cacheFile.lastModified(),
+                    nowMs = System.currentTimeMillis(),
+                    manual = manual,
+                )
+            ) {
+                val hit = cached()
+                // An empty/corrupt cache is never pinned
+                // fresh for six hours; fetch instead.
+                if (hit.isNotEmpty()) return@withContext hit
             }
             var connection: HttpURLConnection? = null
             // v4.32 overall deadline: hops x 10s + slow
@@ -1202,4 +1255,16 @@ class AiIndexStore(private val context: Context) {
                 connection?.disconnect()
             }
         }
+    }
+
+    companion object {
+        /**
+         * Single-flight fetch lock (v4.39), shared by
+         * every store instance. Held only around the
+         * index fetch/cache read; tombstone work keeps
+         * its own vault lock and is never blocked
+         * behind a network fetch.
+         */
+        private val fetchMutex = Mutex()
+    }
 }

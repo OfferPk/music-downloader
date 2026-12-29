@@ -2,7 +2,9 @@ package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +32,12 @@ import com.offerpk.musicdownloader.data.MetadataField
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackMetadata
 import java.io.File
+
+/**
+ * v4.39: buttons keep a 48dp floor and grow with a
+ * large font instead of clipping their label.
+ */
+private val metadataButtonModifier = Modifier.heightIn(min = 48.dp)
 
 /**
  * Metadata editor dialog (v2.69): title / artist / album / year /
@@ -131,6 +139,13 @@ internal fun MetadataEditorDialog(
                         }
                     }
                 } else {
+                    // v4.39: preview old -> new lines and
+                    // the tag note are selectable/copyable.
+                    SelectionContainer {
+                    Column(
+                        verticalArrangement =
+                            Arrangement.spacedBy(10.dp),
+                    ) {
                     if (changes.isEmpty()) {
                         Text(stringResource(R.string.metadata_no_changes))
                     } else {
@@ -166,12 +181,15 @@ internal fun MetadataEditorDialog(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    }
+                    }
                 }
             }
         },
         confirmButton = {
             if (!showPreview) {
                 TextButton(
+                    modifier = metadataButtonModifier,
                     onClick = {
                         if (validation.isValid) {
                             showPreview = true
@@ -184,6 +202,7 @@ internal fun MetadataEditorDialog(
                 }
             } else {
                 TextButton(
+                    modifier = metadataButtonModifier,
                     onClick = {
                         val new = validation.metadata ?: return@TextButton
                         onSave(initial, new)
@@ -197,11 +216,11 @@ internal fun MetadataEditorDialog(
         },
         dismissButton = {
             if (showPreview) {
-                TextButton(onClick = { showPreview = false }) {
+                TextButton(modifier = metadataButtonModifier, onClick = { showPreview = false }) {
                     Text(stringResource(R.string.metadata_back))
                 }
             } else {
-                TextButton(onClick = onDismiss) {
+                TextButton(modifier = metadataButtonModifier, onClick = onDismiss) {
                     Text(stringResource(R.string.library_cancel))
                 }
             }
@@ -261,6 +280,11 @@ internal fun BulkMetadataDialog(
                     onValueChange = { album = it },
                 )
                 if (artist.isNotBlank() || album.isNotBlank()) {
+                    SelectionContainer {
+                    Column(
+                        verticalArrangement =
+                            Arrangement.spacedBy(10.dp),
+                    ) {
                     Text(
                         stringResource(
                             R.string.bulk_metadata_preview,
@@ -286,11 +310,14 @@ internal fun BulkMetadataDialog(
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
+                    }
+                    }
                 }
             }
         },
         confirmButton = {
             TextButton(
+                modifier = metadataButtonModifier,
                 onClick = {
                     onConfirm(artist.ifBlank { null }, album.ifBlank { null })
                     onDismiss()
@@ -306,7 +333,7 @@ internal fun BulkMetadataDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(modifier = metadataButtonModifier, onClick = onDismiss) {
                 Text(stringResource(R.string.library_cancel))
             }
         },
