@@ -480,6 +480,133 @@ object AiIndexPolicy {
             }
         }.toSet()
     }
+
+    /**
+     * Orphan deleted keys (v4.35): parseable keys no
+     * tombstone claims. The key alone still blocks its
+     * Index row, but the AI door is open — the song can
+     * return as a fresh AI pick. Purging such a key would
+     * open BOTH doors, so it is never done; the honest
+     * repair is backfill (below). Unparseable keys (no
+     * known category) are excluded: their section cannot
+     * be known, so they stay exactly as stored.
+     */
+    fun orphanDeletedKeys(
+        deletedKeys: Set<String>,
+        tombstones: List<AiTombstone>,
+        category: ContentCategory? = null,
+    ): Set<String> = deletedKeys.filter { key ->
+        val parsed = parseDeletedKey(key)
+            ?: return@filter false
+        if (category != null &&
+            parsed.category != category
+        ) {
+            return@filter false
+        }
+        tombstones.none { stone ->
+            deletedKeyMatchesTombstone(key, stone)
+        }
+    }.toSet()
+
+    /**
+     * Tombstones to backfill for orphan keys (v4.35): one
+     * scoped stone per distinct song, built from the
+     * key's own stored title/artist through the same
+     * [AiGeminiIdeasPolicy.tombstoneFor] a delete writes
+     * today, so both doors block the same song again.
+     * The four key forms one delete writes collapse by
+     * tombstone identity into one stone. A blank title
+     * key is the symbol-only form and backfills into the
+     * "__symbol__" bucket, never a blank stone. Nothing
+     * is removed here and no key is ever purged; after
+     * backfill each stone appears in the tombstone list,
+     * where the user can still allow that one song back.
+     * Deterministic order: category, title, artist.
+     */
+    fun backfillTombstones(
+        deletedKeys: Set<String>,
+        tombstones: List<AiTombstone>,
+        category: ContentCategory? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<AiTombstone> {
+        val orphans = orphanDeletedKeys(
+            deletedKeys, tombstones, category,
+        )
+        val stones = orphans.mapNotNull { key ->
+            val parsed = parseDeletedKey(key)
+                ?: return@mapNotNull null
+            if (parsed.titleKey.isBlank()) {
+                AiTombstone(
+                    titleKey = "__symbol__",
+                    artistKey = AiGeminiIdeasPolicy
+                        .canonicalSourceKey(parsed.artistKey)
+                        .ifBlank { parsed.artistKey },
+                    durationSec = 0L,
+                    atMs = nowMs,
+                    category = parsed.category,
+                )
+            } else {
+                AiGeminiIdeasPolicy.tombstoneFor(
+                    parsed.titleKey,
+                    parsed.artistKey,
+                    0L,
+                    parsed.category,
+                ).copy(atMs = nowMs)
+            }
+        }.filter { it.titleKey.isNotBlank() }
+        return stones
+            .distinctBy {
+                AiGeminiIdeasPolicy.tombstoneIdentity(it)
+            }
+            .sortedWith(
+                compareBy<AiTombstone> {
+                    it.category?.name ?: ""
+                }.thenBy { it.titleKey }
+                    .thenBy { it.artistKey },
+            )
+    }
+}
+
+/**
+ * Missing-download offer exclusion by videoId (v4.35).
+ * A backup row with a blank title can never match a
+ * tombstone (tombstones carry no videoId, and a blank
+ * title matches nothing), so a song the user removed as
+ * an AI song could be offered back in bulk. The records
+ * that DO carry the videoId decide instead: a REMOVED
+ * entry the user removed (cleanup-removed never counts —
+ * cleanup carries no dislike) in the same section, or a
+ * dismissed Review row for that videoId in that section
+ * (or unscoped). Nothing is guessed from the title.
+ */
+object AiRemovedVideoPolicy {
+
+    fun isUserRemoved(
+        videoId: String,
+        category: ContentCategory,
+        removedUserKeys: Set<Pair<String, ContentCategory>>,
+        dismissedReviewIds: Collection<String>,
+    ): Boolean {
+        val id = videoId.trim()
+        if (id.isBlank()) return false
+        if ((id to category) in removedUserKeys) {
+            return true
+        }
+        return id in dismissedReviewIds ||
+            "$id|${category.name}" in dismissedReviewIds
+    }
+
+    /**
+     * Honest label for a missing row (v4.35): its title,
+     * else its uploader, else its videoId — never blank,
+     * never an invented song name.
+     */
+    fun label(
+        title: String,
+        uploader: String,
+        videoId: String,
+    ): String = title.trim().ifBlank { uploader.trim() }
+        .ifBlank { videoId.trim() }
 }
 
 /**
@@ -784,6 +911,38 @@ class AiIndexStore(private val context: Context) {
             return@locked AiVault.WriteResult.Ok
         }
         ideas.save(state.copy(tombstones = remaining))
+    }
+
+    /**
+     * Backfill tombstones for this category's orphan
+     * deleted keys (v4.35): additive only, under the
+     * shared lock, from a fresh read of both stores.
+     * Deleted keys are never purged — the key is the
+     * only block on its Index row, and removing it would
+     * let a deleted song return through both doors. The
+     * new stones close the AI door too and then appear
+     * in the tombstone list, where the user can allow
+     * one song back with the existing unblock. Returns
+     * the stones added with the write result; on failure
+     * nothing changed and the same tap can retry.
+     */
+    fun backfillOrphanTombstones(
+        category: ContentCategory,
+    ): Pair<Int, AiVault.WriteResult> = AiVault.locked {
+        val ideas = AiGeminiIdeasStore(context)
+        val state = ideas.load()
+        val stones = AiIndexPolicy.backfillTombstones(
+            deletedKeys(), state.tombstones, category,
+        )
+        if (stones.isEmpty()) {
+            return@locked 0 to AiVault.WriteResult.Ok
+        }
+        val result = ideas.save(
+            state.copy(
+                tombstones = state.tombstones + stones,
+            ),
+        )
+        (if (result.ok) stones.size else 0) to result
     }
 
     /**

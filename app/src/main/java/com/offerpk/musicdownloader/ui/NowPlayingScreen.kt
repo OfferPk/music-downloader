@@ -1,5 +1,9 @@
 package com.offerpk.musicdownloader.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,6 +69,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
@@ -86,7 +91,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -118,6 +125,7 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackBookmark
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.playback.QueueHistoryEntry
+import com.offerpk.musicdownloader.playback.QueueDuplicatePlanner
 import com.offerpk.musicdownloader.playback.QueuePlaylistPlanner
 import com.offerpk.musicdownloader.playback.SeekSkipPolicy
 import com.offerpk.musicdownloader.playback.QueueHistorySummary
@@ -126,6 +134,7 @@ import com.offerpk.musicdownloader.playback.QueueSearchPolicy
 import com.offerpk.musicdownloader.playback.QueueSyncPolicy
 import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
+import kotlinx.coroutines.delay
 
 
 /**
@@ -204,6 +213,102 @@ private data class QueueMovedAnnouncement(
  * here therefore carries an explicit light colour; never rely on the
  * inherited default.
  */
+/**
+ * Pure decisions behind the sleep dim (v4.35): while a
+ * sleep timer is armed and Now Playing has not been
+ * touched for [IDLE_MS], the window brightness drops
+ * to [DIM_BRIGHTNESS] — window brightness only, never
+ * a keep-screen-on flag, so the phone still sleeps
+ * exactly as it would have. Opt-in, default off.
+ * Any touch, leaving Now Playing, switching the
+ * setting off or the timer ending restores the exact
+ * brightness that was there before (including -1,
+ * "follow the system").
+ */
+internal object SleepDimPolicy {
+
+    /** No-touch time before the window dims. */
+    const val IDLE_MS: Long = 30_000L
+
+    /** Dimmed window brightness (0..1), barely lit. */
+    const val DIM_BRIGHTNESS: Float = 0.01f
+
+    fun shouldDim(
+        enabled: Boolean,
+        sleepActive: Boolean,
+        msSinceTouch: Long,
+    ): Boolean =
+        enabled && sleepActive && msSinceTouch >= IDLE_MS
+
+    /**
+     * The brightness to write: the dim level while
+     * dimmed, else the saved original untouched. An
+     * original outside -1..1 (never valid) restores to
+     * -1, the system default, rather than a guess.
+     */
+    fun brightnessToApply(
+        dimmed: Boolean,
+        originalBrightness: Float,
+    ): Float = if (dimmed) {
+        DIM_BRIGHTNESS
+    } else if (originalBrightness in -1f..1f) {
+        originalBrightness
+    } else {
+        -1f
+    }
+}
+
+/**
+ * Imperative half of the sleep dim (v4.35): remembers
+ * the window brightness from before the dim so every
+ * exit path — touch, leaving the screen, timer end,
+ * setting off — writes back exactly that value. No
+ * keep-screen-on flag is ever set; only
+ * LayoutParams.screenBrightness changes.
+ */
+private class SleepDimState {
+    var lastTouchMs: Long = SystemClock.elapsedRealtime()
+    private var originalBrightness: Float = -1f
+    private var dimmed: Boolean = false
+
+    fun dim(activity: Activity?) {
+        val window = activity?.window ?: return
+        if (dimmed) return
+        originalBrightness = window.attributes.screenBrightness
+        dimmed = true
+        val attrs = window.attributes
+        attrs.screenBrightness =
+            SleepDimPolicy.brightnessToApply(
+                dimmed = true,
+                originalBrightness = originalBrightness,
+            )
+        window.attributes = attrs
+    }
+
+    fun restore(activity: Activity?) {
+        if (!dimmed) return
+        dimmed = false
+        val window = activity?.window ?: return
+        val attrs = window.attributes
+        attrs.screenBrightness =
+            SleepDimPolicy.brightnessToApply(
+                dimmed = false,
+                originalBrightness = originalBrightness,
+            )
+        window.attributes = attrs
+    }
+}
+
+/** The Activity behind a (possibly wrapped) context. */
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NowPlayingScreen(
@@ -234,12 +339,19 @@ fun NowPlayingScreen(
     onMoveQueueItem: (Int, Int) -> Boolean = { _, _ -> false },
     onRemoveQueueItem: (Int) -> Boolean = { false },
     onClearUpcoming: () -> Boolean = { false },
+    // Up Next duplicate prune (v4.35): returns true count.
+    onPruneQueueDuplicates: () -> Int = { 0 },
     onAutoDj: () -> Unit = {},
     sleepRemainingMs: Long? = null,
     sleepEndOfTrack: Boolean = false,
     onSleepEndOfTrack: () -> Unit = {},
     // Extend an armed duration timer by 10 minutes (v4.34).
     onExtendSleepTimer: () -> Unit = {},
+    // Sleep dim opt-in (v4.35): window brightness only
+    // while a sleep timer is armed and untouched for
+    // 30s. Defaults keep older call sites inert (off).
+    sleepDimEnabled: Boolean = false,
+    onSetSleepDim: (Boolean) -> Unit = {},
     // Bookmarks/chapters/notes + A-B loop (v2.79); defaults keep
     // older call sites working with an empty, inert panel.
     bookmarks: List<TrackBookmark> = emptyList(),
@@ -312,8 +424,63 @@ fun NowPlayingScreen(
         ),
         16,
     )
+    // Sleep dim (v4.35): opt-in window-brightness dim
+    // while a sleep timer is armed and this screen has
+    // not been touched for 30s. Touch (observed below,
+    // never consumed), leaving the screen, switching
+    // it off and the timer ending all restore the
+    // exact previous brightness. No keep-screen-on
+    // flag is set anywhere for this.
+    val sleepActive = sleepTimerMinutes != null ||
+        sleepEndOfTrack || sleepRemainingMs != null
+    val dimContext = LocalContext.current
+    val dimActivity = remember(dimContext) {
+        dimContext.findActivity()
+    }
+    val dimActivityState = rememberUpdatedState(dimActivity)
+    val dimState = remember { SleepDimState() }
+    DisposableEffect(dimActivity) {
+        onDispose { dimState.restore(dimActivity) }
+    }
+    LaunchedEffect(sleepDimEnabled, sleepActive, dimActivity) {
+        if (!sleepDimEnabled || !sleepActive) {
+            dimState.restore(dimActivity)
+            return@LaunchedEffect
+        }
+        // Arming the timer / switching dim on is itself
+        // an interaction: the idle count starts here.
+        dimState.lastTouchMs = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(1_000L)
+            if (SleepDimPolicy.shouldDim(
+                    enabled = true,
+                    sleepActive = true,
+                    msSinceTouch =
+                        SystemClock.elapsedRealtime() -
+                            dimState.lastTouchMs,
+                )
+            ) {
+                dimState.dim(dimActivity)
+            }
+        }
+    }
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(
+                            PointerEventPass.Initial,
+                        )
+                        dimState.lastTouchMs =
+                            SystemClock.elapsedRealtime()
+                        dimState.restore(
+                            dimActivityState.value,
+                        )
+                    }
+                }
+            },
         contentAlignment = Alignment.TopCenter,
     ) {
     Column(
@@ -509,6 +676,9 @@ fun NowPlayingScreen(
         var showSkipBoost by remember { mutableStateOf(false) }
         var showSaveQueue by remember { mutableStateOf(false) }
         var showClearQueue by remember { mutableStateOf(false) }
+        var showPruneDuplicates by remember {
+            mutableStateOf(false)
+        }
         // Queue edit refused (v3.75): shown, never silent.
         // Keyed by song so a refusal/announcement for one
         // track never lingers over the next (v3.76).
@@ -1192,6 +1362,31 @@ fun NowPlayingScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
+            // Sleep dim opt-in (v4.35), default off: the
+            // window dims after 30s untouched while a
+            // timer is armed; any touch brings it back.
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                FilterChip(
+                    selected = sleepDimEnabled,
+                    onClick = { onSetSleepDim(!sleepDimEnabled) },
+                    label = {
+                        Text(
+                            stringResource(R.string.sleep_dim_label),
+                        )
+                    },
+                )
+            }
+            Text(
+                text = stringResource(R.string.sleep_dim_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         if (sleepRemainingMs != null) {
@@ -1463,6 +1658,90 @@ fun NowPlayingScreen(
                     )
                 }
             }
+            // Duplicate prune (v4.35): only later copies in
+            // Up Next leave; the playing song, the history
+            // and the first upcoming copy always stay, and
+            // saved playlists/files are never touched. The
+            // confirm states the exact count first.
+            val duplicatePruneCount = remember(
+                queue, currentIndex,
+            ) {
+                QueueDuplicatePlanner.pruneCount(
+                    queue.map { it.id }, currentIndex,
+                )
+            }
+            if (duplicatePruneCount > 0) {
+                androidx.compose.material3.TextButton(
+                    onClick = { showPruneDuplicates = true },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.queue_remove_duplicates,
+                        ),
+                    )
+                }
+            }
+            if (showPruneDuplicates) {
+                AlertDialog(
+                    onDismissRequest = {
+                        showPruneDuplicates = false
+                    },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .queue_remove_duplicates,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .queue_remove_duplicates_confirm,
+                                duplicatePruneCount,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                showPruneDuplicates = false
+                                val removed =
+                                    onPruneQueueDuplicates()
+                                queueEditRefused =
+                                    removed <
+                                        duplicatePruneCount
+                                if (removed > 0) {
+                                    queueMovedAnnouncement =
+                                        null
+                                }
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .queue_remove_duplicates,
+                                ),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                showPruneDuplicates = false
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .queue_history_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
             if (queueEditRefused) {
                 Text(
                     text = stringResource(
@@ -1731,6 +2010,16 @@ fun NowPlayingScreen(
             // Keyed by real queue index over the full upcoming
             // list (v3.78), so a row keeps its identity whether
             // search shows it among all rows or among matches.
+            // Upcoming duplicate counts for the (xN) badge
+            // (v4.35): Up Next only — a repeat in the
+            // history or the playing song never badges.
+            val upcomingDuplicateCounts = remember(
+                queue, currentIndex,
+            ) {
+                QueueDuplicatePlanner.duplicateCounts(
+                    queue.map { it.id }, currentIndex,
+                )
+            }
             val upcomingKeyByQueueIndex =
                 remember(upcoming, currentIndex) {
                     val seen = mutableMapOf<Long, Int>()
@@ -2087,6 +2376,46 @@ fun NowPlayingScreen(
                                         }
                                     },
                                 ) { Text(stringResource(R.string.queue_remove)) }
+                                val duplicateCount =
+                                    upcomingDuplicateCounts[
+                                        nextSong.id
+                                    ] ?: 0
+                                if (duplicateCount > 1) {
+                                    val badgeLabel =
+                                        stringResource(
+                                            R.string
+                                                .queue_duplicate_badge_desc,
+                                            duplicateCount,
+                                        )
+                                    Text(
+                                        text = stringResource(
+                                            R.string
+                                                .queue_duplicate_badge,
+                                            duplicateCount,
+                                        ),
+                                        style = MaterialTheme
+                                            .typography.labelMedium,
+                                        color = MaterialTheme
+                                            .colorScheme.primary,
+                                        modifier = Modifier
+                                            .background(
+                                                MaterialTheme
+                                                    .colorScheme
+                                                    .secondaryContainer,
+                                                RoundedCornerShape(
+                                                    50,
+                                                ),
+                                            )
+                                            .padding(
+                                                horizontal = 8.dp,
+                                                vertical = 2.dp,
+                                            )
+                                            .semantics {
+                                                contentDescription =
+                                                    badgeLabel
+                                            },
+                                    )
+                                }
                             }
                         }
                         Box(

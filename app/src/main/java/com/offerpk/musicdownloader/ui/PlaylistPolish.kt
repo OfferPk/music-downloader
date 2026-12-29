@@ -12,8 +12,17 @@ import com.offerpk.musicdownloader.data.CustomArtwork
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
 
-/** How one custom playlist is ordered on its detail screen. */
-internal enum class PlaylistSort { CUSTOM, TITLE, ARTIST, NEWEST, DURATION }
+/**
+ * How one custom playlist is ordered on its detail screen.
+ * CUSTOM (the stored order) stays the default; the rest
+ * mirror the Library sorts one for one (v4.35 parity), so
+ * a sort learned in the Library means the same here.
+ */
+internal enum class PlaylistSort {
+    CUSTOM, TITLE, ARTIST, NEWEST, DURATION,
+    MOST_PLAYED, RECENTLY_PLAYED, OLDEST, LONGEST,
+    ALBUM, YEAR, FAVOURITES_FIRST,
+}
 
 /**
  * Pure playlist-polish logic: cover picks, total duration, sort
@@ -99,11 +108,85 @@ internal object PlaylistPolish {
                 compareByDescending<Song> { it.dateAdded }
                     .thenBy { naturalSortKey(it.title) },
             )
+            // v4.35: unknown duration last, exactly like
+            // Library — a 0/negative row is not the
+            // shortest song in the playlist.
             PlaylistSort.DURATION -> songs.sortedWith(
-                compareBy<Song> { it.durationSec.coerceAtLeast(0L) }
+                compareBy<Song> {
+                    if (it.durationSec > 0L) 0 else 1
+                }.thenBy { it.durationSec }
                     .thenBy { naturalSortKey(it.title) },
             )
+            // v4.35 parity with LibraryListLogic, comparator
+            // for comparator; stable sort keeps the custom
+            // order inside every tie.
+            PlaylistSort.MOST_PLAYED -> songs.sortedWith(
+                compareByDescending<Song> { it.playCount }
+                    .thenByDescending { it.lastPlayedAt ?: 0L }
+                    .thenByDescending { it.dateAdded },
+            )
+            PlaylistSort.RECENTLY_PLAYED -> songs.sortedWith(
+                compareByDescending<Song> {
+                    it.lastPlayedAt ?: 0L
+                }.thenByDescending { it.dateAdded },
+            )
+            PlaylistSort.OLDEST -> songs.sortedWith(
+                compareBy<Song> {
+                    if (it.dateAdded > 0L) 0 else 1
+                }.thenBy { it.dateAdded }
+                    .thenBy { it.id },
+            )
+            PlaylistSort.LONGEST -> songs.sortedWith(
+                compareBy<Song> {
+                    if (it.durationSec > 0L) 0 else 1
+                }.thenByDescending { it.durationSec }
+                    .thenBy { naturalSortKey(it.title) }
+                    .thenByDescending { it.dateAdded },
+            )
+            PlaylistSort.ALBUM -> songs.sortedWith(
+                compareBy<Song> {
+                    if (LibrarySearchText.normalize(
+                            it.album.orEmpty(),
+                        ).isEmpty()
+                    ) {
+                        1
+                    } else {
+                        0
+                    }
+                }.thenBy { naturalSortKey(it.album.orEmpty()) }
+                    .thenBy { naturalSortKey(it.title) }
+                    .thenByDescending { it.dateAdded },
+            )
+            PlaylistSort.YEAR -> songs.sortedWith(
+                compareBy<Song> {
+                    if ((it.releaseYear ?: 0) > 0) 0 else 1
+                }.thenByDescending { it.releaseYear ?: 0 }
+                    .thenBy { naturalSortKey(it.title) }
+                    .thenByDescending { it.dateAdded },
+            )
+            PlaylistSort.FAVOURITES_FIRST -> songs.sortedWith(
+                compareByDescending<Song> { it.isFavourite }
+                    .thenByDescending { it.dateAdded }
+                    .thenByDescending { it.id },
+            )
         }
+
+    /**
+     * Playlist-detail search (v4.35): the same
+     * [LibrarySearchText.matches] the Library uses —
+     * Urdu-aware, alias-aware, every word in any order —
+     * over the already-sorted member list, order kept.
+     * No badge-number match here: detail rows wear no
+     * badge, so a number stays a plain text search.
+     * A blank query returns the list untouched.
+     */
+    fun searchSongs(songs: List<Song>, query: String): List<Song> {
+        val queryTokens = LibrarySearchText.tokens(query)
+        if (queryTokens.isEmpty()) return songs
+        return songs.filter { song ->
+            LibrarySearchText.matches(song, queryTokens)
+        }
+    }
 
     /** Result of the duplicate guard over one add batch. */
     data class AddPartition(

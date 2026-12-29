@@ -580,6 +580,10 @@ private fun MainScreen(
         mutableStateOf(app.settings.bluetoothAutoplay)
     }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    // Sleep dim opt-in (v4.35), default off in settings.
+    var sleepDimEnabled by remember {
+        mutableStateOf(app.settings.sleepDimEnabled)
+    }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showDownloads by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(showDownloads) {
@@ -1627,6 +1631,9 @@ private fun MainScreen(
                 onMoveQueueItem = { from, to -> playerViewModel.moveQueueItem(from, to) },
                 onRemoveQueueItem = { playerViewModel.removeQueueItem(it) },
                 onClearUpcoming = { playerViewModel.clearUpcoming() },
+                onPruneQueueDuplicates = {
+                    playerViewModel.pruneUpcomingDuplicates()
+                },
                 onAutoDj = {
                     playerViewModel.startAutoDjFromPool(queue)
                 },
@@ -1640,6 +1647,11 @@ private fun MainScreen(
                 onSetSleepTimer = { playerViewModel.setSleepTimer(it) },
                 onSleepEndOfTrack = { playerViewModel.setSleepEndOfTrack() },
                 onExtendSleepTimer = { playerViewModel.extendSleepTimer(10) },
+                sleepDimEnabled = sleepDimEnabled,
+                onSetSleepDim = {
+                    sleepDimEnabled = it
+                    app.settings.sleepDimEnabled = it
+                },
                 bookmarks = bookmarks,
                 abLoop = abLoop,
                 pendingLoopStartMs = pendingLoopStartMs,

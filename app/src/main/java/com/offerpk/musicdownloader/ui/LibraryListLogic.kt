@@ -10,6 +10,8 @@ enum class LibrarySort {
     MOST_PLAYED, RECENTLY_PLAYED, DURATION,
     // v4.33 additive sorts; unknown values sort last.
     OLDEST, LONGEST,
+    // v4.35 metadata sorts; unknown album/year last.
+    ALBUM, YEAR, FAVOURITES_FIRST,
     ;
 
     companion object {
@@ -91,16 +93,80 @@ internal object LibraryListLogic {
      * preserves order, so re-sorting here was an O(n log n) no-op on
      * every keystroke for large libraries.
      */
+    /**
+     * The badge number a query asks for (v4.35), or null.
+     * Only a single numeric token counts — "5" (or ۵, folded
+     * by normalization) finds the song wearing badge 5,
+     * while "dil 5" stays a text search and never pulls a
+     * badge in. Leading zeros read as the number itself.
+     */
+    fun badgeNumberQuery(queryTokens: List<String>): Int? {
+        val token = queryTokens.singleOrNull() ?: return null
+        if (token.isEmpty() || !token.all { it.isDigit() }) {
+            return null
+        }
+        return token.toIntOrNull()
+    }
+
+    /**
+     * Query filter preserving the incoming order (v4.35):
+     * text match union badge-number match, over an already
+     * category-scoped [base] — the badge is per category,
+     * so the same number in another section can never leak
+     * in. Smart collections use this so their own order
+     * (most played, recently added, …) stays exactly as
+     * the collection built it; [searchAndSort] layers its
+     * ordering on top. A blank query keeps [base] as-is.
+     */
+    fun filterByQuery(
+        base: List<Song>,
+        query: String,
+        numbersById: Map<Long, Int> = emptyMap(),
+    ): List<Song> {
+        val queryTokens = LibrarySearchText.tokens(query)
+        if (queryTokens.isEmpty()) return base
+        val badge = badgeNumberQuery(queryTokens)
+        return base.filter { song ->
+            LibrarySearchText.matches(song, queryTokens) ||
+                (badge != null && numbersById[song.id] == badge)
+        }
+    }
+
+    /**
+     * Name filter for non-song lists (v4.35, Libraries tab):
+     * the same Urdu-aware [LibrarySearchText.matchesText]
+     * the song search uses, order preserved, blank query
+     * keeps everything.
+     */
+    fun <T> filterByName(
+        items: List<T>,
+        query: String,
+        name: (T) -> String,
+    ): List<T> = if (query.isBlank()) {
+        items
+    } else {
+        items.filter { LibrarySearchText.matchesText(name(it), query) }
+    }
+
     fun searchAndSort(
         base: List<Song>,
         query: String,
         sort: LibrarySort,
+        numbersById: Map<Long, Int> = emptyMap(),
     ): List<Song> {
         val queryTokens = LibrarySearchText.tokens(query)
+        // v4.35: a single numeric token also matches the
+        // badge number, unioned with the text matches over
+        // this category-scoped base only.
+        val badge = badgeNumberQuery(queryTokens)
         val exact = if (queryTokens.isEmpty()) {
             base
         } else {
-            base.filter { song -> LibrarySearchText.matches(song, queryTokens) }
+            base.filter { song ->
+                LibrarySearchText.matches(song, queryTokens) ||
+                    (badge != null &&
+                        numbersById[song.id] == badge)
+            }
         }
         // v4.33 fuzzy fallback, library/browse search only:
         // exact/alias found nothing, so Roman-Urdu q/k and
@@ -122,9 +188,18 @@ internal object LibraryListLogic {
             LibrarySort.NEWEST -> if (queryTokens.isEmpty()) {
                 matched
             } else {
-                matched.sortedByDescending {
-                    LibrarySearchText.relevance(it, queryTokens)
-                }
+                // v4.35: the badge-number song the user
+                // typed sits above text relevance; every
+                // explicit sort below keeps its own order
+                // and merely includes the badge song.
+                matched.sortedWith(
+                    compareByDescending<Song> {
+                        badge != null &&
+                            numbersById[it.id] == badge
+                    }.thenByDescending {
+                        LibrarySearchText.relevance(it, queryTokens)
+                    },
+                )
             }
             // v4.07: Urdu-normalized + natural numeric order
             // (Track 2 before Track 10, ي/ی together).
@@ -170,6 +245,39 @@ internal object LibraryListLogic {
                 }.thenByDescending { it.durationSec }
                     .thenBy { naturalSortKey(it.title) }
                     .thenByDescending { it.dateAdded },
+            )
+            // v4.35: album A–Z (Urdu/natural order like
+            // title); a missing or punctuation-only album
+            // is unknown and always last, never first.
+            LibrarySort.ALBUM -> matched.sortedWith(
+                compareBy<Song> {
+                    if (LibrarySearchText.normalize(
+                            it.album.orEmpty(),
+                        ).isEmpty()
+                    ) {
+                        1
+                    } else {
+                        0
+                    }
+                }.thenBy { naturalSortKey(it.album.orEmpty()) }
+                    .thenBy { naturalSortKey(it.title) }
+                    .thenByDescending { it.dateAdded },
+            )
+            // v4.35: newest year first, like Year browse;
+            // unset/invalid year is unknown, always last.
+            LibrarySort.YEAR -> matched.sortedWith(
+                compareBy<Song> {
+                    if ((it.releaseYear ?: 0) > 0) 0 else 1
+                }.thenByDescending { it.releaseYear ?: 0 }
+                    .thenBy { naturalSortKey(it.title) }
+                    .thenByDescending { it.dateAdded },
+            )
+            // v4.35: favourites first, newest inside each
+            // half — the incoming order's promise kept.
+            LibrarySort.FAVOURITES_FIRST -> matched.sortedWith(
+                compareByDescending<Song> { it.isFavourite }
+                    .thenByDescending { it.dateAdded }
+                    .thenByDescending { it.id },
             )
         }
     }
@@ -229,7 +337,13 @@ private val URDU_RANK: Map<Char, Int> =
 
 enum class LibraryBackAction {
     NONE, CLEAR_SELECTION, CLOSE_BROWSE_GROUP, CLEAR_SEARCH,
+    // v4.35: each tab owns its search, so Back clears the
+    // visible tab's query and no other tab's.
+    CLEAR_SMART_SEARCH, CLEAR_LIBRARIES_SEARCH,
 }
+
+/** Which tab's search box is on screen (v4.35). */
+enum class LibrarySearchTab { SONGS, SMART, LIBRARIES, NONE }
 
 /** Back only consumes a visible sub-state (v4.09). */
 object LibraryBackPolicy {
@@ -240,6 +354,9 @@ object LibraryBackPolicy {
         browseVisible: Boolean,
         searchQuery: String = "",
         searchVisible: Boolean = true,
+        searchTab: LibrarySearchTab = LibrarySearchTab.SONGS,
+        smartQuery: String = "",
+        librariesQuery: String = "",
     ): LibraryBackAction = when {
         selectionMode && selectionVisible ->
             LibraryBackAction.CLEAR_SELECTION
@@ -247,7 +364,17 @@ object LibraryBackPolicy {
             LibraryBackAction.CLOSE_BROWSE_GROUP
         // v4.26: Back clears a visible Library search
         // before leaving, like Search/Queue already do.
-        searchVisible && searchQuery.isNotBlank() ->
+        // v4.35: only the visible tab's own query — a
+        // Smart/Libraries query never clears from the
+        // song tabs, and vice versa.
+        searchTab == LibrarySearchTab.SMART &&
+            smartQuery.isNotBlank() ->
+            LibraryBackAction.CLEAR_SMART_SEARCH
+        searchTab == LibrarySearchTab.LIBRARIES &&
+            librariesQuery.isNotBlank() ->
+            LibraryBackAction.CLEAR_LIBRARIES_SEARCH
+        searchTab == LibrarySearchTab.SONGS &&
+            searchVisible && searchQuery.isNotBlank() ->
             LibraryBackAction.CLEAR_SEARCH
         else -> LibraryBackAction.NONE
     }

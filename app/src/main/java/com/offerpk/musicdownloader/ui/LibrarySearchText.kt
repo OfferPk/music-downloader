@@ -29,53 +29,119 @@ internal object LibrarySearchText {
      * Urdu forms, Urdu/Arabic digits folded to Latin digits,
      * punctuation and ZWNJ/ZWJ turned into single spaces.
      */
-    fun normalize(text: String): String {
-        val decomposed = Normalizer.normalize(text, Normalizer.Form.NFD)
-        val folded = StringBuilder(decomposed.length)
-        for (ch in decomposed) {
-            when {
-                // Latin combining diacritics (é -> e).
-                ch.code in 0x0300..0x036F -> Unit
-                // Arabic vowel marks, hamza/maddah carriers
-                // (decomposed ؤ/ئ rejoin as و/ی below), superscript
-                // alef, and Quranic annotation marks.
-                ch.code in 0x064B..0x065F -> Unit
-                ch.code == 0x0670 -> Unit
-                ch.code in 0x06D6..0x06DC -> Unit
-                ch.code in 0x06DF..0x06E4 -> Unit
-                ch.code == 0x06E7 || ch.code == 0x06E8 -> Unit
-                ch.code in 0x06EA..0x06ED -> Unit
-                ch.code == 0x0640 -> Unit // tatweel (kashida)
-                ch.code == 0x200C || ch.code == 0x200D -> folded.append(' ')
-                // Arabic-script variants -> Urdu forms.
-                ch == 'ي' || ch == 'ى' || ch == 'ئ' -> folded.append('ی')
-                ch == 'ے' -> folded.append('ی') // bari ye typed as choti ye
-                ch == 'ك' -> folded.append('ک')
-                ch == 'ه' || ch == 'ة' || ch == 'ھ' -> folded.append('ہ')
-                ch == 'أ' || ch == 'إ' || ch == 'آ' || ch == 'ٱ' ->
-                    folded.append('ا')
-                ch == 'ؤ' -> folded.append('و')
-                ch == 'ء' -> Unit // standalone hamza carries no sound alone
-                // Arabic-Indic and Extended Arabic-Indic (Urdu) digits.
-                ch.code in 0x0660..0x0669 ->
-                    folded.append('0' + (ch.code - 0x0660))
-                ch.code in 0x06F0..0x06F9 ->
-                    folded.append('0' + (ch.code - 0x06F0))
-                // v4.21: Indic vowel marks are letters' sound,
-                // not decoration: कि != का, ਦਿਲ != ਦਾਲ. Latin/
-                // Arabic airaab folds above stay explicit.
-                ch.category == CharCategory.NON_SPACING_MARK ||
-                    ch.category == CharCategory.COMBINING_SPACING_MARK ||
-                    ch.category == CharCategory.ENCLOSING_MARK ->
-                    folded.append(ch)
-                ch.isLetterOrDigit() -> folded.append(ch.lowercaseChar())
-                else -> folded.append(' ')
-            }
-        }
-        return folded.toString().replace(WHITESPACE, " ").trim()
+    fun normalize(text: String): String = fold(text, null).first
+
+    /**
+     * Normalized text plus, for every normalized character,
+     * the index of the original character it came from
+     * (v4.35). Match highlighting maps a normalized match
+     * back onto the stored title/artist exactly — airaab,
+     * tatweel and folded letter forms included — without
+     * ever rewriting the stored text.
+     */
+    data class NormalizedWithMap(
+        val text: String,
+        val indexMap: List<Int>,
+    )
+
+    fun normalizeWithMap(text: String): NormalizedWithMap {
+        val map = ArrayList<Int>(text.length)
+        val folded = fold(text, map).first
+        return NormalizedWithMap(folded, map)
     }
 
-    private val WHITESPACE = Regex("\\s+")
+    /**
+     * The one folding pass behind [normalize] and
+     * [normalizeWithMap], so the two can never drift.
+     * Decomposition runs per original character (not over
+     * the whole string) so every folded character knows
+     * its source index; both sides of a match fold the
+     * same way, so matching behaviour is unchanged.
+     * When [indexMap] is given it receives one original
+     * index per character of the returned text.
+     */
+    private fun fold(
+        text: String,
+        indexMap: MutableList<Int>?,
+    ): Pair<String, Unit> {
+        val folded = StringBuilder(text.length)
+        val rawMap = ArrayList<Int>(text.length)
+        fun emit(ch: Char, sourceIndex: Int) {
+            folded.append(ch)
+            rawMap.add(sourceIndex)
+        }
+        for ((sourceIndex, original) in text.withIndex()) {
+            val decomposed = Normalizer.normalize(
+                original.toString(), Normalizer.Form.NFD,
+            )
+            for (ch in decomposed) {
+                when {
+                    // Latin combining diacritics (é -> e).
+                    ch.code in 0x0300..0x036F -> Unit
+                    // Arabic vowel marks, hamza/maddah carriers
+                    // (decomposed ؤ/ئ rejoin as و/ی below), superscript
+                    // alef, and Quranic annotation marks.
+                    ch.code in 0x064B..0x065F -> Unit
+                    ch.code == 0x0670 -> Unit
+                    ch.code in 0x06D6..0x06DC -> Unit
+                    ch.code in 0x06DF..0x06E4 -> Unit
+                    ch.code == 0x06E7 || ch.code == 0x06E8 -> Unit
+                    ch.code in 0x06EA..0x06ED -> Unit
+                    ch.code == 0x0640 -> Unit // tatweel (kashida)
+                    ch.code == 0x200C || ch.code == 0x200D -> emit(' ', sourceIndex)
+                    // Arabic-script variants -> Urdu forms.
+                    ch == 'ي' || ch == 'ى' || ch == 'ئ' -> emit('ی', sourceIndex)
+                    ch == 'ے' -> emit('ی', sourceIndex) // bari ye typed as choti ye
+                    ch == 'ك' -> emit('ک', sourceIndex)
+                    ch == 'ه' || ch == 'ة' || ch == 'ھ' -> emit('ہ', sourceIndex)
+                    ch == 'أ' || ch == 'إ' || ch == 'آ' || ch == 'ٱ' ->
+                        emit('ا', sourceIndex)
+                    ch == 'ؤ' -> emit('و', sourceIndex)
+                    ch == 'ء' -> Unit // standalone hamza carries no sound alone
+                    // Arabic-Indic and Extended Arabic-Indic (Urdu) digits.
+                    ch.code in 0x0660..0x0669 ->
+                        emit('0' + (ch.code - 0x0660), sourceIndex)
+                    ch.code in 0x06F0..0x06F9 ->
+                        emit('0' + (ch.code - 0x06F0), sourceIndex)
+                    // v4.21: Indic vowel marks are letters' sound,
+                    // not decoration: कि != का, ਦਿਲ != ਦਾਲ. Latin/
+                    // Arabic airaab folds above stay explicit.
+                    ch.category == CharCategory.NON_SPACING_MARK ||
+                        ch.category == CharCategory.COMBINING_SPACING_MARK ||
+                        ch.category == CharCategory.ENCLOSING_MARK ->
+                        emit(ch, sourceIndex)
+                    ch.isLetterOrDigit() -> emit(ch.lowercaseChar(), sourceIndex)
+                    else -> emit(' ', sourceIndex)
+                }
+            }
+        }
+        // Collapse whitespace runs to one space and trim,
+        // carrying the source index of the first space of
+        // each run — the same result the old regex
+        // replace + trim produced, now with its map.
+        val result = StringBuilder(folded.length)
+        var pendingSpaceIndex: Int? = null
+        for (i in folded.indices) {
+            val ch = folded[i]
+            if (ch == ' ') {
+                if (result.isNotEmpty() &&
+                    pendingSpaceIndex == null
+                ) {
+                    pendingSpaceIndex = rawMap[i]
+                }
+            } else {
+                pendingSpaceIndex?.let { spaceIndex ->
+                    result.append(' ')
+                    indexMap?.add(spaceIndex)
+                    pendingSpaceIndex = null
+                }
+                result.append(ch)
+                indexMap?.add(rawMap[i])
+            }
+        }
+        return result.toString() to Unit
+    }
+
 
     /** Parse a number typed with Urdu/Arabic digits (v3.98):
      *  isDigit() lets ۰-۹ through but toIntOrNull rejects
@@ -334,5 +400,214 @@ internal object LibrarySearchText {
             return true
         }
         return compactMatches(queryTokens, words)
+    }
+
+    /** One highlight span in the ORIGINAL text (v4.35). */
+    data class HighlightRange(
+        val start: Int,
+        val endExclusive: Int,
+    )
+
+    /** Spans one row may paint; more is noise, not help. */
+    const val MAX_HIGHLIGHT_RANGES = 12
+
+    /** Query words considered for painting (search itself
+     *  still verifies every word; this only bounds paint). */
+    const val MAX_HIGHLIGHT_TOKENS = 8
+
+    /**
+     * Where [query] matched inside [text], as spans of the
+     * original string (v4.35), for row highlighting. The
+     * rules mirror the matcher, so paint never claims a
+     * match the search did not make:
+     *  - a direct same-spelling hit paints only the matched
+     *    letters (prefix for alias-known words, substring
+     *    otherwise, exactly like [matchesToken]);
+     *  - a cross-script alias or alternate-spelling hit
+     *    ("dil" in دلبر, "دل" in Dilbar) paints the whole
+     *    word — there are no shared letters to point at;
+     *  - joined typing ("dilse" over "Dil Se") paints the
+     *    compact span across the space, word-boundary
+     *    anchored like [compactMatches];
+     *  - the phonetic fallback paints the whole word, and
+     *    only when nothing direct matched in this text, so
+     *    an exact hit elsewhere is never upstaged.
+     * Spans are merged where they overlap or touch and
+     * capped at [MAX_HIGHLIGHT_RANGES]. Blank query or no
+     * match in this text (the song may have matched on
+     * album/year) returns empty — the row stays plain.
+     */
+    fun highlightRanges(
+        text: String,
+        query: String,
+    ): List<HighlightRange> {
+        val queryTokens = tokens(query)
+            .take(MAX_HIGHLIGHT_TOKENS)
+        if (queryTokens.isEmpty() || text.isEmpty()) {
+            return emptyList()
+        }
+        val mapped = normalizeWithMap(text)
+        val norm = mapped.text
+        if (norm.isEmpty()) return emptyList()
+        // Words of the normalized text with their offsets.
+        val words = mutableListOf<Triple<String, Int, Int>>()
+        var i = 0
+        while (i < norm.length) {
+            if (norm[i] == ' ') {
+                i++
+            } else {
+                val start = i
+                while (i < norm.length && norm[i] != ' ') i++
+                words += Triple(norm.substring(start, i), start, i)
+            }
+        }
+        // Candidate spans in normalized offsets, bounded
+        // while collecting so a one-letter query over a
+        // long title cannot build an unbounded list.
+        val normRanges = mutableListOf<Pair<Int, Int>>()
+        fun addNorm(start: Int, end: Int) {
+            if (normRanges.size < 64 && end > start) {
+                normRanges += start to end
+            }
+        }
+        for (token in queryTokens) {
+            val forms = expandToken(token)
+                .filter { it.isNotEmpty() }
+            val alias = isAliasToken(token)
+            for ((word, wordStart, wordEnd) in words) {
+                if (alias) {
+                    when {
+                        word.startsWith(token) ->
+                            addNorm(
+                                wordStart,
+                                wordStart + token.length,
+                            )
+                        forms.any {
+                            it != token && word.startsWith(it)
+                        } -> addNorm(wordStart, wordEnd)
+                    }
+                } else if (token in word) {
+                    var at = word.indexOf(token)
+                    while (at >= 0) {
+                        addNorm(
+                            wordStart + at,
+                            wordStart + at + token.length,
+                        )
+                        at = word.indexOf(token, at + 1)
+                    }
+                } else if (forms.any { it != token && it in word }) {
+                    addNorm(wordStart, wordEnd)
+                }
+            }
+        }
+        if (normRanges.isEmpty()) {
+            addCompactHighlightRanges(
+                norm, words, queryTokens, ::addNorm,
+            )
+        }
+        if (normRanges.isEmpty()) {
+            // Phonetic fallback, whole word only.
+            for (token in queryTokens) {
+                for ((word, wordStart, wordEnd) in words) {
+                    if (phoneticMatchesToken(token, listOf(word))) {
+                        addNorm(wordStart, wordEnd)
+                    }
+                }
+            }
+        }
+        if (normRanges.isEmpty()) return emptyList()
+        val original = normRanges.map { (start, end) ->
+            val origStart = mapped.indexMap[start]
+            var origEnd = mapped.indexMap[end - 1] + 1
+            // Keep a trailing airaab/tatweel with its letter,
+            // and never split a surrogate pair.
+            if (origEnd in 1 until text.length &&
+                text[origEnd - 1].isHighSurrogate()
+            ) {
+                origEnd++
+            }
+            while (origEnd < text.length &&
+                (text[origEnd].category ==
+                    CharCategory.NON_SPACING_MARK ||
+                    text[origEnd].code == 0x0640)
+            ) {
+                origEnd++
+            }
+            HighlightRange(origStart, origEnd)
+        }.sortedBy { it.start }
+        val merged = mutableListOf<HighlightRange>()
+        for (range in original) {
+            val last = merged.lastOrNull()
+            if (last != null && range.start <= last.endExclusive) {
+                if (range.endExclusive > last.endExclusive) {
+                    merged[merged.lastIndex] = HighlightRange(
+                        last.start, range.endExclusive,
+                    )
+                }
+            } else {
+                merged += range
+            }
+        }
+        return merged.take(MAX_HIGHLIGHT_RANGES)
+    }
+
+    /**
+     * Joined-typing spans (v4.35): the query's alias-form
+     * combinations (bounded exactly like [compactMatches])
+     * searched in the space-free normalized text, anchored
+     * at a word boundary, painting across the space the
+     * user did not type.
+     */
+    private fun addCompactHighlightRanges(
+        norm: String,
+        words: List<Triple<String, Int, Int>>,
+        queryTokens: List<String>,
+        addNorm: (Int, Int) -> Unit,
+    ) {
+        val compact = StringBuilder(norm.length)
+        val compactToNorm = ArrayList<Int>(norm.length)
+        for (index in norm.indices) {
+            if (norm[index] != ' ') {
+                compact.append(norm[index])
+                compactToNorm.add(index)
+            }
+        }
+        if (compact.isEmpty()) return
+        // Compact offset where each word begins.
+        val wordStarts = HashSet<Int>()
+        var compactPos = 0
+        for ((word, _, _) in words) {
+            wordStarts += compactPos
+            compactPos += word.length
+        }
+        var queries = setOf("")
+        for (token in queryTokens) {
+            val forms = expandToken(token)
+            queries = queries.flatMap { prefix ->
+                forms.map { prefix + it }
+            }.toSet()
+            if (queries.size > 256) {
+                queries = queries.take(255).toSet() +
+                    queryTokens.joinToString("")
+            }
+        }
+        val compactText = compact.toString()
+        for (variant in queries) {
+            if (variant.isEmpty() ||
+                variant.length > compactText.length
+            ) {
+                continue
+            }
+            var at = compactText.indexOf(variant)
+            while (at >= 0) {
+                if (at in wordStarts) {
+                    addNorm(
+                        compactToNorm[at],
+                        compactToNorm[at + variant.length - 1] + 1,
+                    )
+                }
+                at = compactText.indexOf(variant, at + 1)
+            }
+        }
     }
 }

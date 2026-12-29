@@ -156,6 +156,21 @@ class PlaybackService : MediaLibraryService() {
         AudioFocusPolicy.State()
     private var focusPauseInFlight: Boolean = false
 
+    // Headset-disconnect resume offer (v4.35): when the
+    // noisy-output pause interrupts a track that was
+    // actually playing, a Resume button rides the media
+    // notification for 10 seconds. It only ever resumes
+    // on the user's tap — never by itself, never on the
+    // speaker unasked, and the car BluetoothReceiver
+    // (connect/autoplay) neither creates nor fires it.
+    // Decisions live in HeadsetResumePolicy (pure).
+    private var headsetResumeOffer: HeadsetResumeOffer? = null
+    private var headsetResumeExpiryJob: Job? = null
+    // Marks the pause the noisy receiver itself caused,
+    // so the playWhenReady callback does not mistake it
+    // for a user pause and cancel the offer it just made.
+    private var noisyPauseInFlight: Boolean = false
+
     private var eqRampJob: Job? = null
     private var bassRampJob: Job? = null
 
@@ -639,13 +654,95 @@ class PlaybackService : MediaLibraryService() {
 
     private val app get() = applicationContext as MusicApp
 
-    /** Headphones/Bluetooth unplugged: pause instead of blasting the speaker. */
+    /**
+     * Headphones/Bluetooth unplugged: pause instead of
+     * blasting the speaker (as before), and — only when
+     * a track was actually playing — leave a 10-second
+     * tap-to-resume offer on the notification (v4.35).
+     * Nothing resumes by itself: reconnecting a headset
+     * or a car, focus returning and the expiry itself
+     * never press play; only the user's tap on the
+     * Resume button does.
+     */
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                if (::player.isInitialized && player.isPlaying) player.pause()
+            if (intent?.action !=
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY
+            ) {
+                return
+            }
+            if (!::player.isInitialized) return
+            val offer = HeadsetResumePolicy.reduce(
+                current = headsetResumeOffer,
+                event = HeadsetResumeEvent.NOISY_DISCONNECT,
+                wasPlaying = player.isPlaying,
+                mediaId = player.currentMediaItem?.mediaId,
+                nowMs = SystemClock.elapsedRealtime(),
+            )
+            if (!player.isPlaying) {
+                // Already paused: no offer, and a stale one
+                // (a second disconnect inside its window
+                // while paused) does not survive either.
+                if (offer == null) cancelHeadsetResumeOffer()
+                return
+            }
+            headsetResumeOffer = offer
+            noisyPauseInFlight = true
+            player.pause()
+            if (offer != null) {
+                refreshCustomLayout()
+                publishSessionExtras()
+                scheduleHeadsetResumeExpiry(offer)
             }
         }
+    }
+
+    /** Drop the resume offer and its notification button. */
+    private fun cancelHeadsetResumeOffer() {
+        if (headsetResumeOffer == null) return
+        headsetResumeOffer = null
+        headsetResumeExpiryJob?.cancel()
+        headsetResumeExpiryJob = null
+        refreshCustomLayout()
+        publishSessionExtras()
+    }
+
+    /**
+     * The offer dies on its own after its window: the
+     * button leaves the notification and nothing plays.
+     * A newer offer (a second disconnect) replaces the
+     * timer instead of being killed by the old one.
+     */
+    private fun scheduleHeadsetResumeExpiry(
+        offer: HeadsetResumeOffer,
+    ) {
+        headsetResumeExpiryJob?.cancel()
+        headsetResumeExpiryJob = serviceScope.launch {
+            delay(HeadsetResumePolicy.OFFER_WINDOW_MS)
+            if (headsetResumeOffer == offer) {
+                cancelHeadsetResumeOffer()
+            }
+        }
+    }
+
+    /**
+     * The Resume button was tapped. Only a live offer
+     * for the track still loaded may resume, and only
+     * from paused — a stale button after a track change,
+     * an expired window or a track already playing does
+     * nothing. This tap is the one and only resume path.
+     */
+    private fun resumeFromHeadsetOffer(buttonMediaId: String) {
+        val offer = headsetResumeOffer
+        val allowed = HeadsetResumePolicy.canResume(
+            offer = offer,
+            buttonMediaId = buttonMediaId,
+            currentMediaId = player.currentMediaItem?.mediaId,
+            isPlaying = player.isPlaying,
+            nowMs = SystemClock.elapsedRealtime(),
+        )
+        cancelHeadsetResumeOffer()
+        if (allowed) player.play()
     }
 
     override fun onCreate() {
@@ -760,6 +857,18 @@ class PlaybackService : MediaLibraryService() {
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ->
                     AudioFocusPolicy.Change.LOSS_TRANSIENT_CAN_DUCK
                 else -> return@OnAudioFocusChangeListener
+            }
+            // A real focus loss (call, another app taking
+            // the sound) cancels a pending headset resume
+            // offer (v4.35): when focus returns, the focus
+            // resume must never combine with the offer to
+            // start the speaker unasked. Ducking alone
+            // (a short prompt) is not a loss and leaves
+            // the offer to its own expiry.
+            if (mapped == AudioFocusPolicy.Change.LOSS ||
+                mapped == AudioFocusPolicy.Change.LOSS_TRANSIENT
+            ) {
+                cancelHeadsetResumeOffer()
             }
             applyFocusDecision(
                 AudioFocusPolicy.onChange(
@@ -2143,6 +2252,23 @@ class PlaybackService : MediaLibraryService() {
                     nowPlaying.title,
                 )
             }
+            // Headset resume offer (v4.35): the interrupted
+            // track and how long the tap window has left,
+            // so an in-app chip can show the same offer the
+            // notification button carries. Absent = no offer.
+            headsetResumeOffer?.let { offer ->
+                putString(
+                    EXTRA_HEADSET_RESUME_MEDIA_ID,
+                    offer.mediaId,
+                )
+                putLong(
+                    EXTRA_HEADSET_RESUME_REMAINING_MS,
+                    HeadsetResumePolicy.remainingMs(
+                        offer,
+                        SystemClock.elapsedRealtime(),
+                    ),
+                )
+            }
         }
     }
 
@@ -2406,9 +2532,34 @@ class PlaybackService : MediaLibraryService() {
             .build()
 
     /**
+     * The tap-to-resume button the notification shows for
+     * 10 seconds after a headset disconnect paused a
+     * playing track (v4.35). The media id rides in the
+     * action itself, like the favourite heart, so a
+     * stale tap after a track change resumes nothing.
+     */
+    private fun headsetResumeButton(
+        offer: HeadsetResumeOffer,
+    ): CommandButton =
+        CommandButton.Builder()
+            .setDisplayName(
+                getString(R.string.headset_resume_action),
+            )
+            .setSessionCommand(
+                SessionCommand(
+                    "$COMMAND_HEADSET_RESUME:${offer.mediaId}",
+                    Bundle.EMPTY,
+                ),
+            )
+            .setIconResId(R.drawable.ic_widget_play)
+            .build()
+
+    /**
      * Republish the custom layout for whatever is current:
      * podcast Stop, library-song heart, or nothing for a
      * preview / empty player (see FavouriteButtonPolicy).
+     * A live headset resume offer (v4.35) rides first,
+     * ahead of that face, for its 10-second window only.
      * Called on every track change and whenever a favourite
      * flag changes anywhere, so the face never goes stale.
      */
@@ -2422,15 +2573,27 @@ class PlaybackService : MediaLibraryService() {
             isFavourite = songId?.let { favouriteBySongId[it] },
             podcastPrefix = PODCAST_PREFIX,
         )
+        val faceButtons = when (face) {
+            FavouriteButtonFace.STOP_PODCAST ->
+                listOf(stopPodcastButton())
+            FavouriteButtonFace.ADD_FAVOURITE ->
+                listOf(favouriteButton(songId!!, isFavourite = false))
+            FavouriteButtonFace.REMOVE_FAVOURITE ->
+                listOf(favouriteButton(songId!!, isFavourite = true))
+            FavouriteButtonFace.NONE -> emptyList()
+        }
+        val offer = headsetResumeOffer?.takeIf {
+            HeadsetResumePolicy.isLive(
+                it,
+                SystemClock.elapsedRealtime(),
+                mediaId,
+            )
+        }
         session.setCustomLayout(
-            when (face) {
-                FavouriteButtonFace.STOP_PODCAST ->
-                    listOf(stopPodcastButton())
-                FavouriteButtonFace.ADD_FAVOURITE ->
-                    listOf(favouriteButton(songId!!, isFavourite = false))
-                FavouriteButtonFace.REMOVE_FAVOURITE ->
-                    listOf(favouriteButton(songId!!, isFavourite = true))
-                FavouriteButtonFace.NONE -> emptyList()
+            if (offer != null) {
+                listOf(headsetResumeButton(offer)) + faceButtons
+            } else {
+                faceButtons
             },
         )
     }
@@ -2874,6 +3037,19 @@ class PlaybackService : MediaLibraryService() {
                 // after the user paused.
                 cancelConnectivityHold()
             }
+            // Headset resume offer (v4.35): the user's own
+            // play or pause ends it — the offer exists
+            // only for the pause the disconnect caused.
+            // Our noisy pause and a focus pause are not
+            // the user deciding (the focus listener
+            // cancels the offer itself on a real loss).
+            if (playWhenReady) {
+                cancelHeadsetResumeOffer()
+            } else if (noisyPauseInFlight) {
+                noisyPauseInFlight = false
+            } else if (!focusPauseInFlight) {
+                cancelHeadsetResumeOffer()
+            }
             if (playWhenReady) {
                 // Ask for the sound before it starts, so a
                 // running call pauses us instead of mixing.
@@ -3085,6 +3261,14 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // A track change ends a headset resume offer
+            // (v4.35): it was made for the interrupted
+            // track only, never for whatever comes next.
+            if (headsetResumeOffer != null &&
+                headsetResumeOffer?.mediaId != mediaItem?.mediaId
+            ) {
+                cancelHeadsetResumeOffer()
+            }
             // ICY title belongs to its station only (v4.34):
             // a different station, a song, or an emptied
             // playlist clears it before anything else runs.
@@ -4034,6 +4218,9 @@ class PlaybackService : MediaLibraryService() {
             ) {
                 sleepTimerArmed =
                     args.getBoolean(ARG_SLEEP_TIMER_ARMED, false)
+                // Arming sleep ends a headset resume offer
+                // (v4.35): sleep means stop, not resume.
+                if (sleepTimerArmed) cancelHeadsetResumeOffer()
                 // Sleep wins: stop any overlap and restore the
                 // listening volume before its fade captures it.
                 if (!sleepTimerArmed) {
@@ -4064,6 +4251,22 @@ class PlaybackService : MediaLibraryService() {
                     customCommand.customAction
                         .substringAfterLast(':')
                         .toLongOrNull() ?: -1L,
+                )
+                return Futures.immediateFuture(
+                    SessionResult(SessionResult.RESULT_SUCCESS),
+                )
+            }
+            if (customCommand.customAction.startsWith(
+                    "$COMMAND_HEADSET_RESUME:",
+                )
+            ) {
+                // Resume tap on the notification (v4.35).
+                // The media id travels with the button; a
+                // stale face whose track already changed
+                // (or whose window closed) resumes nothing.
+                resumeFromHeadsetOffer(
+                    customCommand.customAction
+                        .removePrefix("$COMMAND_HEADSET_RESUME:"),
                 )
                 return Futures.immediateFuture(
                     SessionResult(SessionResult.RESULT_SUCCESS),
@@ -4431,6 +4634,19 @@ class PlaybackService : MediaLibraryService() {
         const val EXTRA_RADIO_NOW_PLAYING_TITLE =
             "radio_now_playing_title"
 
+        /**
+         * Headset resume offer (v4.35): the notification
+         * Resume button's command (media id appended) and
+         * the session-extras keys carrying the same offer
+         * to the UI.
+         */
+        const val COMMAND_HEADSET_RESUME =
+            "com.offerpk.musicdownloader.HEADSET_RESUME"
+        const val EXTRA_HEADSET_RESUME_MEDIA_ID =
+            "headset_resume_media_id"
+        const val EXTRA_HEADSET_RESUME_REMAINING_MS =
+            "headset_resume_remaining_ms"
+
         /** Media id prefix for podcast items (see MediaItemMapper). */
         private const val PODCAST_PREFIX = "podcast:"
 
@@ -4488,4 +4704,113 @@ internal object CategoryPlaybackPolicy {
         speedForCategory: (ContentCategory) -> Float,
     ): Float = categoryOrNull(categoryName)
         ?.let(speedForCategory) ?: 1f
+}
+
+/** A tap-to-resume offer for one interrupted track (v4.35). */
+internal data class HeadsetResumeOffer(
+    val mediaId: String,
+    val expiresAtMs: Long,
+)
+
+/** Everything that can create, keep or end the offer. */
+internal enum class HeadsetResumeEvent {
+    /** Headset/Bluetooth output vanished (noisy pause). */
+    NOISY_DISCONNECT,
+
+    /**
+     * The car BluetoothReceiver saw a connect. It must
+     * never create an offer and never fire one: car
+     * autoplay stays its own separate opt-in.
+     */
+    CAR_BLUETOOTH_CONNECT,
+    USER_PAUSE,
+    USER_PLAY,
+    TRACK_CHANGE,
+    SLEEP_TIMER,
+    FOCUS_LOSS,
+
+    /** The window ran out (checked by the expiry timer). */
+    TICK,
+}
+
+/**
+ * Pure decisions behind the headset-disconnect resume
+ * offer (v4.35), kept Android-free so unit tests can
+ * pin them down.
+ *
+ * The rules that matter:
+ *  - an offer exists only when the disconnect paused a
+ *    track that was actually playing, and only for
+ *    that track, for [OFFER_WINDOW_MS];
+ *  - nothing here ever resumes by itself — reconnect,
+ *    focus return, the car receiver and expiry are all
+ *    silent; [canResume] is consulted only on the
+ *    user's tap, so the speaker never starts unasked;
+ *  - the user's own play/pause, a track change, arming
+ *    sleep and a real focus loss all end the offer.
+ */
+internal object HeadsetResumePolicy {
+
+    /** How long the Resume button stays after disconnect. */
+    const val OFFER_WINDOW_MS: Long = 10_000L
+
+    fun reduce(
+        current: HeadsetResumeOffer?,
+        event: HeadsetResumeEvent,
+        wasPlaying: Boolean,
+        mediaId: String?,
+        nowMs: Long,
+    ): HeadsetResumeOffer? = when (event) {
+        HeadsetResumeEvent.NOISY_DISCONNECT ->
+            if (wasPlaying && !mediaId.isNullOrBlank()) {
+                HeadsetResumeOffer(
+                    mediaId = mediaId,
+                    expiresAtMs = nowMs + OFFER_WINDOW_MS,
+                )
+            } else {
+                null
+            }
+        // The car receiver neither creates nor fires an
+        // offer; an existing one simply keeps its window.
+        HeadsetResumeEvent.CAR_BLUETOOTH_CONNECT -> current
+        HeadsetResumeEvent.TICK ->
+            current?.takeIf { nowMs < it.expiresAtMs }
+        HeadsetResumeEvent.USER_PAUSE,
+        HeadsetResumeEvent.USER_PLAY,
+        HeadsetResumeEvent.TRACK_CHANGE,
+        HeadsetResumeEvent.SLEEP_TIMER,
+        HeadsetResumeEvent.FOCUS_LOSS,
+        -> null
+    }
+
+    /** True while [offer] may still be shown for [mediaId]. */
+    fun isLive(
+        offer: HeadsetResumeOffer,
+        nowMs: Long,
+        mediaId: String?,
+    ): Boolean =
+        nowMs < offer.expiresAtMs && offer.mediaId == mediaId
+
+    /** Window left for the UI chip; never negative. */
+    fun remainingMs(
+        offer: HeadsetResumeOffer,
+        nowMs: Long,
+    ): Long = (offer.expiresAtMs - nowMs).coerceAtLeast(0L)
+
+    /**
+     * The tap may resume only a live offer, for the
+     * track the button was made for, still loaded and
+     * still paused. Anything else is a stale button.
+     */
+    fun canResume(
+        offer: HeadsetResumeOffer?,
+        buttonMediaId: String,
+        currentMediaId: String?,
+        isPlaying: Boolean,
+        nowMs: Long,
+    ): Boolean =
+        offer != null &&
+            !isPlaying &&
+            offer.mediaId == buttonMediaId &&
+            isLive(offer, nowMs, currentMediaId)
 }

@@ -6,6 +6,16 @@ import com.offerpk.musicdownloader.data.Song
 internal enum class LibraryBrowseDimension { ARTIST, ALBUM, GENRE, YEAR }
 
 /**
+ * How the Browse group list itself is ordered (v4.35).
+ * NAME is the default — A–Z, except Year groups which
+ * read newest-first, as they always have. The unknown
+ * group is last under every choice.
+ */
+internal enum class LibraryBrowseGroupSort {
+    NAME, MOST_SONGS, LONGEST_TOTAL, MOST_FAVOURITES,
+}
+
+/**
  * One artist / album / genre group inside one section.
  * [key] is the normalised grouping key ("" for the unknown
  * group); [label] is the spelling shown to the user — the
@@ -205,6 +215,8 @@ internal object LibraryBrowseLogic {
     fun groups(
         base: List<Song>,
         dimension: LibraryBrowseDimension,
+        sort: LibraryBrowseGroupSort =
+            LibraryBrowseGroupSort.NAME,
     ): List<LibraryBrowseGroup> {
         val byKey = LinkedHashMap<String, MutableList<Song>>()
         for (song in base) {
@@ -217,21 +229,53 @@ internal object LibraryBrowseLogic {
                     label = displayLabel(songs, dimension),
                     songCount = songs.size,
                     favouriteCount = songs.count { it.isFavourite },
-                    totalDurationSec = songs.sumOf { it.durationSec },
+                    // v4.35: a bad/negative row counts as 0,
+                    // like PlaylistPolish — it must not drag
+                    // the group's honest total down.
+                    totalDurationSec = songs.sumOf {
+                        it.durationSec.coerceAtLeast(0L)
+                    },
                 )
             }
-            .sortedWith(
-                if (dimension == LibraryBrowseDimension.YEAR) {
-                    // Newest year first, unknown last.
-                    compareBy<LibraryBrowseGroup> { it.isUnknown }
-                        .thenByDescending {
-                            it.key.toIntOrNull() ?: 0
-                        }
-                } else {
-                    compareBy<LibraryBrowseGroup> { it.isUnknown }
-                        .thenBy { naturalSortKey(it.key) }
-                },
-            )
+            .sortedWith(groupComparator(dimension, sort))
+    }
+
+    /**
+     * Group-list order (v4.35): unknown last always;
+     * NAME keeps the old order (A–Z, Year newest-first);
+     * the rest rank by their count with name as the
+     * tiebreak, so equal groups never shuffle between
+     * recompositions.
+     */
+    private fun groupComparator(
+        dimension: LibraryBrowseDimension,
+        sort: LibraryBrowseGroupSort,
+    ): Comparator<LibraryBrowseGroup> = when (sort) {
+        LibraryBrowseGroupSort.NAME ->
+            if (dimension == LibraryBrowseDimension.YEAR) {
+                // Newest year first, unknown last.
+                compareBy<LibraryBrowseGroup> { it.isUnknown }
+                    .thenByDescending {
+                        it.key.toIntOrNull() ?: 0
+                    }
+            } else {
+                compareBy<LibraryBrowseGroup> { it.isUnknown }
+                    .thenBy { naturalSortKey(it.key) }
+            }
+        LibraryBrowseGroupSort.MOST_SONGS ->
+            compareBy<LibraryBrowseGroup> { it.isUnknown }
+                .thenByDescending { it.songCount }
+                .thenBy { naturalSortKey(it.key) }
+        LibraryBrowseGroupSort.LONGEST_TOTAL ->
+            compareBy<LibraryBrowseGroup> { it.isUnknown }
+                .thenByDescending { it.totalDurationSec }
+                .thenByDescending { it.songCount }
+                .thenBy { naturalSortKey(it.key) }
+        LibraryBrowseGroupSort.MOST_FAVOURITES ->
+            compareBy<LibraryBrowseGroup> { it.isUnknown }
+                .thenByDescending { it.favouriteCount }
+                .thenByDescending { it.songCount }
+                .thenBy { naturalSortKey(it.key) }
     }
 
     /** Most common original spelling; newest song breaks ties. */
@@ -296,14 +340,21 @@ internal object LibraryBrowseLogic {
         query: String,
         base: List<Song>,
         dimension: LibraryBrowseDimension,
+        numbersById: Map<Long, Int> = emptyMap(),
     ): List<LibraryBrowseGroup> {
         val tokens = LibrarySearchText.tokens(query)
         if (tokens.isEmpty()) return groups
+        // v4.35: a single numeric token keeps the group
+        // holding that badge number, same union rule as
+        // the song list, over this section's base only.
+        val badge = LibraryListLogic.badgeNumberQuery(tokens)
         // One pass over the section: keys of groups holding
         // at least one matching song.
         val songMatchKeys = HashSet<String>()
         for (song in base) {
-            if (LibrarySearchText.matches(song, tokens)) {
+            if (LibrarySearchText.matches(song, tokens) ||
+                (badge != null && numbersById[song.id] == badge)
+            ) {
                 songMatchKeys += keyOf(song, dimension)
             }
         }
@@ -334,9 +385,11 @@ internal object LibraryBrowseLogic {
         key: String,
         query: String,
         sort: LibrarySort,
+        numbersById: Map<Long, Int> = emptyMap(),
     ): List<Song> = LibraryListLogic.searchAndSort(
         base.filter { keyOf(it, dimension) == key },
         query,
         sort,
+        numbersById,
     )
 }

@@ -70,10 +70,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -90,6 +97,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,6 +119,38 @@ import kotlinx.coroutines.withContext
 
 internal object RowActionPolicy {
     fun removeInline(widthDp: Int): Boolean = widthDp >= 400
+}
+
+/**
+ * Row text with the search match painted behind it
+ * (v4.35). The string content is byte-for-byte the
+ * stored title/artist — only a [SpanStyle] background
+ * is added — so TalkBack reads exactly what it read
+ * before. No query / no match in this field returns
+ * the plain text untouched.
+ */
+private fun highlightedRowText(
+    text: String,
+    searchQuery: String,
+    highlightColor: androidx.compose.ui.graphics.Color,
+): AnnotatedString {
+    if (searchQuery.isBlank() || text.isEmpty()) {
+        return AnnotatedString(text)
+    }
+    val ranges = LibrarySearchText.highlightRanges(
+        text, searchQuery,
+    )
+    if (ranges.isEmpty()) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        for (range in ranges) {
+            addStyle(
+                SpanStyle(background = highlightColor),
+                range.start,
+                range.endExclusive,
+            )
+        }
+    }
 }
 
 /**
@@ -171,10 +213,36 @@ fun SongRow(
      * always available from the row menu.
      */
     onGoToArtist: ((Song) -> Unit)? = null,
+    /**
+     * Active library search (v4.35): matched letters in
+     * the title/artist are painted with a background.
+     * Default empty keeps every other caller (queue,
+     * radio, …) exactly as before. Paint only — the text
+     * itself, and every TalkBack label, is unchanged.
+     */
+    searchQuery: String = "",
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
     var showSongInfo by remember { mutableStateOf(false) }
+    // v4.35 match highlight, memoised per row text +
+    // query + theme colour; ranges are capped/merged in
+    // LibrarySearchText, so this stays cheap while
+    // scrolling a long searched list.
+    val highlightColor =
+        MaterialTheme.colorScheme.secondaryContainer
+    val highlightedTitle = remember(
+        song.title, searchQuery, highlightColor,
+    ) {
+        highlightedRowText(song.title, searchQuery, highlightColor)
+    }
+    val highlightedUploader = remember(
+        song.uploader, searchQuery, highlightColor,
+    ) {
+        highlightedRowText(
+            song.uploader, searchQuery, highlightColor,
+        )
+    }
     // One TalkBack stop for the whole selection row (v3.99).
     val selectionLabel = if (selectionMode) {
         stringResource(
@@ -298,7 +366,7 @@ fun SongRow(
                 .padding(horizontal = 10.dp),
         ) {
             Text(
-                text = song.title,
+                text = highlightedTitle,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
                 color = if (isCurrent) MaterialTheme.colorScheme.primary
@@ -356,7 +424,7 @@ fun SongRow(
                     )
                 }
                 Text(
-                    text = song.uploader,
+                    text = highlightedUploader,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme
                         .onSurfaceVariant,
@@ -1218,6 +1286,66 @@ fun SwitchRow(
     }
 }
 
+/** What a finished mini-player swipe means (v4.35). */
+internal enum class MiniPlayerSwipe { NEXT, PREVIOUS, NONE }
+
+/**
+ * Pure decisions behind the mini-player horizontal
+ * swipe (v4.35): swipe the artwork/title area for
+ * Next/Previous, reusing the very same callbacks the
+ * buttons use, so the queue — and its one-category
+ * isolation — is exactly the buttons' queue.
+ *
+ * Direction is decided by reading direction: in LTR a
+ * left swipe is Next and a right swipe Previous; in
+ * RTL (Urdu) it mirrors, right is Next and left is
+ * Previous, the same way a pager turns. The bar's
+ * layout itself stays MediaLtr (artwork left, controls
+ * right, v4.24) — only the gesture mirrors, and the
+ * labelled Next/Previous buttons stay where they are
+ * for TalkBack and for anyone who does not swipe.
+ *
+ * A swipe must travel [THRESHOLD_DP] and stay
+ * horizontal: once the vertical travel passes
+ * 1/[DIRECTION_LOCK_RATIO] of the horizontal, the
+ * gesture is a scroll/diagonal and means nothing, so
+ * a tap or a page scroll starting on the bar can
+ * never skip a track by accident.
+ */
+internal object MiniPlayerSwipePolicy {
+
+    /** Travel needed before a swipe counts, in dp. */
+    const val THRESHOLD_DP: Float = 56f
+
+    /** Horizontal must beat vertical by this factor. */
+    const val DIRECTION_LOCK_RATIO: Float = 1.5f
+
+    fun decide(
+        totalDxPx: Float,
+        totalDyPx: Float,
+        thresholdPx: Float,
+        isRtl: Boolean,
+        hasNext: Boolean,
+        hasPrevious: Boolean,
+    ): MiniPlayerSwipe {
+        val absDx = kotlin.math.abs(totalDxPx)
+        if (absDx < thresholdPx) return MiniPlayerSwipe.NONE
+        if (absDx <
+            kotlin.math.abs(totalDyPx) * DIRECTION_LOCK_RATIO
+        ) {
+            return MiniPlayerSwipe.NONE
+        }
+        // Reading-direction space: negative is "forward"
+        // (left in LTR, right in RTL).
+        val forward = if (isRtl) totalDxPx > 0f else totalDxPx < 0f
+        return when {
+            forward && hasNext -> MiniPlayerSwipe.NEXT
+            !forward && hasPrevious -> MiniPlayerSwipe.PREVIOUS
+            else -> MiniPlayerSwipe.NONE
+        }
+    }
+}
+
 /**
  * Slim bar above the bottom navigation: what is playing now + play/pause.
  * A 2dp progress bar across the top shows where the song is, and the
@@ -1264,20 +1392,85 @@ fun MiniPlayer(
         )
         }
         val openLabel = stringResource(R.string.mini_player_open, LibrarySearchText.bidiIsolate(song.title))
+        // Swipe direction follows the app's reading
+        // direction (v4.35), read here before MediaLtr
+        // forces the bar's layout LTR below.
+        val isRtl = LocalLayoutDirection.current ==
+            LayoutDirection.Rtl
+        val swipeThresholdPx = with(LocalDensity.current) {
+            MiniPlayerSwipePolicy.THRESHOLD_DP.dp.toPx()
+        }
+        val latestNext by rememberUpdatedState(onNext)
+        val latestPrevious by rememberUpdatedState(onPrevious)
         // v4.24: artwork left, Next then Play right; labels unchanged.
         MediaLtr {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 64.dp)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = openLabel,
-                    onClick = onTap,
-                )
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Artwork + title are the tap/swipe area
+            // (v4.35): tap opens Now Playing as before, a
+            // horizontal swipe skips through the same
+            // onNext/onPrevious the buttons call. The
+            // buttons themselves sit outside this area,
+            // so a swipe can never land on Play/Next/
+            // Previous and TalkBack keeps its labelled
+            // buttons exactly as they were.
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = openLabel,
+                        onClick = onTap,
+                    )
+                    .pointerInput(isRtl, swipeThresholdPx) {
+                        var totalDx = 0f
+                        var totalDy = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                totalDx = 0f
+                                totalDy = 0f
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                totalDx += dragAmount
+                                totalDy +=
+                                    change.positionChange().y
+                                change.consume()
+                            },
+                            onDragEnd = {
+                                when (
+                                    MiniPlayerSwipePolicy.decide(
+                                        totalDxPx = totalDx,
+                                        totalDyPx = totalDy,
+                                        thresholdPx =
+                                            swipeThresholdPx,
+                                        isRtl = isRtl,
+                                        hasNext = latestNext != null,
+                                        hasPrevious =
+                                            latestPrevious != null,
+                                    )
+                                ) {
+                                    MiniPlayerSwipe.NEXT ->
+                                        latestNext?.invoke()
+                                    MiniPlayerSwipe.PREVIOUS ->
+                                        latestPrevious?.invoke()
+                                    MiniPlayerSwipe.NONE -> Unit
+                                }
+                                totalDx = 0f
+                                totalDy = 0f
+                            },
+                            onDragCancel = {
+                                totalDx = 0f
+                                totalDy = 0f
+                            },
+                        )
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
             SongArtwork(thumbnailPath = song.effectiveArtworkPath(), modifier = Modifier.size(48.dp))
             Column(
                 modifier = Modifier
@@ -1371,8 +1564,10 @@ fun MiniPlayer(
                     }
                 }
             }
+            }
             // v4.32 Previous beside Next; title
             // ellipsizes, controls keep 48dp at 360dp.
+            // Outside the swipe area (v4.35) on purpose.
             if (onPrevious != null) {
                 IconButton(
                     onClick = onPrevious,
