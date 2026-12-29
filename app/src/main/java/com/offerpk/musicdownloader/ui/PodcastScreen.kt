@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +43,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -79,6 +81,11 @@ import androidx.compose.ui.unit.sp
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.download.PodcastCategory
+import com.offerpk.musicdownloader.download.PodcastCategoryClassifyUiFailure
+import com.offerpk.musicdownloader.download.PodcastCategoryClassifyState
+import com.offerpk.musicdownloader.download.PodcastCategoryInterest
+import com.offerpk.musicdownloader.download.PodcastCategoryPlanner
 import com.offerpk.musicdownloader.download.PodcastDownloadStatus
 import com.offerpk.musicdownloader.download.PodcastEpisode
 import com.offerpk.musicdownloader.download.PodcastEpisodeFilter
@@ -148,6 +155,8 @@ fun PodcastScreen(
      */
     urduController: PodcastUrduController,
     transport: PlayerController?,
+    /** Opens Gemini key settings (v4.46 classify no-key path). */
+    onOpenAiKeySettings: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsState()
     val episodes by viewModel.episodes.collectAsState()
@@ -215,6 +224,32 @@ fun PodcastScreen(
     // whole list still drives storage/cleanup/delete.
     var episodeFilter by rememberSaveable {
         mutableStateOf<PodcastEpisodeFilter>(PodcastEpisodeFilter.ALL)
+    }
+    // Category chips + search (v4.46): display-only,
+    // combined with the filter above. Category stored
+    // by name so rotation/process death restores it.
+    var selectedCategoryName by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    val selectedCategory = selectedCategoryName?.let { name ->
+        runCatching { PodcastCategory.valueOf(name) }.getOrNull()
+    }
+    var episodeSearch by rememberSaveable { mutableStateOf("") }
+    val categoryClassifyState by viewModel
+        .categoryClassifyState.collectAsState()
+    val categoryInterestBaseline by viewModel
+        .categoryInterestBaseline.collectAsState()
+    val categoryCounts = remember(episodes) {
+        PodcastCategoryPlanner.counts(episodes)
+    }
+    val categoryWeights = remember(
+        episodes, categoryInterestBaseline,
+    ) {
+        PodcastCategoryInterest
+            .weights(episodes, categoryInterestBaseline)
+    }
+    val categoryPercents = remember(categoryWeights) {
+        PodcastCategoryInterest.percents(categoryWeights)
     }
     // Per-filter scroll (v4.39): each filter keeps its
     // own saveable list state, so switching All ->
@@ -780,6 +815,141 @@ fun PodcastScreen(
         }
         }
         if (episodes.isNotEmpty()) {
+            // Category chips (v4.46 Core 7): All + six
+            // with counts, selected chip scrolled into
+            // view (360dp/RTL/large-font safe row).
+            item(key = "episodeCategories") {
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.v446c_categories_title,
+                        ),
+                        style = MaterialTheme.typography
+                            .titleMedium,
+                        modifier = Modifier.semantics {
+                            heading()
+                        },
+                    )
+                    SelectedChipScrollRow(
+                        selectedIndex = selectedCategory
+                            ?.let { it.ordinal + 1 } ?: 0,
+                        topPadding = 4.dp,
+                        bottomPadding = 4.dp,
+                        horizontalPadding = 0.dp,
+                    ) { chipModifier ->
+                        val allLabel = stringResource(
+                            R.string.v446c_cat_all,
+                        )
+                        val allA11y = stringResource(
+                            if (selectedCategory == null) {
+                                R.string
+                                    .v446c_chip_a11y_selected
+                            } else {
+                                R.string
+                                    .v446c_chip_a11y_not_selected
+                            },
+                            allLabel, episodes.size,
+                        )
+                        FilterChip(
+                            selected = selectedCategory == null,
+                            onClick = {
+                                selectedCategoryName = null
+                            },
+                            modifier = chipModifier(0)
+                                .semantics {
+                                    contentDescription = allA11y
+                                },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .v446c_chip_label_count,
+                                        allLabel, episodes.size,
+                                    ),
+                                )
+                            },
+                        )
+                        PodcastCategory.entries
+                            .forEachIndexed { index, category ->
+                                val label =
+                                    podcastCategoryLabel(category)
+                                val count =
+                                    categoryCounts[category] ?: 0
+                                val a11y = stringResource(
+                                    if (selectedCategory ==
+                                        category
+                                    ) {
+                                        R.string
+                                            .v446c_chip_a11y_selected
+                                    } else {
+                                        R.string
+                                            .v446c_chip_a11y_not_selected
+                                    },
+                                    label, count,
+                                )
+                                FilterChip(
+                                    selected =
+                                        selectedCategory ==
+                                            category,
+                                    onClick = {
+                                        selectedCategoryName =
+                                            category.name
+                                    },
+                                    modifier =
+                                        chipModifier(index + 1)
+                                            .semantics {
+                                                contentDescription =
+                                                    a11y
+                                            },
+                                    label = {
+                                        Text(
+                                            stringResource(
+                                                R.string
+                                                    .v446c_chip_label_count,
+                                                label, count,
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
+                    }
+                    OutlinedTextField(
+                        value = episodeSearch,
+                        onValueChange = { episodeSearch = it },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.v446c_search_hint,
+                                ),
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            item(key = "episodeCategoryInterest") {
+                PodcastCategoryInterestCard(
+                    percents = categoryPercents,
+                    topCategory = PodcastCategoryInterest
+                        .topCategory(categoryWeights),
+                    onReset = {
+                        viewModel.resetCategoryInterest()
+                    },
+                )
+            }
+            item(key = "episodeCategoryClassify") {
+                PodcastCategoryClassifyCard(
+                    state = categoryClassifyState,
+                    onClassify = {
+                        viewModel.classifyCategoriesWithGemini()
+                    },
+                    onOpenAiKeySettings = onOpenAiKeySettings,
+                )
+            }
             item(key = "episodeFilter") {
                 val counts = PodcastEpisodeFilterPlanner
                     .counts(episodes)
@@ -816,8 +986,25 @@ fun PodcastScreen(
                     }
                 }
             }
-            val visibleEpisodes = PodcastEpisodeFilterPlanner
-                .filter(episodes, episodeFilter)
+            // Chip + filter + search combine exactly;
+            // only the plain All view ranks by interest
+            // (more-listened up, less down, none hidden).
+            val filteredEpisodes = PodcastCategoryPlanner
+                .filter(
+                    episodes, selectedCategory,
+                    episodeFilter, episodeSearch,
+                )
+            val visibleEpisodes = if (
+                selectedCategory == null &&
+                episodeFilter == PodcastEpisodeFilter.ALL &&
+                episodeSearch.isBlank()
+            ) {
+                PodcastCategoryPlanner.rankedByInterest(
+                    filteredEpisodes, categoryWeights,
+                )
+            } else {
+                filteredEpisodes
+            }
             if (visibleEpisodes.isEmpty()) {
                 item(key = "episodeFilterEmpty") {
                     Text(
@@ -862,6 +1049,11 @@ fun PodcastScreen(
                         )
                     },
                     onDeleteDownload = { episodeToDelete = episode },
+                    onChangeCategory = { category ->
+                        viewModel.setEpisodeCategory(
+                            episode.id, category,
+                        )
+                    },
                 )
             }
         }
@@ -1786,7 +1978,9 @@ private fun PodcastEpisodeCard(
     onCancelDownload: () -> Unit,
     onTogglePlayed: () -> Unit,
     onDeleteDownload: () -> Unit,
+    onChangeCategory: (PodcastCategory) -> Unit = {},
 ) {
+    var showCategoryDialog by remember { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1807,6 +2001,139 @@ private fun PodcastEpisodeCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Category pill (v4.46 Core 8): stored
+            // category, else local classify for display
+            // (legacy rows) — never Songs. The user can
+            // change it; MANUAL is never overwritten.
+            val displayCategory = PodcastCategoryPlanner
+                .displayCategory(episode)
+            val displayCategoryLabel =
+                podcastCategoryLabel(displayCategory)
+            val pillA11y = stringResource(
+                R.string.v446c_pill_a11y, displayCategoryLabel,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement =
+                    Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            MaterialTheme.colorScheme
+                                .secondaryContainer,
+                        )
+                        .semantics {
+                            contentDescription = pillA11y
+                        }
+                        .padding(
+                            horizontal = 10.dp, vertical = 4.dp,
+                        ),
+                ) {
+                    Text(
+                        text = displayCategoryLabel,
+                        style = MaterialTheme.typography
+                            .labelMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSecondaryContainer,
+                    )
+                }
+                TextButton(
+                    onClick = { showCategoryDialog = true },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.v446c_manual_change,
+                        ),
+                    )
+                }
+            }
+            if (showCategoryDialog) {
+                ResponsiveAlertDialog(
+                    onDismissRequest = {
+                        showCategoryDialog = false
+                    },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .v446c_manual_dialog_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.v446c_manual_note,
+                                ),
+                                style = MaterialTheme
+                                    .typography.bodySmall,
+                                color = MaterialTheme
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                            )
+                            PodcastCategory.entries
+                                .forEach { category ->
+                                    Row(
+                                        verticalAlignment =
+                                            Alignment
+                                                .CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .selectable(
+                                                selected =
+                                                    category ==
+                                                        displayCategory,
+                                                role =
+                                                    Role.RadioButton,
+                                            ) {
+                                                onChangeCategory(
+                                                    category,
+                                                )
+                                                showCategoryDialog =
+                                                    false
+                                            }
+                                            .padding(
+                                                vertical = 6.dp,
+                                            ),
+                                    ) {
+                                        RadioButton(
+                                            selected = category ==
+                                                displayCategory,
+                                            onClick = null,
+                                        )
+                                        Text(
+                                            text =
+                                                podcastCategoryLabel(
+                                                    category,
+                                                ),
+                                            modifier = Modifier
+                                                .padding(start = 8.dp),
+                                        )
+                                    }
+                                }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                showCategoryDialog = false
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.library_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
             // Cap-held (v3.85): the auto cap is holding this
             // episode, so say that instead of a plain "not
             // downloaded" — it will queue itself when a slot
@@ -1953,6 +2280,336 @@ private fun PodcastEpisodeCard(
     }
 }
 
+
+
+/** Salees EN/UR label for a podcast category (v4.46). */
+@Composable
+private fun podcastCategoryLabel(
+    category: PodcastCategory,
+): String = stringResource(
+    when (category) {
+        PodcastCategory.MUSIC -> R.string.v446c_cat_music
+        PodcastCategory.PODCAST -> R.string.v446c_cat_podcast
+        PodcastCategory.ISP -> R.string.v446c_cat_isp
+        PodcastCategory.BUSINESS -> R.string.v446c_cat_business
+        PodcastCategory.NEWS -> R.string.v446c_cat_news
+        PodcastCategory.OTHERS -> R.string.v446c_cat_others
+    },
+)
+
+/**
+ * Category interest section (v4.46 Core 9): percent +
+ * bar per category, the top field in plain words, a
+ * truthful empty state, and a reset that restarts only
+ * the interest count (epoch baseline) — episodes and
+ * library are never deleted.
+ */
+@Composable
+private fun PodcastCategoryInterestCard(
+    percents: Map<PodcastCategory, Int>,
+    topCategory: PodcastCategory?,
+    onReset: () -> Unit,
+) {
+    var showResetConfirm by remember { mutableStateOf(false) }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.v446c_interest_title,
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (topCategory == null) {
+                Text(
+                    text = stringResource(
+                        R.string.v446c_interest_empty,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = stringResource(
+                        R.string.v446c_interest_top,
+                        podcastCategoryLabel(topCategory),
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                PodcastCategory.entries.forEach { category ->
+                    val percent = percents[category] ?: 0
+                    val label = podcastCategoryLabel(category)
+                    val a11y = stringResource(
+                        R.string.v446c_interest_percent_a11y,
+                        label, percent,
+                    )
+                    Column(
+                        verticalArrangement =
+                            Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.semantics {
+                            contentDescription = a11y
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement =
+                                Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme
+                                    .typography.bodySmall,
+                            )
+                            Text(
+                                text = "$percent%",
+                                style = MaterialTheme
+                                    .typography.bodySmall,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    MaterialTheme.colorScheme
+                                        .surfaceVariant,
+                                ),
+                        ) {
+                            if (percent > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(
+                                            percent / 100f,
+                                        )
+                                        .height(8.dp)
+                                        .clip(
+                                            RoundedCornerShape(50),
+                                        )
+                                        .background(
+                                            MaterialTheme
+                                                .colorScheme
+                                                .primary,
+                                        ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Text(
+                text = stringResource(
+                    R.string.v446c_interest_note,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = { showResetConfirm = true },
+            ) {
+                Text(
+                    stringResource(R.string.v446c_interest_reset),
+                )
+            }
+        }
+    }
+    if (showResetConfirm) {
+        ResponsiveAlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.v446c_interest_reset_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.v446c_interest_reset_body,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onReset()
+                        showResetConfirm = false
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.v446c_interest_reset_yes,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showResetConfirm = false },
+                ) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
+    }
+}
+
+/**
+ * Gemini classify card (v4.46 Core 6 UI): button plus a
+ * truthful status line for every state — no key (with
+ * the settings path), running, done count, failure
+ * reason with retry. Local categories stay on failure.
+ */
+@Composable
+private fun PodcastCategoryClassifyCard(
+    state: PodcastCategoryClassifyState,
+    onClassify: () -> Unit,
+    onOpenAiKeySettings: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.v446c_classify_title,
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(
+                    R.string.v446c_classify_note,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            when (state) {
+                is PodcastCategoryClassifyState.Idle -> Unit
+                is PodcastCategoryClassifyState.NoKey -> {
+                    Text(
+                        text = stringResource(
+                            R.string.v446c_classify_no_key,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodyMedium,
+                    )
+                    OutlinedButton(
+                        onClick = onOpenAiKeySettings,
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .v446c_classify_open_settings,
+                            ),
+                        )
+                    }
+                }
+                is PodcastCategoryClassifyState.Running -> {
+                    Row(
+                        verticalAlignment =
+                            Alignment.CenterVertically,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .v446c_classify_running,
+                                state.done, state.total,
+                            ),
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                            modifier = Modifier.semantics {
+                                liveRegion =
+                                    androidx.compose.ui
+                                        .semantics
+                                        .LiveRegionMode.Polite
+                            },
+                        )
+                    }
+                }
+                is PodcastCategoryClassifyState.Done -> Text(
+                    text = stringResource(
+                        R.string.v446c_classify_done,
+                        state.classifiedCount,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                is PodcastCategoryClassifyState.Failed -> {
+                    Text(
+                        text = stringResource(
+                            when (state.failure) {
+                                PodcastCategoryClassifyUiFailure
+                                    .NO_KEY ->
+                                    R.string
+                                        .v446c_classify_no_key
+                                PodcastCategoryClassifyUiFailure
+                                    .NETWORK ->
+                                    R.string
+                                        .v446c_classify_failed_network
+                                PodcastCategoryClassifyUiFailure
+                                    .BAD_ANSWER ->
+                                    R.string
+                                        .v446c_classify_failed_bad_answer
+                                PodcastCategoryClassifyUiFailure
+                                    .UNKNOWN ->
+                                    R.string
+                                        .v446c_classify_failed_unknown
+                            },
+                        ),
+                        style = MaterialTheme.typography
+                            .bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    if (state.failure ==
+                        PodcastCategoryClassifyUiFailure.NO_KEY
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenAiKeySettings,
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .v446c_classify_open_settings,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            val running = state is
+                PodcastCategoryClassifyState.Running
+            Button(
+                onClick = onClassify,
+                enabled = !running,
+            ) {
+                Text(
+                    stringResource(
+                        if (state is
+                            PodcastCategoryClassifyState.Failed
+                        ) {
+                            R.string.v446c_classify_retry
+                        } else {
+                            R.string.v446c_classify_button
+                        },
+                    ),
+                )
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

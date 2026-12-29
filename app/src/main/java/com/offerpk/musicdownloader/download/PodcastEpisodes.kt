@@ -88,6 +88,18 @@ data class PodcastEpisode(
      * before.
      */
     val forcedWifiOnly: Boolean = false,
+    /**
+     * Podcast-internal category (v4.46): Music /
+     * Podcast / ISP / Business / News / Others.
+     * Null = not classified yet (every legacy row).
+     * This label never changes playback, which
+     * stays PODCAST, and never mixes the episode
+     * into Songs / Naat / Qawwali.
+     */
+    val category: PodcastCategory? = null,
+    /** Where [category] came from; NONE when null. */
+    val categorySource: PodcastCategorySource =
+        PodcastCategorySource.NONE,
 )
 
 /**
@@ -164,12 +176,20 @@ object PodcastEpisodePlanner {
         // to watch?v=id before it can persist.
         val safe = PodcastEpisodeUrlPolicy.canonicalised(incoming)
         val existing = episodes.firstOrNull { it.id == safe.id }
-            ?: return episodes + safe
+            // v4.46: a brand-new episode (manual add,
+            // subscription entry, resolved stream) is
+            // classified locally at once, offline too.
+            // An incoming category is kept as given; a
+            // blank title/show stays unclassified until
+            // the real title arrives on refresh.
+            ?: return episodes +
+                PodcastCategoryClassifier
+                    .withLocalCategory(safe)
         return episodes.map { episode ->
             if (episode.id != safe.id) {
                 episode
             } else {
-                episode.copy(
+                val merged = episode.copy(
                     url = safe.url.ifBlank {
                         PodcastEpisodeUrlPolicy
                             .persistableUrl(episode)
@@ -185,7 +205,24 @@ object PodcastEpisodePlanner {
                         incoming.sourceSubscriptionUrl.ifBlank {
                             episode.sourceSubscriptionUrl
                         },
+                    // v4.46: an existing category is
+                    // never overwritten by a refresh —
+                    // MANUAL/GEMINI above all. Only an
+                    // unclassified row adopts an incoming
+                    // category, else it classifies from
+                    // the merged title/show below.
+                    category = episode.category
+                        ?: incoming.category,
+                    categorySource = when {
+                        episode.category != null ->
+                            episode.categorySource
+                        incoming.category != null ->
+                            incoming.categorySource
+                        else -> PodcastCategorySource.NONE
+                    },
                 )
+                PodcastCategoryClassifier
+                    .withLocalCategory(merged)
             }
         }
     }
@@ -614,14 +651,24 @@ object PodcastEpisodePlanner {
         if (it.status != PodcastDownloadStatus.DOWNLOADING) {
             return@update it
         }
-        it.copy(
-            status = PodcastDownloadStatus.DOWNLOADED,
-            fileName = fileName,
-            sizeBytes = sizeBytes.coerceAtLeast(0L),
-            progressPercent = 100,
-            title = title.ifBlank { it.title },
-            show = show.ifBlank { it.show },
-            durationMs = if (durationMs > 0) durationMs else it.durationMs,
+        // v4.46: title/show landing here classify a
+        // still-unclassified episode locally; an
+        // existing MANUAL/GEMINI/LOCAL category is
+        // never overwritten.
+        PodcastCategoryClassifier.withLocalCategory(
+            it.copy(
+                status = PodcastDownloadStatus.DOWNLOADED,
+                fileName = fileName,
+                sizeBytes = sizeBytes.coerceAtLeast(0L),
+                progressPercent = 100,
+                title = title.ifBlank { it.title },
+                show = show.ifBlank { it.show },
+                durationMs = if (durationMs > 0) {
+                    durationMs
+                } else {
+                    it.durationMs
+                },
+            ),
         )
     }
 
@@ -1120,6 +1167,11 @@ object PodcastEpisodeStoreCodec {
                 // Field 17 (v4.45): forced Wi-Fi promise,
                 // appended at the codec end only.
                 episode.forcedWifiOnly.toString(),
+                // Fields 18/19 (v4.46): podcast-internal
+                // category + source, appended at the
+                // codec end only. Blank = unclassified.
+                episode.category?.name.orEmpty(),
+                episode.categorySource.name,
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -1172,6 +1224,25 @@ object PodcastEpisodeStoreCodec {
                     // false, old behaviour exactly.
                     forcedWifiOnly =
                         fields.getOrNull(16)?.toBoolean() ?: false,
+                    // Fields 18/19 arrived in v4.46
+                    // (category + source). Legacy rows
+                    // have neither: null/NONE. An
+                    // unknown stored category decodes
+                    // null/NONE — never a crash, never
+                    // a deleted row.
+                    category = PodcastCategory
+                        .fromStored(fields.getOrNull(17)),
+                    categorySource = if (
+                        PodcastCategory.fromStored(
+                            fields.getOrNull(17),
+                        ) == null
+                    ) {
+                        PodcastCategorySource.NONE
+                    } else {
+                        PodcastCategorySource.fromStored(
+                            fields.getOrNull(18),
+                        )
+                    },
                 )
             }.getOrNull()
         }
@@ -1231,6 +1302,13 @@ internal fun sanitizeDecodedEpisode(
             episode.status ==
             PodcastDownloadStatus.NOT_DOWNLOADED,
         addedAtMs = episode.addedAtMs.coerceAtLeast(0L),
+        // v4.46: no category means no source, whatever
+        // a hand-edited row claims.
+        categorySource = if (episode.category == null) {
+            PodcastCategorySource.NONE
+        } else {
+            episode.categorySource
+        },
     )
 }
 

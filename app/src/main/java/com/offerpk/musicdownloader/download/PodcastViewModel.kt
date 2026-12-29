@@ -6,16 +6,30 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiAutoNetworkDecision
+import com.offerpk.musicdownloader.ai.AiAutoNetworkKind
+import com.offerpk.musicdownloader.ai.AiNetworkPolicy
+import com.offerpk.musicdownloader.ai.GeminiKeyStore
+import com.offerpk.musicdownloader.ai.GeminiPodcastClient
+import com.offerpk.musicdownloader.ai.PodcastCategoryAiPolicy
+import com.offerpk.musicdownloader.ai.PodcastCategoryAiService
+import com.offerpk.musicdownloader.ai.PodcastCategoryAutoDecision
+import com.offerpk.musicdownloader.ai.PodcastCategoryClassifyFailure
+import com.offerpk.musicdownloader.ai.PodcastCategoryClassifyStatus
 import com.offerpk.musicdownloader.diagnostics.SecretScrub
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.playback.StreamKind
 import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
 import com.offerpk.musicdownloader.playback.StreamRecoveryTracker
 import com.offerpk.musicdownloader.search.SearchEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import java.io.File
 import kotlinx.coroutines.launch
 
@@ -29,6 +43,36 @@ sealed interface PodcastState {
      * "Details" toggle — never dumped as the main message.
      */
     data class Error(val message: String, val details: String? = null) : PodcastState
+}
+
+/** Why a Gemini category classify could not finish (v4.46). */
+enum class PodcastCategoryClassifyUiFailure {
+    NO_KEY, NETWORK, BAD_ANSWER, UNKNOWN,
+}
+
+/**
+ * Gemini category-classify status (v4.46 Core 6),
+ * slice B contract as used by the slice C UI:
+ * [PodcastViewModel.categoryClassifyState] +
+ * [PodcastViewModel.classifyCategoriesWithGemini].
+ * The UI shows every state truthfully — no key with
+ * the settings path, running progress, done count, or
+ * the failure reason with a retry button. The key
+ * itself never appears here, in logs or in backup.
+ */
+sealed interface PodcastCategoryClassifyState {
+    data object Idle : PodcastCategoryClassifyState
+    data object NoKey : PodcastCategoryClassifyState
+    data class Running(
+        val done: Int,
+        val total: Int,
+    ) : PodcastCategoryClassifyState
+    data class Done(
+        val classifiedCount: Int,
+    ) : PodcastCategoryClassifyState
+    data class Failed(
+        val failure: PodcastCategoryClassifyUiFailure,
+    ) : PodcastCategoryClassifyState
 }
 
 /** A resolved podcast, waiting for MainActivity to hand it to the player. */
@@ -233,6 +277,304 @@ class PodcastViewModel(
 
     fun setEpisodePlayed(id: String, played: Boolean) =
         PodcastDownloadManager.setEpisodePlayed(id, played)
+
+    // ---- Gemini category classify (v4.46, Core 5/6) ----
+    // The user's own key, read via GeminiKeyStore only;
+    // episode title + show only ever leave the phone.
+    // No key / failure keeps the local category and a
+    // truthful status; MANUAL is never overwritten.
+
+    private val categoryAiService = PodcastCategoryAiService(
+        readKey = { GeminiKeyStore(context).read() },
+        generate = { key, prompt ->
+            GeminiPodcastClient.classifyCategories(key, prompt)
+        },
+        lastOutcome = { GeminiPodcastClient.lastGenerateOutcome },
+    )
+
+    private val _podcastCategoryClassifyStatus =
+        MutableStateFlow<PodcastCategoryClassifyStatus>(
+            PodcastCategoryClassifyStatus.Idle,
+        )
+
+    /** Classify status for the UI: idle/no-key/running/done/failed. */
+    val podcastCategoryClassifyStatus:
+        StateFlow<PodcastCategoryClassifyStatus> =
+        _podcastCategoryClassifyStatus.asStateFlow()
+
+    private var classifyJob: Job? = null
+
+    /** Episodes Gemini has already been asked about. */
+    private val classifyAttemptedIds = mutableSetOf<String>()
+
+    /** Last failed auto/manual attempt; drives cooldown. */
+    private var classifyLastFailureAtMs: Long = 0L
+
+    // Auto-trigger emission guard: progress ticks emit
+    // often, so an unchanged eligible set is re-checked
+    // at most once a minute (key presence is a file
+    // stat; the cooldown retry still gets its chance).
+    private var lastAutoEligibleSignature: Int? = null
+    private var lastAutoCheckAtMs: Long = 0L
+
+    init {
+        viewModelScope.launch {
+            episodes.collect { current ->
+                maybeAutoClassifyWithGemini(current)
+            }
+        }
+    }
+
+    /**
+     * Manual classify / retry tap. A manual tap is the
+     * user's own choice, so the automatic-traffic
+     * switches (auto-network off, Wi-Fi-only on captive
+     * or metered data) never block it; the shared 429
+     * backoff still does, and says so in the status.
+     */
+    fun classifyWithGemini() {
+        launchClassifyWithGemini(manual = true)
+    }
+
+    private fun launchClassifyWithGemini(manual: Boolean) {
+        if (classifyJob?.isActive == true) return
+        classifyJob = viewModelScope.launch {
+            runClassifyWithGemini(manual)
+        }
+    }
+
+    private suspend fun runClassifyWithGemini(manual: Boolean) {
+        val batch = PodcastCategoryAiPolicy
+            .selectBatch(episodes.value)
+        if (batch.isEmpty()) {
+            if (manual) {
+                _podcastCategoryClassifyStatus.value =
+                    PodcastCategoryClassifyStatus.Done(0)
+            }
+            return
+        }
+        if (!manual) {
+            // Automatic traffic follows the existing AI
+            // network rule: auto switch + validated
+            // unmetered Wi-Fi when Wi-Fi-only is on
+            // (captive Wi-Fi never counts).
+            val decision = AiNetworkPolicy.decide(
+                context, AiAutoNetworkKind.PODCAST,
+                manual = false,
+            )
+            if (!AiNetworkPolicy.mayUseNetwork(decision)) {
+                _podcastCategoryClassifyStatus.value =
+                    PodcastCategoryClassifyStatus.Failed(
+                        if (decision ==
+                            AiAutoNetworkDecision.OFF
+                        ) {
+                            PodcastCategoryClassifyFailure
+                                .AUTO_OFF
+                        } else {
+                            PodcastCategoryClassifyFailure
+                                .WAITING_WIFI
+                        },
+                    )
+                return
+            }
+        }
+        _podcastCategoryClassifyStatus.value =
+            PodcastCategoryClassifyStatus.Running
+        try {
+            when (val result = categoryAiService.classify(batch)) {
+                is PodcastCategoryAiService.Result.NoKey -> {
+                    // Not marked attempted: saving a key
+                    // later must classify these rows.
+                    _podcastCategoryClassifyStatus.value =
+                        PodcastCategoryClassifyStatus.NoKey
+                }
+                is PodcastCategoryAiService.Result
+                    .AlreadyRunning -> {
+                    // Single-flight: the run in flight
+                    // owns the status; nothing queued.
+                }
+                is PodcastCategoryAiService.Result.Answered -> {
+                    val applied = PodcastDownloadManager
+                        .applyGeminiPodcastCategories(
+                            batch.map { it.id },
+                            result.results,
+                        )
+                    classifyAttemptedIds += batch.map { it.id }
+                    classifyLastFailureAtMs = 0L
+                    _podcastCategoryClassifyStatus.value =
+                        PodcastCategoryClassifyStatus
+                            .Done(applied)
+                }
+                is PodcastCategoryAiService.Result.Failed -> {
+                    classifyAttemptedIds += batch.map { it.id }
+                    classifyLastFailureAtMs =
+                        System.currentTimeMillis()
+                    _podcastCategoryClassifyStatus.value =
+                        PodcastCategoryClassifyStatus
+                            .Failed(result.reason)
+                }
+            }
+        } catch (e: CancellationException) {
+            if (_podcastCategoryClassifyStatus.value ==
+                PodcastCategoryClassifyStatus.Running
+            ) {
+                _podcastCategoryClassifyStatus.value =
+                    PodcastCategoryClassifyStatus.Idle
+            }
+            throw e
+        }
+    }
+
+    /**
+     * Bounded auto trigger: when unclassified/local-only
+     * episodes arrive and a key is present, classify
+     * without a tap — but never in a loop and never in
+     * a retry storm (see [PodcastCategoryAiPolicy
+     * .autoDecision]). No-key and network-gated states
+     * still land in the status, truthfully.
+     */
+    private fun maybeAutoClassifyWithGemini(
+        current: List<PodcastEpisode>,
+    ) {
+        if (classifyJob?.isActive == true) return
+        val eligibleIds = current
+            .filter { PodcastCategoryAiPolicy.isEligible(it) }
+            .map { it.id }
+        if (eligibleIds.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val signature = eligibleIds.sorted().hashCode()
+        if (signature == lastAutoEligibleSignature &&
+            now - lastAutoCheckAtMs < AUTO_RECHECK_MS
+        ) {
+            return
+        }
+        lastAutoEligibleSignature = signature
+        lastAutoCheckAtMs = now
+        val networkDecision = AiNetworkPolicy.decide(
+            context, AiAutoNetworkKind.PODCAST, manual = false,
+        )
+        val decision = PodcastCategoryAiPolicy.autoDecision(
+            eligibleIds = eligibleIds,
+            attemptedIds = classifyAttemptedIds,
+            hasKey = GeminiKeyStore(context).hasKey(),
+            running = false,
+            networkAllowed =
+            AiNetworkPolicy.mayUseNetwork(networkDecision),
+            backoffUntilMs =
+            GeminiPodcastClient.rateLimitedUntilMs(),
+            lastFailureAtMs = classifyLastFailureAtMs,
+            nowMs = now,
+        )
+        when (decision) {
+            PodcastCategoryAutoDecision.RUN ->
+                launchClassifyWithGemini(manual = false)
+            PodcastCategoryAutoDecision.NO_KEY ->
+                _podcastCategoryClassifyStatus.value =
+                    PodcastCategoryClassifyStatus.NoKey
+            PodcastCategoryAutoDecision.NETWORK_GATED ->
+                _podcastCategoryClassifyStatus.value =
+                    PodcastCategoryClassifyStatus.Failed(
+                        if (networkDecision ==
+                            AiAutoNetworkDecision.OFF
+                        ) {
+                            PodcastCategoryClassifyFailure
+                                .AUTO_OFF
+                        } else {
+                            PodcastCategoryClassifyFailure
+                                .WAITING_WIFI
+                        },
+                    )
+            else -> {
+                // Backoff/cooldown/already-attempted: the
+                // status from the attempt itself stands.
+            }
+        }
+    }
+
+    // ---- Categories + interest (v4.46 slice C) ----
+
+    /** Manual category pick; MANUAL, never overwritten. */
+    fun setEpisodeCategory(id: String, category: PodcastCategory) =
+        PodcastDownloadManager.setEpisodeCategory(id, category)
+
+
+    /** UI classify state, mapped from slice B status. */
+    val categoryClassifyState:
+        StateFlow<PodcastCategoryClassifyState> =
+        podcastCategoryClassifyStatus.map { status ->
+            when (status) {
+                PodcastCategoryClassifyStatus.Idle ->
+                    PodcastCategoryClassifyState.Idle
+                PodcastCategoryClassifyStatus.NoKey ->
+                    PodcastCategoryClassifyState.NoKey
+                PodcastCategoryClassifyStatus.Running ->
+                    PodcastCategoryClassifyState.Running(0, 0)
+                is PodcastCategoryClassifyStatus.Done ->
+                    PodcastCategoryClassifyState.Done(status.count)
+                is PodcastCategoryClassifyStatus.Failed ->
+                    PodcastCategoryClassifyState.Failed(
+                        when (status.reason) {
+                            PodcastCategoryClassifyFailure.INVALID_KEY ->
+                                PodcastCategoryClassifyUiFailure.NO_KEY
+                            PodcastCategoryClassifyFailure.INVALID_RESPONSE ->
+                                PodcastCategoryClassifyUiFailure.BAD_ANSWER
+                            PodcastCategoryClassifyFailure.MODEL_NOT_FOUND ->
+                                PodcastCategoryClassifyUiFailure.UNKNOWN
+                            else ->
+                                PodcastCategoryClassifyUiFailure.NETWORK
+                        },
+                    )
+            }
+        }.stateIn(
+            viewModelScope, SharingStarted.Eagerly,
+            PodcastCategoryClassifyState.Idle,
+        )
+
+    /** Manual Gemini classify tap (slice B engine). */
+    fun classifyCategoriesWithGemini() = classifyWithGemini()
+
+    /**
+     * Interest reset baseline (v4.46): per-episode raw
+     * listening weight at reset time, phone-only prefs
+     * excluded from backup. Reset deletes no episode
+     * and no library item; only interest restarts.
+     */
+    private val interestPrefs = context.getSharedPreferences(
+        INTEREST_PREFS, Context.MODE_PRIVATE,
+    )
+    private val _categoryInterestBaseline =
+        MutableStateFlow(readInterestBaseline())
+    val categoryInterestBaseline: StateFlow<Map<String, Long>> =
+        _categoryInterestBaseline.asStateFlow()
+
+    fun resetCategoryInterest() {
+        val baseline = PodcastCategoryInterest
+            .baselineOf(episodes.value)
+        interestPrefs.edit()
+            .putString(
+                KEY_INTEREST_BASELINE,
+                baseline.entries.joinToString("\n") {
+                    "${it.key}\t${it.value}"
+                },
+            )
+            .apply()
+        _categoryInterestBaseline.value = baseline
+    }
+
+    private fun readInterestBaseline(): Map<String, Long> {
+        val raw = interestPrefs
+            .getString(KEY_INTEREST_BASELINE, null)
+            ?: return emptyMap()
+        return raw.lineSequence().mapNotNull { line ->
+            val parts = line.split("\t")
+            val ms = parts.getOrNull(1)?.toLongOrNull()
+            if (parts[0].isBlank() || ms == null) {
+                null
+            } else {
+                parts[0] to ms.coerceAtLeast(0L)
+            }
+        }.toMap()
+    }
 
     // ---- Subscriptions (v2.84): PodcastSubscriptionManager ----
 
@@ -527,7 +869,13 @@ context.getString(R.string.err_not_youtube_podcast_link),
     }
 
     companion object {
+        private const val INTEREST_PREFS =
+            "podcast-category-interest"
+        private const val KEY_INTEREST_BASELINE = "baseline_v1"
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
+
+        /** Unchanged eligible set: auto re-check at most 1/min. */
+        private const val AUTO_RECHECK_MS = 60_000L
     }
 }

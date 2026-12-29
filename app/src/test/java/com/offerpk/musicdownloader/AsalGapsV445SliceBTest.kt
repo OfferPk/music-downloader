@@ -274,9 +274,10 @@ class AsalGapsV445SliceBTest {
         val encoded = PodcastEpisodeStoreCodec.encode(
             listOf(forced),
         )
-        // Forced rides at the codec end (field 17).
+        // Forced rides at field 17; v4.46 appended
+        // category/source as fields 18/19 after it.
         assertEquals(
-            "true", encoded.split("\t").last(),
+            "true", encoded.split("\t")[16],
         )
         assertEquals(
             forced,
