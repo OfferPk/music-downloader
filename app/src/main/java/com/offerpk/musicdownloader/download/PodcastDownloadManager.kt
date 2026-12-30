@@ -172,6 +172,13 @@ object PodcastDownloadManager {
         // Persist the restart re-queue at once, so a second kill
         // before the engine is ready still restores the same queue.
         saveEpisodes(restored)
+        // v4.51 Core 1: a WAITING_WIFI episode restored
+        // after process death/reboot re-arms its
+        // UNMETERED wake here, so Wi-Fi returning starts
+        // it (every gate re-checked) without the app
+        // being opened by hand. Idempotent with the
+        // MusicApp boot sync that follows.
+        syncGateWakes()
         // v4.34: first storage reading, so a restored
         // auto queue under 500 MiB free halts (and the
         // banner/FGS truth lands) from process start.
@@ -275,6 +282,20 @@ object PodcastDownloadManager {
         }
     }
 
+    /**
+     * Keep the WorkManager gate wakes matched to the
+     * episodes actually held (v4.51 Core 1): queueing
+     * or parking a WAITING_WIFI episode arms the
+     * UNMETERED wake, clearing the rule disarms it.
+     * The wake only pokes this queue; every gate is
+     * re-checked before an episode starts.
+     */
+    private fun syncGateWakes() {
+        appContext?.let {
+            runCatching { DownloadScheduleWork.sync(it) }
+        }
+    }
+
     /** Wi-Fi-only toggle on: queued episodes take the rule now. */
     fun applyAutoWifiOnly(sourceSubscriptionUrl: String) {
         val eng = engine ?: return
@@ -283,6 +304,9 @@ object PodcastDownloadManager {
                 current, sourceSubscriptionUrl,
                 metered = eng.isMetered(),)
         }
+        // v4.51: episodes this rule just held as
+        // WAITING_WIFI arm their Wi-Fi wake now.
+        syncGateWakes()
         pauseActiveIfMetered()
     }
 
@@ -293,6 +317,10 @@ object PodcastDownloadManager {
                 current, sourceSubscriptionUrl,
             )
         }
+        // v4.51: nothing Wi-Fi-held by this rule any
+        // more — the wake disarms instead of firing
+        // once for nothing.
+        syncGateWakes()
         refreshEpisodeQueue()
     }
 
@@ -373,6 +401,11 @@ object PodcastDownloadManager {
                     current, armedId,
                 )
             }
+            // v4.51 Core 1: the parked WAITING_WIFI
+            // episode arms its UNMETERED wake, so a
+            // process death before Wi-Fi returns no
+            // longer strands it until a manual open.
+            syncGateWakes()
         }
     }
 
@@ -601,10 +634,12 @@ object PodcastDownloadManager {
         }
         // v4.45: budget-held episodes arm the boundary
         // wake too, not only schedule-held ones.
-        if (scheduleBlocked || budgetPaused) {
-            appContext?.let {
-                runCatching { DownloadScheduleWork.sync(it) }
-            }
+        // v4.51 Core 1: a Wi-Fi-held episode arms the
+        // UNMETERED wake the same way.
+        if (scheduleBlocked || budgetPaused ||
+            hasWifiWaitingEpisode()
+        ) {
+            syncGateWakes()
         }
         startNextEpisodeDownload(
             manualOverrideId = if (manualOverride) id else null,
@@ -654,6 +689,22 @@ object PodcastDownloadManager {
         _episodes.value.any {
             it.status == PodcastDownloadStatus.WAITING_BUDGET
         }
+
+    /**
+     * True while an episode waits on the Wi-Fi gate
+     * (v4.51 Core 1): the UNMETERED wake arms for it
+     * exactly like a WIFI-stamp song job, scheduler on
+     * or off, so process death cannot strand it.
+     * Episodes stay in the podcast queue.
+     */
+    fun hasWifiWaitingEpisode(): Boolean =
+        GateWakePolicy.hasWifiWaitingEpisode(
+            _episodes.value.map { it.status },
+        )
+
+    /** Episode statuses for the wake policy (v4.51). */
+    fun episodeStatuses(): List<PodcastDownloadStatus> =
+        _episodes.value.map { it.status }
 
     /** Re-check Wi-Fi gating and start the next queued episode. */
     fun refreshEpisodeQueue() {

@@ -1,11 +1,13 @@
 package com.offerpk.musicdownloader.playback
 
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiVault
 import com.offerpk.musicdownloader.download.PrivateHostGuard
+import java.io.File
+import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -1297,18 +1299,41 @@ object RadioBrowser {
     }
 
     /**
+     * Heal fetch outcome (v4.51 Core 6): the directory
+     * ANSWERED and does not know the uuid
+     * ([AnsweredEmpty] — the one heal attempt is
+     * spent, persist it) is a different truth from no
+     * mirror answering at all ([TransportFailure] —
+     * offline/garbage/deadline, the heal stays
+     * available for a later play). Collapsing both
+     * into null re-healed the same dead URL on every
+     * cold start.
+     */
+    sealed interface HealFetchOutcome {
+        data class Found(
+            val station: RadioStation,
+        ) : HealFetchOutcome
+
+        data object AnsweredEmpty : HealFetchOutcome
+
+        data object TransportFailure : HealFetchOutcome
+    }
+
+    /**
      * One station by uuid (v4.30 favourite heal): a saved
      * favourite whose stream URL died can be refreshed
      * from the directory instead of failing forever.
-     * Blocking; mirrors in order; null when no mirror
-     * knows the uuid. Only the exact uuid row counts.
+     * Blocking; mirrors in order; only the exact uuid
+     * row counts. A mirror that parses but carries no
+     * exact row has answered empty; mirrors that throw
+     * or send garbage have not answered.
      */
-    fun fetchByUuid(
+    fun fetchByUuidOutcome(
         uuid: String,
         deadlineMs: Long = HEAL_DEADLINE_MS,
         nowMs: () -> Long = System::currentTimeMillis,
         transport: ((String) -> String)? = null,
-    ): RadioStation? {
+    ): HealFetchOutcome {
         val startedAtMs = nowMs()
         val deadlineEpochMs = startedAtMs + deadlineMs
         val fetch: (String) -> String = transport
@@ -1317,8 +1342,12 @@ object RadioBrowser {
         if (clean.isEmpty() || clean.length > 64 ||
             clean.any { it.code <= 32 || it == '/' || it == '?' }
         ) {
-            return null
+            // A uuid that can never be asked about:
+            // answered-empty truth, burn the attempt
+            // instead of looping on it forever.
+            return HealFetchOutcome.AnsweredEmpty
         }
+        var answered = false
         for (mirror in MIRRORS) {
             // v4.40: heal deadline between mirrors
             // AND inside each HTTP call.
@@ -1328,12 +1357,57 @@ object RadioBrowser {
             val parsed = runCatching {
                 tryParse(fetch(url))
             }.getOrNull() ?: continue
+            answered = true
             val station = parsed.stations
                 .firstOrNull { it.uuid == clean }
-            if (station != null) return station
+            if (station != null) {
+                return HealFetchOutcome.Found(station)
+            }
         }
-        return null
+        return if (answered) {
+            HealFetchOutcome.AnsweredEmpty
+        } else {
+            HealFetchOutcome.TransportFailure
+        }
     }
+
+    /** Legacy shape: station or null, either failure. */
+    fun fetchByUuid(
+        uuid: String,
+        deadlineMs: Long = HEAL_DEADLINE_MS,
+        nowMs: () -> Long = System::currentTimeMillis,
+        transport: ((String) -> String)? = null,
+    ): RadioStation? =
+        (fetchByUuidOutcome(
+            uuid, deadlineMs, nowMs, transport,
+        ) as? HealFetchOutcome.Found)?.station
+
+    /** Heal-attempt keys to their phone-only text form. */
+    fun encodeHealAttemptKeys(keys: Set<String>): String =
+        keys.filter { isHealAttemptKey(it) }
+            .joinToString("\n")
+
+    /** Parse persisted heal-attempt keys; junk dropped. */
+    fun decodeHealAttemptKeys(raw: String?): Set<String> =
+        raw.orEmpty().lineSequence()
+            .map { it.trim() }
+            .filter { isHealAttemptKey(it) }
+            .toList()
+            .takeLast(HEAL_ATTEMPT_CAP)
+            .toSet()
+
+    /** Strict text check for the atomic store. */
+    fun isValidHealAttemptText(raw: String): Boolean =
+        raw.lineSequence()
+            .filter { it.isNotBlank() }
+            .all { isHealAttemptKey(it.trim()) }
+
+    private fun isHealAttemptKey(key: String): Boolean =
+        key.length in 3..600 && '|' in key &&
+            key.none { it.code <= 32 }
+
+    /** Persisted heal-attempt bound (oldest evicted). */
+    const val HEAL_ATTEMPT_CAP = 20
 
     /**
      * Whether a favourite heal may run (v4.30): only for
@@ -1412,7 +1486,7 @@ object RadioBrowser {
     fun rememberHealAttempt(
         attemptedKeys: Set<String>,
         key: String,
-        cap: Int = 20,
+        cap: Int = HEAL_ATTEMPT_CAP,
     ): Set<String> {
         if (cap <= 0) return emptySet()
         return (attemptedKeys + key).toList()
@@ -1805,4 +1879,44 @@ object RadioBufferingWatchdogPolicy {
         armedKey != null &&
             armedKey == keyFor(mediaId, uri) &&
             shouldArm(mediaId, uri, playbackState, playWhenReady)
+}
+
+/**
+ * Phone-only spent-heal-attempt store (v4.51 Core 6).
+ * The caller passes a noBackupFilesDir directory, so
+ * spent keys are outside Android cloud backup, device
+ * transfer and the app's own JSON backup. Keys are
+ * `uuid|deadStreamUrl` only — no listening history.
+ * Atomic fsynced write via [AiVault]; a torn write
+ * falls back to the last-good copy instead of
+ * forgetting every spent attempt and re-healing the
+ * same dead URLs after a cold start.
+ */
+class RadioHealAttemptStore(private val dir: File) {
+
+    private val file: File get() = File(dir, FILE_NAME)
+
+    @Synchronized
+    fun read(): Set<String> =
+        when (val outcome = AiVault.readOutcome(file) {
+            RadioBrowser.isValidHealAttemptText(it)
+        }) {
+            is AiVault.ReadOutcome.Text ->
+                RadioBrowser.decodeHealAttemptKeys(
+                    outcome.text,
+                )
+            AiVault.ReadOutcome.Absent,
+            AiVault.ReadOutcome.Unreadable,
+            -> emptySet()
+        }
+
+    @Synchronized
+    fun write(keys: Set<String>): Boolean = AiVault.write(
+        file,
+        RadioBrowser.encodeHealAttemptKeys(keys),
+    ) { RadioBrowser.isValidHealAttemptText(it) }
+
+    companion object {
+        const val FILE_NAME = "radio-heal-attempts.txt"
+    }
 }

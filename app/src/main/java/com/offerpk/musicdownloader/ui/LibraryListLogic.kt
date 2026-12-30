@@ -298,6 +298,52 @@ internal object LibraryListLogic {
     /** The slice of [shown] the lazy list should render now. */
     fun visiblePage(shown: List<Song>, visibleCount: Int): List<Song> =
         if (visibleCount >= shown.size) shown else shown.take(visibleCount)
+    /**
+     * Cross-section hint counts (v4.51 Enh5); see
+     * [LibraryCrossHints]. [source] is the list the
+     * shown section was scoped from (all songs, or
+     * favourites under that filter); [allSongs] is
+     * the full library for the favourites-All count.
+     */
+    fun crossSectionHints(
+        source: List<Song>,
+        allSongs: List<Song>,
+        current: com.offerpk.musicdownloader.data
+            .ContentCategory,
+        query: String,
+        numbersById: Map<Long, Int> = emptyMap(),
+        favouritesOnly: Boolean = false,
+    ): LibraryCrossHints {
+        if (query.isBlank()) {
+            return LibraryCrossHints(emptyList(), 0, 0)
+        }
+        fun countIn(list: List<Song>): Int = searchAndSort(
+            list, query, LibrarySort.NEWEST, numbersById,
+        ).size
+        val other = com.offerpk.musicdownloader.data
+            .ContentCategory.entries
+            .filter { it != current }
+            .map { section ->
+                CrossSectionHint(
+                    section,
+                    countIn(inCategory(source, section.name)),
+                )
+            }
+            .filter { it.count > 0 }
+        val unknown = countIn(
+            source.filter { song ->
+                com.offerpk.musicdownloader.data
+                    .ContentCategory
+                    .parseStrict(song.category) == null
+            },
+        )
+        val sameAll = if (favouritesOnly) {
+            countIn(inCategory(allSongs, current.name))
+        } else {
+            0
+        }
+        return LibraryCrossHints(other, unknown, sameAll)
+    }
 }
 
 /** Normalized key with digit runs zero-padded (v4.07). Pure. */
@@ -401,4 +447,38 @@ object SleepTimerPolicy {
     fun validCustomMinutes(text: String): Int? =
         LibrarySearchText.parseLocalizedInt(text.trim())
             ?.takeIf { it in 1..1440 }
+
+}
+
+/** One other section's match count for the hint below. */
+internal data class CrossSectionHint(
+    val section: com.offerpk.musicdownloader.data.ContentCategory,
+    val count: Int,
+)
+
+/**
+ * No-match cross-section hint (v4.51 Enh5): when a
+ * search matches nothing in the shown section, the
+ * counts in the OTHER sections — so the user learns
+ * the track lives in Naat without the lists ever
+ * mixing. Counts use the exact shown-list matching
+ * (text, badge number, fuzzy fallback) over each
+ * section separately, strict-parsed: an unknown-
+ * category match is counted apart in [unknownCount]
+ * and offered no switch button, because there is no
+ * section to open for it and guessing Songs would
+ * mix. Under the Favourites filter the other counts
+ * are favourites there, and [sameSectionAllCount]
+ * adds the same section's All matches so "not a
+ * favourite yet" is answered too. A blank query
+ * hints nothing.
+ */
+internal data class LibraryCrossHints(
+    val other: List<CrossSectionHint>,
+    val unknownCount: Int,
+    val sameSectionAllCount: Int,
+) {
+    val isEmpty: Boolean
+        get() = other.isEmpty() && unknownCount == 0 &&
+            sameSectionAllCount == 0
 }

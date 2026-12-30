@@ -190,6 +190,7 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             ACTION_PLAY_PAUSE -> WidgetAction.PLAY_PAUSE
             ACTION_NEXT -> WidgetAction.NEXT
             ACTION_PREVIOUS -> WidgetAction.PREVIOUS
+            ACTION_FAVOURITE -> WidgetAction.FAVOURITE
             else -> null
         }
         if (action == null) {
@@ -211,6 +212,8 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             "com.offerpk.musicdownloader.widget.NEXT"
         const val ACTION_PREVIOUS =
             "com.offerpk.musicdownloader.widget.PREVIOUS"
+        const val ACTION_FAVOURITE =
+            "com.offerpk.musicdownloader.widget.FAVOURITE"
 
         /** Artwork is decoded down to this size before RemoteViews. */
         private const val ARTWORK_MAX_PX = 192
@@ -316,6 +319,13 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 R.id.widget_previous,
                 actionIntent(context, ACTION_PREVIOUS, 3),
             )
+            // Set-only favourite bar (v4.51 Extra):
+            // its own broadcast, distinct request
+            // code; visibility / enabled below.
+            views.setOnClickPendingIntent(
+                R.id.widget_favourite,
+                actionIntent(context, ACTION_FAVOURITE, 8),
+            )
 
             if (state == null) {
                 // Safe empty state: no track, controls disabled,
@@ -346,6 +356,9 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 )
                 setNextFace(views, localized, hasNext = false)
                 setPreviousFace(views, localized, hasPrevious = true)
+                views.setViewVisibility(
+                    R.id.widget_favourite, View.GONE,
+                )
                 setControlEnabled(views, R.id.widget_play, false)
                 setControlEnabled(views, R.id.widget_previous, false)
                 setControlEnabled(views, R.id.widget_next, false)
@@ -472,6 +485,56 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             setNextFace(views, localized, state.hasNext)
             setControlEnabled(views, R.id.widget_next, state.hasNext)
 
+            // Set-only favourite bar (v4.51 Extra):
+            // full-width under the controls on a
+            // known-section library track only;
+            // stream / unknown / too-short widgets
+            // hide it rather than crush the title.
+            // Already-favourite shows disabled — a
+            // tap can never unfavourite.
+            val favouriteFace = NowPlayingWidgetPolicy
+                .favouriteFace(state)
+            views.setViewVisibility(
+                R.id.widget_favourite,
+                if (NowPlayingWidgetPolicy
+                        .showFavouriteBar(state, minHeightDp)
+                ) {
+                    View.VISIBLE
+                } else {
+                    View.GONE
+                },
+            )
+            views.setTextViewText(
+                R.id.widget_favourite,
+                localized.getString(
+                    if (favouriteFace ==
+                        WidgetFavouriteFace.ALREADY
+                    ) {
+                        R.string.v451c_widget_favourite_already
+                    } else {
+                        R.string.v451c_widget_favourite_add
+                    },
+                ),
+            )
+            setDescription(
+                views, R.id.widget_favourite,
+                localized.getString(
+                    if (favouriteFace ==
+                        WidgetFavouriteFace.ALREADY
+                    ) {
+                        R.string
+                            .v451c_widget_favourite_already_a11y
+                    } else {
+                        R.string
+                            .v451c_widget_favourite_add_a11y
+                    },
+                ),
+            )
+            setControlEnabled(
+                views, R.id.widget_favourite,
+                favouriteFace == WidgetFavouriteFace.ADD,
+            )
+
             val summaryTitle = state.title.ifBlank {
                 localized.getString(R.string.widget_unknown_title)
             }
@@ -563,11 +626,20 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             }
             setSummaryDescription(
                 views,
-                if (streamTapRes != null) {
+                (if (streamTapRes != null) {
                     summaryBase + " " +
                         localized.getString(streamTapRes)
                 } else {
                     summaryBase
+                }) + if (favouriteFace ==
+                    WidgetFavouriteFace.ALREADY
+                ) {
+                    " " + localized.getString(
+                        R.string
+                            .v451c_widget_summary_favourite,
+                    )
+                } else {
+                    ""
                 },
             )
             return views

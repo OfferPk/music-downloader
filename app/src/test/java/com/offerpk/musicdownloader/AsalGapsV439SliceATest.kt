@@ -235,42 +235,56 @@ class AsalGapsV439SliceATest {
 
     // ---- Enh 4: usage accumulator ----
 
+    // v4.51: buckets carry their spend day; the sums
+    // below are the same truths as before.
+    private fun bucketSum(
+        buckets: List<
+            com.offerpk.musicdownloader.download.UsageBucket>,
+    ): Long = buckets.sumOf { it.bytes }
+
     @Test fun accumulatorFlushesAt256Kb() {
         val acc = UsageAccumulator()
-        assertEquals(0L, acc.add(100_000L, 0L))
+        assertEquals(
+            0L, bucketSum(acc.add(100_000L, 0L, "2026-12-30", "2026-12")),
+        )
         assertEquals(100_000L, acc.pendingBytes)
-        val out = acc.add(200_000L, 100L)
-        assertEquals(300_000L, out)
+        val out = acc.add(200_000L, 100L, "2026-12-30", "2026-12")
+        assertEquals(300_000L, bucketSum(out))
         assertEquals(0L, acc.pendingBytes)
         // Exactly at the threshold flushes.
         assertEquals(
             UsageAccumulator.FLUSH_BYTES,
-            acc.add(UsageAccumulator.FLUSH_BYTES, 200L),
+            bucketSum(
+                acc.add(
+                    UsageAccumulator.FLUSH_BYTES, 200L,
+                    "2026-12-30", "2026-12",
+                ),
+            ),
         )
     }
 
     @Test fun accumulatorFlushesAfter2s() {
         val acc = UsageAccumulator()
-        assertEquals(0L, acc.add(10L, 1_000L))
-        assertEquals(0L, acc.add(10L, 2_999L))
-        assertEquals(30L, acc.add(10L, 3_000L))
+        assertEquals(0L, bucketSum(acc.add(10L, 1_000L, "2026-12-30", "2026-12")))
+        assertEquals(0L, bucketSum(acc.add(10L, 2_999L, "2026-12-30", "2026-12")))
+        assertEquals(30L, bucketSum(acc.add(10L, 3_000L, "2026-12-30", "2026-12")))
         assertEquals(0L, acc.pendingBytes)
     }
 
     @Test fun accumulatorTerminalFlushExactlyOnce() {
         val acc = UsageAccumulator()
-        acc.add(50L, 0L)
-        acc.add(70L, 10L)
-        assertEquals(120L, acc.flush())
-        assertEquals(0L, acc.flush())
+        acc.add(50L, 0L, "2026-12-30", "2026-12")
+        acc.add(70L, 10L, "2026-12-30", "2026-12")
+        assertEquals(120L, bucketSum(acc.flush()))
+        assertEquals(0L, bucketSum(acc.flush()))
         // Non-positive deltas never buffer or flush.
-        assertEquals(0L, acc.add(0L, 20L))
-        assertEquals(0L, acc.add(-5L, 20L))
-        assertEquals(0L, acc.flush())
+        assertEquals(0L, bucketSum(acc.add(0L, 20L, "2026-12-30", "2026-12")))
+        assertEquals(0L, bucketSum(acc.add(-5L, 20L, "2026-12-30", "2026-12")))
+        assertEquals(0L, bucketSum(acc.flush()))
         // Clock restarts after a flush.
-        assertEquals(0L, acc.add(10L, 100_000L))
-        assertEquals(0L, acc.add(10L, 101_999L))
-        assertEquals(30L, acc.add(10L, 102_000L))
+        assertEquals(0L, bucketSum(acc.add(10L, 100_000L, "2026-12-30", "2026-12")))
+        assertEquals(0L, bucketSum(acc.add(10L, 101_999L, "2026-12-30", "2026-12")))
+        assertEquals(30L, bucketSum(acc.add(10L, 102_000L, "2026-12-30", "2026-12")))
     }
 
     @Test fun usageWiringTerminalFlushes() {

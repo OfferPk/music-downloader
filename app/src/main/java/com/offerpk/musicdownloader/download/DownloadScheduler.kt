@@ -264,4 +264,32 @@ object DownloadScheduler {
             minutesUntilTimeWindow = until,
         )
     }
+
+    /**
+     * Schedule wait for automatic maintenance (v4.51):
+     * the yt-dlp auto update and the updater's silent
+     * launch check spend data nobody tapped for, so
+     * they respect the download window exactly like a
+     * download start. Maintenance serves the whole
+     * app, so a WAIT for either in-scope kind defers
+     * it; a disabled scheduler (or a scope covering
+     * neither kind, which cannot happen) never does.
+     * Manual taps are exempt — callers simply do not
+     * ask for them — and deferring consumes no stamp,
+     * so the next in-window launch retries.
+     */
+    fun maintenanceScheduleWait(
+        config: ScheduleConfig,
+        minuteOfDay: Int,
+        unmeteredInternet: Boolean,
+        charging: Boolean,
+    ): Boolean {
+        if (!config.enabled) return false
+        return ScheduleKind.entries.any { kind ->
+            config.appliesTo(kind) && evaluate(
+                config, kind, minuteOfDay,
+                unmeteredInternet, charging,
+            ).decision == ScheduleDecision.WAIT
+        }
+    }
 }

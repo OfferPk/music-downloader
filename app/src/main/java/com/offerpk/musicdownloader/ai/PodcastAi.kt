@@ -1516,6 +1516,19 @@ enum class GeminiGenerateOutcome {
     REQUEST_REFUSED,
 }
 
+/**
+ * One generate call's own text + outcome (v4.51
+ * Core 5): both are decided inside the single-flight
+ * gate and travel together, so a caller can never
+ * read another call's outcome from a shared
+ * last-outcome slot after the gate is released.
+ * Status only — never the key or prompt.
+ */
+data class GeminiGenerateResult(
+    val text: String?,
+    val outcome: GeminiGenerateOutcome,
+)
+
 object GeminiGeneratePolicy {
     /** Overall generate deadline; slow drip cannot hang. */
     const val DEADLINE_MS = 30_000L
@@ -1902,7 +1915,7 @@ object GeminiPodcastClient {
                 } else {
                     "\n" + recordSummary
                 },
-        )?.let { PodcastAiPolicy.parseGeminiPlan(it) }
+        ).text?.let { PodcastAiPolicy.parseGeminiPlan(it) }
 
     /** Search queries per category for AI daily songs. */
     suspend fun songQueries(
@@ -1919,7 +1932,7 @@ object GeminiPodcastClient {
                 profiles, totals, allocatedCategories,
             ),
         )
-            ?.let { AiSongsPolicy.parseGeminiQueries(it) }
+            .text?.let { AiSongsPolicy.parseGeminiQueries(it) }
             .orEmpty()
 
     /**
@@ -1929,13 +1942,15 @@ object GeminiPodcastClient {
      * history, interest, URLs or ids. Shares this
      * client's single-flight gate and 429 backoff, so a
      * classify run can never burst beside another Gemini
-     * call on the user's own key. Null on any failure;
-     * [lastGenerateOutcome] carries the reason code.
+     * call on the user's own key. The returned
+     * [GeminiGenerateResult] carries this call's own
+     * outcome, decided inside the gate (v4.51 Core 5)
+     * — never a shared last-outcome read afterwards.
      */
     suspend fun classifyCategories(
         apiKey: String,
         prompt: String,
-    ): String? = generateText(
+    ): GeminiGenerateResult = generateText(
         apiKey,
         prompt,
         // 20 strict-JSON answers need more room than a
@@ -1961,13 +1976,24 @@ object GeminiPodcastClient {
         maxOutputTokens: Int = 256,
         temperature: Double = 0.4,
         thinkingBudget: Int? = null,
-    ): String? = callGate.withLock {
+    ): GeminiGenerateResult = callGate.withLock {
         withContext(Dispatchers.IO) {
+        // v4.51 Core 5: this call's outcome is bound
+        // to its text here, inside the gate. The
+        // shared slot still updates for diagnostics,
+        // but no caller decides from it any more.
+        fun finish(
+            text: String?,
+            outcome: GeminiGenerateOutcome,
+        ): GeminiGenerateResult {
+            lastGenerateOutcome = outcome
+            return GeminiGenerateResult(text, outcome)
+        }
         val key = apiKey.trim()
         if (key.isBlank()) {
-            lastGenerateOutcome =
-                GeminiGenerateOutcome.INVALID_KEY
-            return@withContext null
+            return@withContext finish(
+                null, GeminiGenerateOutcome.INVALID_KEY,
+            )
         }
         // v4.30: a 429 starts a backoff window; AI cycles
         // inside it make no network call at all instead
@@ -1976,8 +2002,9 @@ object GeminiPodcastClient {
                 rateLimitedUntilMs, System.currentTimeMillis(),
             )
         ) {
-            lastGenerateOutcome = GeminiGenerateOutcome.BACKOFF
-            return@withContext null
+            return@withContext finish(
+                null, GeminiGenerateOutcome.BACKOFF,
+            )
         }
         val deadlineMs = System.currentTimeMillis() +
             GeminiGeneratePolicy.DEADLINE_MS
@@ -2019,7 +2046,7 @@ object GeminiPodcastClient {
                 // invalid key. Body never logged.
                 val (errorStatus, errorReason) =
                     readErrorStatusReason(connection)
-                lastGenerateOutcome = GeminiGeneratePolicy
+                val outcome = GeminiGeneratePolicy
                     .outcomeForHttpError(
                         code, errorStatus, errorReason,
                     )
@@ -2030,7 +2057,7 @@ object GeminiPodcastClient {
                         ),
                     )
                 }
-                return@withContext null
+                return@withContext finish(null, outcome)
             }
             val bytes = connection.inputStream.use { input ->
                 val buffer = ByteArray(MAX_RESPONSE_BYTES + 1)
@@ -2039,9 +2066,10 @@ object GeminiPodcastClient {
                     // v4.30 overall deadline: a slow drip
                     // resets the per-read clock forever.
                     if (System.currentTimeMillis() > deadlineMs) {
-                        lastGenerateOutcome =
-                            GeminiGenerateOutcome.DEADLINE
-                        return@withContext null
+                        return@withContext finish(
+                            null,
+                            GeminiGenerateOutcome.DEADLINE,
+                        )
                     }
                     val n = input.read(buffer, read, buffer.size - read)
                     if (n < 0) break
@@ -2050,8 +2078,9 @@ object GeminiPodcastClient {
                 buffer.copyOf(read)
             }
             if (bytes.size > MAX_RESPONSE_BYTES) {
-                lastGenerateOutcome = GeminiGenerateOutcome.EMPTY
-                return@withContext null
+                return@withContext finish(
+                    null, GeminiGenerateOutcome.EMPTY,
+                )
             }
             val root = JSONObject(String(bytes, Charsets.UTF_8))
             val candidate = root.optJSONArray("candidates")
@@ -2076,8 +2105,9 @@ object GeminiPodcastClient {
             // previous call's outcome, and partial text
             // still returns so classify can parse the
             // rows that did arrive.
-            lastGenerateOutcome = GeminiGeneratePolicy
-                .finishOutcome(
+            finish(
+                result,
+                GeminiGeneratePolicy.finishOutcome(
                     finishReason = candidate
                         ?.optString("finishReason")
                         ?.takeIf { it.isNotBlank() },
@@ -2086,13 +2116,12 @@ object GeminiPodcastClient {
                         ?.optString("blockReason")
                         ?.takeIf { it.isNotBlank() },
                     hasText = result != null,
-                )
-            result
+                ),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            lastGenerateOutcome = GeminiGenerateOutcome.NETWORK
-            null
+            finish(null, GeminiGenerateOutcome.NETWORK)
         } finally {
             connection?.disconnect()
         }

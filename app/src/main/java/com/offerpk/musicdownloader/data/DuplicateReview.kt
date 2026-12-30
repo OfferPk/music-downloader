@@ -62,11 +62,38 @@ data class DuplicateGroup(
     /** The copy suggested to keep; the user may pick another. */
     val suggestedKeep: Song get() = songs.first()
 
+    /**
+     * Known sections among the copies (v4.51 Core 8):
+     * strict parse, so an unknown stored category is
+     * never dressed as Songs here. Unknown copies
+     * keep their own identity in [hasUnknownCategory]
+     * and [crossCategory] instead.
+     */
     val categories: Set<ContentCategory>
-        get() = songs.map { ContentCategory.fromName(it.category) }.toSet()
+        get() = songs.mapNotNull {
+            ContentCategory.parseStrict(it.category)
+        }.toSet()
 
-    /** True when copies sit in more than one section. */
-    val crossCategory: Boolean get() = categories.size > 1
+    /** True when a copy's section is unknown (v4.51). */
+    val hasUnknownCategory: Boolean
+        get() = songs.any {
+            ContentCategory.parseStrict(it.category) == null
+        }
+
+    /**
+     * True when copies sit in more than one section
+     * identity (v4.51 Core 8): two known sections, a
+     * known section beside an unknown copy, or two
+     * different unknown values. The warning the UI
+     * shows from this is therefore truthful for an
+     * unknown copy instead of silently calling it
+     * Songs and hiding the boundary.
+     */
+    val crossCategory: Boolean
+        get() = songs.map { song ->
+            ContentCategory.parseStrict(song.category)
+                ?.name ?: "unknown:" + song.category
+        }.toSet().size > 1
 
     /** Shared hash for exact groups, null for probable ones. */
     val audioHash: String?

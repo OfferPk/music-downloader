@@ -5,6 +5,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -1816,6 +1817,159 @@ private fun MainScreen(
                     )
                 }
             }
+            is VoiceCommand.PlayNamed -> {
+                // Named play (v4.51 Core 7): exact
+                // unique match inside the named
+                // section, else the playing track's
+                // strict section, else every section
+                // searched separately with ambiguity
+                // refused. No match is a spoken
+                // denial — the loaded track is never
+                // resumed as if it were the named one
+                // (the ducked pause stays, by
+                // VoicePlaybackPolicy).
+                val scope = command.category
+                    ?: com.offerpk.musicdownloader.data
+                        .ContentCategory.parseStrict(
+                            currentSong?.category,
+                        )
+                when (
+                    val found = com.offerpk
+                        .musicdownloader.playback
+                        .VoiceNamedPlayPolicy.resolve(
+                            songs, command.query, scope,
+                        )
+                ) {
+                    is com.offerpk.musicdownloader.playback
+                        .VoiceNamedPlayPolicy.Result.Found -> {
+                        playerViewModel.playSong(
+                            found.song, songs,
+                        )
+                        VoiceFeedback(
+                            R.string
+                                .v451c_voice_named_playing,
+                            found.song.title,
+                        )
+                    }
+                    is com.offerpk.musicdownloader.playback
+                        .VoiceNamedPlayPolicy.Result
+                        .Ambiguous -> VoiceFeedback(
+                        R.string
+                            .v451c_voice_named_ambiguous,
+                        command.query,
+                    )
+                    com.offerpk.musicdownloader.playback
+                        .VoiceNamedPlayPolicy.Result
+                        .NotFound -> VoiceFeedback(
+                        R.string
+                            .v451c_voice_named_not_found,
+                        command.query,
+                    )
+                }
+            }
+            is VoiceCommand.SeekBy -> {
+                // Voice seek (v4.51 Core 9): library
+                // track with a known duration only,
+                // clamped by SeekSkipPolicy exactly
+                // like the Car buttons. A stream or
+                // an unknown duration is refused out
+                // loud, never seeked blind.
+                val streamLive = podcast != null ||
+                    radioStation != null || preview != null
+                if (currentSong == null || streamLive ||
+                    durationMs <= 0L
+                ) {
+                    VoiceFeedback(
+                        R.string
+                            .v451c_voice_seek_unavailable,
+                    )
+                } else {
+                    playerViewModel.seekTo(
+                        com.offerpk.musicdownloader
+                            .playback.SeekSkipPolicy.target(
+                                positionMs,
+                                durationMs,
+                                command.deltaMs,
+                            ),
+                    )
+                    VoiceFeedback(
+                        if (command.deltaMs < 0L) {
+                            R.string.v451c_voice_seek_back
+                        } else {
+                            R.string
+                                .v451c_voice_seek_forward
+                        },
+                        argument = (
+                            kotlin.math.abs(command.deltaMs) /
+                                1_000L
+                            ).toString(),
+                    )
+                }
+            }
+            is VoiceCommand.Volume -> {
+                // Voice volume (v4.51 Core 9): one
+                // music-stream step through
+                // AudioManager, with the limit spoken
+                // when the phone is already at its
+                // loudest / quietest.
+                val audio = app.getSystemService(
+                    Context.AUDIO_SERVICE,
+                ) as? AudioManager
+                if (audio == null) {
+                    VoiceFeedback(
+                        R.string.v451c_voice_volume_at_max,
+                    )
+                } else {
+                    val current = audio.getStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                    )
+                    val max = audio.getStreamMaxVolume(
+                        AudioManager.STREAM_MUSIC,
+                    )
+                    when (
+                        com.offerpk.musicdownloader
+                            .playback.VolumeStepPolicy
+                            .decide(current, max, command.up)
+                    ) {
+                        com.offerpk.musicdownloader.playback
+                            .VolumeStepPolicy.Outcome
+                            .AT_MAX -> VoiceFeedback(
+                            R.string
+                                .v451c_voice_volume_at_max,
+                        )
+                        com.offerpk.musicdownloader.playback
+                            .VolumeStepPolicy.Outcome
+                            .AT_MIN -> VoiceFeedback(
+                            R.string
+                                .v451c_voice_volume_at_min,
+                        )
+                        com.offerpk.musicdownloader.playback
+                            .VolumeStepPolicy.Outcome
+                            .STEPPED -> {
+                            audio.adjustStreamVolume(
+                                AudioManager.STREAM_MUSIC,
+                                if (command.up) {
+                                    AudioManager
+                                        .ADJUST_RAISE
+                                } else {
+                                    AudioManager
+                                        .ADJUST_LOWER
+                                },
+                                0,
+                            )
+                            VoiceFeedback(
+                                if (command.up) {
+                                    R.string
+                                        .v451c_voice_volume_up
+                                } else {
+                                    R.string
+                                        .v451c_voice_volume_down
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             VoiceCommand.FavouriteCurrent -> {
                 val playing = currentSong
                 if (playing == null) {
@@ -1904,6 +2058,25 @@ private fun MainScreen(
                 isPlaying = isPlaying,
                 streamFace = carStreamFace,
                 positionMs = positionMs,
+                // Car seek (v4.51 Core 9): duration
+                // truth plus the SeekSkipPolicy-
+                // clamped ±10s jump, library only.
+                durationMs = durationMs,
+                onSeekBy = { deltaMs ->
+                    if (currentSong != null &&
+                        durationMs > 0L
+                    ) {
+                        playerViewModel.seekTo(
+                            com.offerpk.musicdownloader
+                                .playback.SeekSkipPolicy
+                                .target(
+                                    positionMs,
+                                    durationMs,
+                                    deltaMs,
+                                ),
+                        )
+                    }
+                },
                 aiTaggedKeys = aiTaggedKeysNow,
                 openOnConnect = carOpenOnConnect,
                 autoPlayOnConnect = carAutoPlay,

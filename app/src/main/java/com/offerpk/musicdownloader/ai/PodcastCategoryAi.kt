@@ -250,6 +250,22 @@ object PodcastCategoryAiPolicy {
     /** Ledger bound: oldest attempts prune past this. */
     const val MAX_LEDGER_ENTRIES = 500
 
+    /**
+     * Gemini calls one classify run may make (v4.51
+     * Core 4): a restore/subscribe backlog of hundreds
+     * must not burn the whole key quota on one
+     * trigger. The run stops after this many batches,
+     * reports the remaining backlog truthfully, and
+     * the next recheck (auto) or tap (manual) picks
+     * the rest up. Manual runs are bounded the same
+     * way; the retry tap is always available.
+     */
+    const val MAX_BATCHES_PER_RUN = 5
+
+    /** May this run ask Gemini for one more batch? */
+    fun runMayAskAnotherBatch(batchesAsked: Int): Boolean =
+        batchesAsked < MAX_BATCHES_PER_RUN
+
     // ---- Sensitive scrub (v4.47 Core 10b) ----
     // A title/show is user-visible text that can carry
     // pasted secrets. Each shape below is removed
@@ -1187,20 +1203,38 @@ object PodcastCategoryAiPolicy {
             )
         }
 
-    /** Keep the newest [MAX_LEDGER_ENTRIES] attempts. */
+    /**
+     * Bound the ledger (v4.51 Enh 3): answered /
+     * auto-exhausted rows are PROTECTED — pruning one
+     * would make auto classify re-ask (and re-spend
+     * key quota on) a fingerprint Gemini already
+     * settled. Protected rows always survive; the
+     * newest unprotected rows fill the remaining
+     * room up to [MAX_LEDGER_ENTRIES]. Only when
+     * protected rows alone pass the bound does the
+     * ledger hold more than the bound (each row is
+     * one short fingerprint line, phone-only).
+     */
     fun pruneAttempts(
         attempts: Map<String, PodcastClassifyAttempt>,
     ): Map<String, PodcastClassifyAttempt> {
         if (attempts.size <= MAX_LEDGER_ENTRIES) {
             return attempts
         }
-        return attempts.values
-            .sortedWith(
-                compareByDescending<PodcastClassifyAttempt> {
-                    it.attemptedAtMs
-                }.thenBy { it.fingerprint },
-            )
-            .take(MAX_LEDGER_ENTRIES)
+        val newestFirst =
+            compareByDescending<PodcastClassifyAttempt> {
+                it.attemptedAtMs
+            }
+            .thenBy { it.fingerprint }
+        val protectedRows = attempts.values
+            .filter { it.autoExhausted }
+        val room = (MAX_LEDGER_ENTRIES -
+            protectedRows.size).coerceAtLeast(0)
+        val keptUnprotected = attempts.values
+            .filter { !it.autoExhausted }
+            .sortedWith(newestFirst)
+            .take(room)
+        return (protectedRows + keptUnprotected)
             .associateBy { it.fingerprint }
     }
 
@@ -1289,6 +1323,38 @@ object PodcastCategoryAiPolicy {
             lastFailureAtMs = lastFailureAtMs,
         )
     }
+
+    /**
+     * Strict ledger-text check for the atomic store
+     * (v4.51 Enh 3): header present and EVERY row
+     * well-formed. A torn write (truncated last row,
+     * half a header) fails here, so the store falls
+     * back to the last-good copy instead of decoding
+     * a silently emptied ledger. [decodeLedger]
+     * itself stays lenient for old files.
+     */
+    fun isValidLedgerText(raw: String): Boolean {
+        val lines = raw.lineSequence()
+            .filter { it.isNotBlank() }.toList()
+        if (lines.isEmpty()) return false
+        val header = lines.first().split("\t")
+        if (header.size != 2 ||
+            header[0] != "#lastFailure" ||
+            header[1].toLongOrNull() == null
+        ) {
+            return false
+        }
+        return lines.drop(1).all { line ->
+            val parts = line.split("\t")
+            parts.size in 4..5 &&
+                FINGERPRINT_SHAPE.matches(parts[0]) &&
+                parts[1].toLongOrNull() != null &&
+                parts[2].toIntOrNull() != null &&
+                parts[3] in setOf("0", "1") &&
+                (parts.size == 4 ||
+                    parts[4].toIntOrNull() != null)
+        }
+    }
 }
 
 /**
@@ -1307,43 +1373,43 @@ class PodcastClassifyAttemptStore(private val dir: File) {
     private val file: File
         get() = File(dir, FILE_NAME)
 
-    /** Read the ledger; any damage reads as empty. */
+    /**
+     * Read the ledger through [AiVault] (v4.51
+     * Enh 3): a torn/corrupt main falls back to the
+     * last-good `.bak`; corrupt bytes quarantine
+     * aside with a recovery note — the ledger never
+     * silently empties. Absent (never written) and
+     * unreadable (both copies corrupt, quarantined)
+     * read as empty here; the quarantine + note are
+     * the visible record, and the next write rebuilds.
+     */
     @Synchronized
-    fun read(): PodcastClassifyLedger = runCatching {
-        if (!file.isFile) {
-            PodcastClassifyLedger()
-        } else {
-            PodcastCategoryAiPolicy.decodeLedger(
-                file.readText(Charsets.UTF_8),
-            )
+    fun read(): PodcastClassifyLedger =
+        when (val outcome = AiVault.readOutcome(file) {
+            PodcastCategoryAiPolicy.isValidLedgerText(it)
+        }) {
+            is AiVault.ReadOutcome.Text ->
+                PodcastCategoryAiPolicy
+                    .decodeLedger(outcome.text)
+            AiVault.ReadOutcome.Absent,
+            AiVault.ReadOutcome.Unreadable,
+            -> PodcastClassifyLedger()
         }
-    }.getOrDefault(PodcastClassifyLedger())
 
     /**
-     * Persist the ledger (temp file + rename, so a
-     * kill mid-write keeps the old ledger). False on
+     * Persist the ledger atomically with fsync via
+     * [AiVault] (v4.51 Enh 3): last-good rotation,
+     * fsynced temp rename, never a truncating
+     * fallback write over the live file. False on
      * any IO failure; the in-memory ledger still
      * governs this process.
      */
     @Synchronized
     fun write(ledger: PodcastClassifyLedger): Boolean =
-        runCatching {
-            if (!dir.exists()) dir.mkdirs()
-            val tmp = File(dir, "$FILE_NAME.tmp")
-            tmp.writeText(
-                PodcastCategoryAiPolicy.encodeLedger(ledger),
-                Charsets.UTF_8,
-            )
-            if (!tmp.renameTo(file)) {
-                file.writeText(
-                    PodcastCategoryAiPolicy
-                        .encodeLedger(ledger),
-                    Charsets.UTF_8,
-                )
-                tmp.delete()
-            }
-            true
-        }.getOrDefault(false)
+        AiVault.write(
+            file,
+            PodcastCategoryAiPolicy.encodeLedger(ledger),
+        ) { PodcastCategoryAiPolicy.isValidLedgerText(it) }
 
     companion object {
         const val FILE_NAME = "podcast-classify-attempts.txt"
@@ -1360,8 +1426,11 @@ class PodcastClassifyAttemptStore(private val dir: File) {
  */
 class PodcastCategoryAiService(
     private val readKey: () -> String?,
-    private val generate: suspend (String, String) -> String?,
-    private val lastOutcome: () -> GeminiGenerateOutcome?,
+    // v4.51 Core 5: text + this call's own outcome
+    // travel together from inside the Gemini gate;
+    // there is no shared last-outcome to race with.
+    private val generate:
+    suspend (String, String) -> GeminiGenerateResult,
 ) {
 
     /** Single-flight: one classify run at a time. */
@@ -1406,10 +1475,11 @@ class PodcastCategoryAiService(
                     PodcastCategoryAiPolicy.itemFor(it)
                 },
             )
-            val text = generate(key, prompt)
+            val generated = generate(key, prompt)
+            val text = generated.text
                 ?: return Result.Failed(
                     PodcastCategoryAiPolicy.failureForOutcome(
-                        lastOutcome(),
+                        generated.outcome,
                     ),
                 )
             val results = PodcastCategoryAiPolicy

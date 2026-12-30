@@ -1169,7 +1169,10 @@ fun NetworkBackupSection(
         }
         // Measured usage (progress bytes, approximate) — labelled
         // measured, never mixed with the queue screen's estimate.
-        val usage = settings.dataUsageLedger()
+        // v4.51: still-buffered measured bytes included, so
+        // the figure and the budget standing below match
+        // what the gate itself sees.
+        val usage = settings.dataUsageLedgerWithPending()
         Text(
             stringResource(
                 R.string.data_saver_usage_measured,

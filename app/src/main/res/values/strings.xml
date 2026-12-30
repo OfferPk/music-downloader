@@ -113,7 +113,7 @@
     <string name="update_size_large">This is a large download. Wi-Fi is better if you can wait.</string>
     <string name="update_size_metered">You are on mobile data now — this download will use %1$s from your package. Wi-Fi is better if you can wait.</string>
     <string name="update_size_wifi_only">Your downloads are set to Wi-Fi only, but you are on mobile data now. Tap Later and download on Wi-Fi, or continue here if you want.</string>
-    <string name="update_size_low_space">Free space is low: %1$s free, but %2$s more is needed. Free some space first, or the download will stop.</string>
+    <string name="update_size_low_space">Free space is low: %1$s free, but about %2$s is needed for the download and Android\'s install copy. Free some space first if you can — you may still continue, and whatever is already downloaded stays safe.</string>
     <string name="update_notes_title">What\'s new</string>
     <string name="update_scanner_note">Please read before installing: this is your own app, and it updates from outside Google Play, so Android or Play Protect may show an “unknown” or “harmful app” warning. That warning alone does not mean this update is harmful. Only for an update you started inside this app: tap “More details”, then “Install anyway”. Never uninstall — installing over the old version keeps your songs and library safe. If an APK file came from someone else, do not install it.</string>
     <string name="update_download_install">Download &amp; Install</string>
@@ -1560,7 +1560,7 @@
     <string name="storage_analyzer_cache_done">Cache cleared: %1$s freed.</string>
     <string name="voice_button">Voice control</string>
     <string name="voice_listening">Listening… speak now</string>
-    <string name="voice_hint">Say: play, pause, next, naat kholein, pasandeeda dikhayein. Voice never deletes anything.</string>
+    <string name="voice_hint">Say: play, pause, next, a track name with chalao, das second peeche, awaz tez karo. Voice never deletes anything.</string>
     <string name="voice_unavailable">Voice control is not available on this phone.</string>
     <string name="voice_permission_denied">Microphone permission is off, so voice control cannot listen. You can allow it in system Settings.</string>
     <string name="voice_error_no_match">I did not catch that. Tap the microphone and try again.</string>
@@ -2676,4 +2676,26 @@
     <string name="v450c_bookmarks_jump_failed">That bookmark could not be opened. Nothing was changed.</string>
     <string name="v450c_bookmarks_loop_failed">That loop could not start. Please set A and B yourself, or check the track length.</string>
     <string name="v450c_bookmarks_chapter_failed">No chapter was found there. Nothing was changed.</string>
+    <string name="v451b_classify_done_remaining">Gemini classified %1$d episodes. %2$d still remain, so your key limit is not used up at once. Tap Classify again to continue.</string>
+    <string name="v451c_voice_named_playing">Playing: %1$s.</string>
+    <string name="v451c_voice_named_not_found">\"%1$s\" was not found in this section, so nothing was played. Please check the name, or open the section and tap the track.</string>
+    <string name="v451c_voice_named_ambiguous">More than one track matches \"%1$s\", so nothing was played. Please say the full name, or tap the track in the list.</string>
+    <string name="v451c_voice_seek_back">Back %1$s seconds.</string>
+    <string name="v451c_voice_seek_forward">Forward %1$s seconds.</string>
+    <string name="v451c_voice_seek_unavailable">Seeking works on a library track with a known length. Nothing was changed.</string>
+    <string name="v451c_voice_volume_up">Volume is louder now.</string>
+    <string name="v451c_voice_volume_down">Volume is quieter now.</string>
+    <string name="v451c_voice_volume_at_max">Volume is already at its loudest.</string>
+    <string name="v451c_voice_volume_at_min">Volume is already at its quietest.</string>
+    <string name="v451c_car_seek_stream_reason">The 10-second jump works on a library track, not on a live stream.</string>
+    <string name="v451c_car_seek_unknown_reason">The 10-second jump will work when this track\'s length is known.</string>
+    <string name="v451c_library_cross_button">Open %1$s — %2$d match(es) there. Your search stays.</string>
+    <string name="v451c_library_cross_favourites_button">Open %1$s favourites — %2$d match(es) there. Your search stays.</string>
+    <string name="v451c_library_cross_all_button">Show all in this section — %1$d match(es). Your search stays.</string>
+    <string name="v451c_library_cross_unknown">%1$d match(es) sit in an unknown section, so they are not shown here. Songs, Naat and Qawwali stay separate.</string>
+    <string name="v451c_widget_favourite_add">♡ Add to Favourites</string>
+    <string name="v451c_widget_favourite_already">♥ Favourite</string>
+    <string name="v451c_widget_favourite_add_a11y">Add this track to Favourites</string>
+    <string name="v451c_widget_favourite_already_a11y">This track is already a favourite</string>
+    <string name="v451c_widget_summary_favourite">This track is a favourite.</string>
 </resources>

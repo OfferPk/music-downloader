@@ -21,6 +21,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -75,6 +77,8 @@ import com.offerpk.musicdownloader.playback.CarControlSizes
 import com.offerpk.musicdownloader.playback.CarDashboardState
 import com.offerpk.musicdownloader.playback.CarLabels
 import com.offerpk.musicdownloader.playback.CarLayoutPolicy
+import com.offerpk.musicdownloader.playback.CarSeekPolicy
+import com.offerpk.musicdownloader.playback.SeekSkipPolicy
 import com.offerpk.musicdownloader.playback.CarListKind
 import com.offerpk.musicdownloader.playback.CarTabLayoutPolicy
 import com.offerpk.musicdownloader.playback.CarStreamFace
@@ -187,6 +191,15 @@ fun CarModeScreen(
      * column as the only signal, as before.
      */
     aiTaggedKeys: Set<Pair<String, String>> = emptySet(),
+    /**
+     * Car seek (v4.51 Core 9): live duration plus the
+     * ±10s jump. The caller clamps through
+     * SeekSkipPolicy; a stream face or an unknown
+     * duration disables the buttons with the reason
+     * shown, never a blind seek.
+     */
+    durationMs: Long = 0L,
+    onSeekBy: (Long) -> Unit = {},
     /** One-tap Auto-DJ for the shown section (v3.60). */
     onAutoDj: (List<Song>) -> Unit = {},
     /** Voice control (v2.86): result, ducking start and end. */
@@ -246,8 +259,11 @@ fun CarModeScreen(
         }
     }
     val state = CarDashboardState(
+        // Strict (v4.51): a restored name that is not
+        // a known section falls through to the opening
+        // section instead of reading as Songs.
         section = sectionName?.let {
-            ContentCategory.fromName(it)
+            ContentCategory.parseStrict(it)
         } ?: initialState?.section
             ?: ContentCategory.entries.firstOrNull {
                 it.name == currentSong?.category
@@ -322,6 +338,8 @@ fun CarModeScreen(
             shuffleEnabled = shuffleEnabled,
             streamFace = streamFace,
             positionMs = positionMs,
+            durationMs = durationMs,
+            onSeekBy = onSeekBy,
             isAiDownload = currentSong?.let { song ->
                 com.offerpk.musicdownloader.ai.AiTagPolicy
                     .isAiDownload(song, aiTaggedKeys)
@@ -587,6 +605,88 @@ fun CarModeScreen(
                                             .v445c_car_autodj_empty_reason,
                                         categoryLabels
                                             .getValue(target),
+                                    )
+                            }
+                        }
+                        is com.offerpk.musicdownloader.playback
+                            .VoiceCommand.PlayNamed -> {
+                            // Named play (v4.51 Core 7):
+                            // resolved inside the named
+                            // section, else the shown
+                            // one — exact unique match
+                            // or a spoken denial, never
+                            // a plain resume of the
+                            // wrong track. Unknown rows
+                            // are never candidates.
+                            val scope = command.category
+                                ?: state.section
+                            when (
+                                val found = com.offerpk
+                                    .musicdownloader.playback
+                                    .VoiceNamedPlayPolicy
+                                    .resolve(
+                                        songs,
+                                        command.query,
+                                        scope,
+                                    )
+                            ) {
+                                is com.offerpk
+                                    .musicdownloader.playback
+                                    .VoiceNamedPlayPolicy
+                                    .Result.Found -> {
+                                    val song = found.song
+                                    val section =
+                                        ContentCategory
+                                            .parseStrict(
+                                                song.category,
+                                            ) ?: scope
+                                    sectionName =
+                                        section.name
+                                    val queue =
+                                        carQueueSongs(
+                                            songs,
+                                            CarDashboardState(
+                                                section =
+                                                    section,
+                                                listKind =
+                                                    if (section ==
+                                                        state.section
+                                                    ) {
+                                                        state
+                                                            .listKind
+                                                    } else {
+                                                        CarListKind
+                                                            .ALL
+                                                    },
+                                            ),
+                                            song,
+                                        ).ifEmpty {
+                                            listOf(song)
+                                        }
+                                    onPlayQueue(queue)
+                                    VoiceFeedback(
+                                        R.string
+                                            .v451c_voice_named_playing,
+                                        song.title,
+                                    )
+                                }
+                                is com.offerpk
+                                    .musicdownloader.playback
+                                    .VoiceNamedPlayPolicy
+                                    .Result.Ambiguous ->
+                                    VoiceFeedback(
+                                        R.string
+                                            .v451c_voice_named_ambiguous,
+                                        command.query,
+                                    )
+                                com.offerpk
+                                    .musicdownloader.playback
+                                    .VoiceNamedPlayPolicy
+                                    .Result.NotFound ->
+                                    VoiceFeedback(
+                                        R.string
+                                            .v451c_voice_named_not_found,
+                                        command.query,
                                     )
                             }
                         }
@@ -1040,6 +1140,9 @@ private fun CarNowPlayingCard(
     shuffleEnabled: Boolean = false,
     streamFace: CarStreamFace? = null,
     positionMs: Long = 0L,
+    /** Car seek (v4.51 Core 9): duration + ±10s jump. */
+    durationMs: Long = 0L,
+    onSeekBy: (Long) -> Unit = {},
     /** AI mark for the playing track (v4.50 Core 9). */
     isAiDownload: Boolean = false,
 ) {
@@ -1240,6 +1343,14 @@ private fun CarNowPlayingCard(
                     }
                 }
                 }
+                // Car seek (v4.51 Core 9): two large
+                // ±10s targets under the transport.
+                CarSeekRow(
+                    hasLibrarySong = true,
+                    hasStreamFace = false,
+                    durationMs = durationMs,
+                    onSeekBy = onSeekBy,
+                )
             } else if (streamFace != null) {
                 // Stream face (v4.49 Core 10): the live
                 // podcast / radio / preview names itself
@@ -1350,6 +1461,16 @@ private fun CarNowPlayingCard(
                         modifier = Modifier.padding(start = 12.dp),
                     )
                 }
+                // Car seek on a stream (v4.51 Core 9):
+                // shown disabled with the reason, so
+                // the driver hears why instead of
+                // tapping a dead-looking button.
+                CarSeekRow(
+                    hasLibrarySong = false,
+                    hasStreamFace = true,
+                    durationMs = durationMs,
+                    onSeekBy = onSeekBy,
+                )
                 CarPlayListButton(
                     playListLabel = playListLabel,
                     canPlayList = canPlayList,
@@ -1497,6 +1618,120 @@ private fun CarNowPlayingCard(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Car ±10s seek row (v4.51 Core 9): two large
+ * thumb targets, media order LTR in RTL too, each
+ * named in full for TalkBack. Disabled — visually
+ * and in semantics, with the reason under them —
+ * on a stream or an unknown duration, by
+ * [CarSeekPolicy]; the jump itself is the caller's
+ * SeekSkipPolicy clamp.
+ */
+@Composable
+private fun CarSeekRow(
+    hasLibrarySong: Boolean,
+    hasStreamFace: Boolean,
+    durationMs: Long,
+    onSeekBy: (Long) -> Unit,
+) {
+    val reason = CarSeekPolicy.disabledReason(
+        hasLibrarySong, hasStreamFace, durationMs,
+    )
+    val backLabel = stringResource(
+        R.string.now_playing_skip_back_10,
+    )
+    val forwardLabel = stringResource(
+        R.string.now_playing_skip_forward_10,
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MediaLtr {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement =
+                    Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onSeekBy(-SeekSkipPolicy.SKIP_MS)
+                    },
+                    enabled = reason == null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(
+                            min = CarControlSizes
+                                .MIN_TOUCH_DP.dp,
+                        )
+                        .semantics {
+                            contentDescription = backLabel
+                        },
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Replay10,
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                    )
+                    Text(
+                        text = "-10s",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .padding(start = 8.dp),
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        onSeekBy(SeekSkipPolicy.SKIP_MS)
+                    },
+                    enabled = reason == null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(
+                            min = CarControlSizes
+                                .MIN_TOUCH_DP.dp,
+                        )
+                        .semantics {
+                            contentDescription = forwardLabel
+                        },
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Forward10,
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                    )
+                    Text(
+                        text = "+10s",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .padding(start = 8.dp),
+                    )
+                }
+            }
+        }
+        if (reason != null) {
+            Text(
+                text = stringResource(
+                    when (reason) {
+                        CarSeekPolicy.DisabledReason.STREAM ->
+                            R.string
+                                .v451c_car_seek_stream_reason
+                        CarSeekPolicy.DisabledReason
+                            .UNKNOWN_DURATION ->
+                            R.string
+                                .v451c_car_seek_unknown_reason
+                    },
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
         }
     }
 }

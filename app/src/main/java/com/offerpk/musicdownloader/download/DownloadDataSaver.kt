@@ -438,18 +438,97 @@ object DownloadDataSaver {
         bytes: Long,
         todayKey: String,
         thisMonthKey: String,
+    ): UsageLedger = addUsageAttributed(
+        ledger, bytes,
+        bucketDayKey = todayKey,
+        bucketMonthKey = thisMonthKey,
+        todayKey = todayKey,
+        thisMonthKey = thisMonthKey,
+    )
+
+    /**
+     * Add measured bytes to the period they were
+     * actually spent in (v4.51 Core 3). Buffered bytes
+     * used to land in whatever day the flush happened
+     * to run: a download crossing midnight charged
+     * yesterday's bytes to today (and a month-crossing
+     * flush charged last month to this month), so the
+     * gate paused on a jhoota-full day. Now a bucket
+     * from an earlier day adds to the month only (same
+     * month) or to neither counter (earlier month —
+     * that period's counter has already rolled over
+     * and must not be re-charged). A bucket dated
+     * after today (clock moved backwards between
+     * spend and flush) counts as today's: the bytes
+     * were really spent and dropping them would make
+     * the gate lie the other way. ISO keys compare
+     * correctly as strings.
+     */
+    fun addUsageAttributed(
+        ledger: UsageLedger,
+        bytes: Long,
+        bucketDayKey: String,
+        bucketMonthKey: String,
+        todayKey: String,
+        thisMonthKey: String,
     ): UsageLedger {
         val rolled = rollover(ledger, todayKey, thisMonthKey)
         val add = bytes.coerceAtLeast(0L)
         return rolled.copy(
-            dayBytes = saturatingAdd(rolled.dayBytes, add),
-            monthBytes = saturatingAdd(rolled.monthBytes, add),
+            dayBytes = if (bucketDayKey >= todayKey) {
+                saturatingAdd(rolled.dayBytes, add)
+            } else {
+                rolled.dayBytes
+            },
+            monthBytes = if (bucketMonthKey >= thisMonthKey) {
+                saturatingAdd(rolled.monthBytes, add)
+            } else {
+                rolled.monthBytes
+            },
         )
     }
+
+    /**
+     * Ledger plus still-buffered pending bytes (v4.51
+     * Core 3): the budget gate must see measured bytes
+     * the accumulator has not written yet, or a burst
+     * of parallel downloads each read the same stale
+     * ledger and all start past a full budget.
+     * [pendingDayBytes]/[pendingMonthBytes] are
+     * already attributed to today/this month by the
+     * registry, so yesterday's buffered tail never
+     * inflates today.
+     */
+    fun withPending(
+        ledger: UsageLedger,
+        pendingDayBytes: Long,
+        pendingMonthBytes: Long,
+    ): UsageLedger = ledger.copy(
+        dayBytes = saturatingAdd(
+            ledger.dayBytes.coerceAtLeast(0L),
+            pendingDayBytes.coerceAtLeast(0L),
+        ),
+        monthBytes = saturatingAdd(
+            ledger.monthBytes.coerceAtLeast(0L),
+            pendingMonthBytes.coerceAtLeast(0L),
+        ),
+    )
 
     private fun saturatingAdd(a: Long, b: Long): Long =
         if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
 }
+
+/**
+ * One day-attributed slice of measured usage (v4.51
+ * Core 3): bytes spent on [dayKey]/[monthKey], kept
+ * apart in the accumulator so a flush after midnight
+ * charges the day the data actually travelled.
+ */
+data class UsageBucket(
+    val bytes: Long,
+    val dayKey: String,
+    val monthKey: String,
+)
 
 /**
  * Usage-ledger write accumulator (v4.39): progress
@@ -461,60 +540,168 @@ object DownloadDataSaver {
  * a job finishes, parks or is reset, so no measured
  * byte is ever dropped, only batched. Pure and
  * clock-fed: the engine passes nowMs, tests drive it
- * without Android. Not thread-safe by itself; the
- * engine calls it under its usage lock.
+ * without Android.
+ *
+ * v4.51 Core 3: buffered bytes keep the day/month
+ * they were spent in ([UsageBucket]s), so a flush
+ * after midnight charges the right day, and the
+ * still-buffered total is readable through
+ * [pendingFor] for the budget gate. Internally
+ * synchronized: the gate reads pending bytes from
+ * other threads than the ones feeding ticks.
  */
 class UsageAccumulator(
     private val flushBytes: Long = FLUSH_BYTES,
     private val flushAfterMs: Long = FLUSH_AFTER_MS,
 ) {
+    private val buckets = LinkedHashMap<Pair<String, String>, Long>()
     private var bufferedBytes: Long = 0L
     private var firstBufferedAtMs: Long = 0L
 
     /** Bytes waiting for the next flush (tests/UI truth). */
     val pendingBytes: Long
-        get() = bufferedBytes
+        @Synchronized get() = bufferedBytes
 
     /**
-     * Add one recordable delta; returns the bytes to
-     * write to the ledger now (0 = keep buffering).
-     * A non-positive delta writes nothing and does not
-     * start the clock.
+     * Buffered bytes attributed to [todayKey] /
+     * [thisMonthKey] (v4.51): a bucket from yesterday
+     * counts toward this month only, a bucket from
+     * last month toward neither, and a future-dated
+     * bucket (clock moved back) counts as today's —
+     * the same attribution the ledger write uses, so
+     * gate truth and ledger truth can never disagree.
      */
-    fun add(deltaBytes: Long, nowMs: Long): Long {
-        if (deltaBytes <= 0L) return 0L
-        if (bufferedBytes == 0L) firstBufferedAtMs = nowMs
-        bufferedBytes =
-            if (bufferedBytes > Long.MAX_VALUE - deltaBytes) {
-                Long.MAX_VALUE
-            } else {
-                bufferedBytes + deltaBytes
+    @Synchronized
+    fun pendingFor(
+        todayKey: String,
+        thisMonthKey: String,
+    ): Pair<Long, Long> {
+        var day = 0L
+        var month = 0L
+        for ((keys, bytes) in buckets) {
+            if (keys.first >= todayKey) {
+                day = saturatingAdd(day, bytes)
             }
+            if (keys.second >= thisMonthKey) {
+                month = saturatingAdd(month, bytes)
+            }
+        }
+        return day to month
+    }
+
+    /**
+     * Add one recordable delta spent on
+     * [dayKey]/[monthKey]; returns the buckets to
+     * write to the ledger now (empty = keep
+     * buffering). A non-positive delta writes nothing
+     * and does not start the clock.
+     */
+    @Synchronized
+    fun add(
+        deltaBytes: Long,
+        nowMs: Long,
+        dayKey: String,
+        monthKey: String,
+    ): List<UsageBucket> {
+        if (deltaBytes <= 0L) return emptyList()
+        if (bufferedBytes == 0L) firstBufferedAtMs = nowMs
+        val key = dayKey to monthKey
+        buckets[key] = saturatingAdd(
+            buckets[key] ?: 0L, deltaBytes,
+        )
+        bufferedBytes = saturatingAdd(
+            bufferedBytes, deltaBytes,
+        )
         return if (bufferedBytes >= flushBytes ||
             nowMs - firstBufferedAtMs >= flushAfterMs
         ) {
-            drain()
+            drainLocked()
         } else {
-            0L
+            emptyList()
         }
     }
 
     /**
-     * Terminal flush: everything buffered, exactly
-     * once. A second call returns 0 — the ledger can
-     * never double-count a job's tail.
+     * Terminal flush: every buffered bucket, exactly
+     * once. A second call returns empty — the ledger
+     * can never double-count a job's tail.
      */
-    fun flush(): Long = drain()
+    @Synchronized
+    fun flush(): List<UsageBucket> = drainLocked()
 
-    private fun drain(): Long {
-        val out = bufferedBytes
+    private fun drainLocked(): List<UsageBucket> {
+        if (buckets.isEmpty()) return emptyList()
+        val out = buckets.map { (keys, bytes) ->
+            UsageBucket(bytes, keys.first, keys.second)
+        }
+        buckets.clear()
         bufferedBytes = 0L
         firstBufferedAtMs = 0L
         return out
     }
 
+    private fun saturatingAdd(a: Long, b: Long): Long =
+        if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
+
     companion object {
         const val FLUSH_BYTES: Long = 256L * 1024L
         const val FLUSH_AFTER_MS: Long = 2_000L
+    }
+}
+
+/**
+ * Every live usage accumulator in the process (v4.51
+ * Core 3): the download engine's and the updater's.
+ * The budget gate reads their combined still-buffered
+ * bytes through here, so measured data one engine
+ * has not written yet already counts against the
+ * budget for the next start in any engine. Owners
+ * register at creation and unregister when they die
+ * (after their terminal flush); the app-scoped
+ * engine registers for the process life.
+ */
+object PendingUsageRegistry {
+
+    private val accumulators =
+        LinkedHashSet<UsageAccumulator>()
+
+    @Synchronized
+    fun register(accumulator: UsageAccumulator) {
+        accumulators += accumulator
+    }
+
+    @Synchronized
+    fun unregister(accumulator: UsageAccumulator) {
+        accumulators -= accumulator
+    }
+
+    /**
+     * Combined buffered bytes attributed to
+     * [todayKey]/[thisMonthKey] across every
+     * registered accumulator.
+     */
+    @Synchronized
+    fun pendingFor(
+        todayKey: String,
+        thisMonthKey: String,
+    ): Pair<Long, Long> {
+        var day = 0L
+        var month = 0L
+        for (accumulator in accumulators) {
+            val (d, m) = accumulator.pendingFor(
+                todayKey, thisMonthKey,
+            )
+            day = if (day > Long.MAX_VALUE - d) {
+                Long.MAX_VALUE
+            } else {
+                day + d
+            }
+            month = if (month > Long.MAX_VALUE - m) {
+                Long.MAX_VALUE
+            } else {
+                month + m
+            }
+        }
+        return day to month
     }
 }

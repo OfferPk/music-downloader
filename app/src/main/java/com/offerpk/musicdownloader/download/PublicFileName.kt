@@ -215,7 +215,11 @@ object PublicRenamePlanner {
             if (song.filePath.startsWith("content://")) continue
             if ((pathCounts[song.filePath] ?: 0) > 1) continue
             if (!seenPaths.add(song.filePath)) continue
-            val category = ContentCategory.fromName(song.category)
+            // Unknown section (v4.51 Core 8): skipped,
+            // never renamed as if it sat in Songs.
+            val category =
+                ContentCategory.parseStrict(song.category)
+                    ?: continue
             if (!isPublicSectionPath(song.filePath, category)) {
                 continue
             }

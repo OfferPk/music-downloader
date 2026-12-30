@@ -215,8 +215,12 @@ object AutoBackupPlan {
      * Which files retention may delete: this feature's own backups
      * beyond the newest [keep]. Everything else in the folder —
      * manual exports, audio, anything — is invisible to this plan
-     * and is therefore never deleted. Newest first; name breaks
-     * same-millisecond ties so the plan is deterministic.
+     * and is therefore never deleted. Newest first by ACTUAL
+     * lastModified (v4.51 Core 10): a future-dated name on an old
+     * copy (clock moved, file copied in) must not outrank — and
+     * prune — a genuinely newer backup. The name stamp and SAF
+     * suffix only break lastModified ties, deterministically.
+     * The just-written backup is always kept.
      */
     fun retentionDeletions(
         files: List<FolderFile>,
@@ -234,9 +238,9 @@ object AutoBackupPlan {
         val sorted = own.sortedWith(
             compareByDescending<FolderFile> {
                 it.uri == justWrittenUri
-            }.thenByDescending { nameStamp(it) }
-                .thenByDescending { suffix(it) }
-                .thenByDescending { it.lastModified },
+            }.thenByDescending { it.lastModified }
+                .thenByDescending { nameStamp(it) }
+                .thenByDescending { suffix(it) },
         )
         return sorted.drop(sanitizeKeep(keep))
             .filter { it.uri != justWrittenUri }

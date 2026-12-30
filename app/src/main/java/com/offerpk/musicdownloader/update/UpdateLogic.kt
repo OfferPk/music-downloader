@@ -232,10 +232,15 @@ object UpdateLogic {
          *  mobile data now. Warn; never block — the update
          *  may be the fix they are waiting for. */
         val wifiOnlyConflict: Boolean,
-        /** Free space cannot hold the remainder (plus the
-         *  same margin the download itself demands). */
+        /** Free space cannot hold the remainder plus
+         *  Android's install copy (plus the same margin
+         *  the download itself demands, v4.51). */
         val lowSpace: Boolean,
         val freeBytes: Long,
+        /** Remainder + install copy: the honest space
+         *  the whole job needs (v4.51). 0 when the
+         *  .part is already complete. */
+        val neededBytes: Long = 0L,
     )
 
     /** Remaining bytes at/above which an update is "large". */
@@ -304,12 +309,17 @@ object UpdateLogic {
             meteredWarning = metered && remaining > 0L,
             wifiOnlyConflict = metered && wifiOnlyDownloads &&
                 remaining > 0L,
+            // v4.51 Core 2: install copy counted, so
+            // the warning fires before data is spent on
+            // a download Android then cannot install.
             lowSpace = remaining > 0L &&
                 freeBytes != Long.MAX_VALUE &&
                 !UpdateDownloadPolicy.hasSpaceFor(
-                    freeBytes, remaining,
+                    freeBytes, remaining, total,
                 ),
             freeBytes = freeBytes,
+            neededBytes = UpdateDownloadPolicy
+                .spaceNeededBytes(remaining, total),
         )
     }
 

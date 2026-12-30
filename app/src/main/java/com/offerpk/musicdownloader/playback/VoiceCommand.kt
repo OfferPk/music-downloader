@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.playback
 
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.Song
 
 /**
  * Voice control (v2.86): the pure command parser behind the big
@@ -92,6 +93,43 @@ sealed interface VoiceCommand {
         val endOfTrack: Boolean = false,
         val cancel: Boolean = false,
     ) : VoiceCommand
+
+    /**
+     * Play one named library track (v4.51 Core 7):
+     * "Dil Dil Pakistan chalao" carries title tokens,
+     * so it must never fall through to a plain Play
+     * resume of whatever happens to be loaded. The
+     * handler resolves [query] with
+     * [VoiceNamedPlayPolicy] inside one section only
+     * ([category] when the driver named it, else the
+     * shown / playing section); no exact unique match
+     * is a spoken denial, never a guessed track.
+     * Unknown-category rows are never candidates.
+     */
+    data class PlayNamed(
+        val query: String,
+        val category: ContentCategory?,
+    ) : VoiceCommand
+
+    /**
+     * Seek inside the playing library track by
+     * [deltaMs] (v4.51 Core 9): "das second peeche /
+     * aage", "10 seconds forward". A bare "peeche"
+     * stays Previous; only a named second count (or
+     * an explicit seek / rewind) lands here. Streams
+     * and unknown durations are refused out loud by
+     * the handler, never seeked blind.
+     */
+    data class SeekBy(val deltaMs: Long) : VoiceCommand
+
+    /**
+     * One volume step (v4.51 Core 9): "awaz tez /
+     * kam karo", "volume up / down". The handler
+     * steps the music stream and speaks the limit
+     * when the phone is already at its loudest /
+     * quietest instead of pretending it moved.
+     */
+    data class Volume(val up: Boolean) : VoiceCommand
 }
 
 /** Repeat modes voice can name (v4.50 Core 8). */
@@ -213,6 +251,57 @@ object VoiceCommandParser {
         "پانچ" to 5, "دس" to 10, "پندرہ" to 15,
         "بیس" to 20, "تیس" to 30, "چالیس" to 40,
         "پینتالیس" to 45, "ساٹھ" to 60,
+    )
+
+    // Seek (v4.51 Core 9), read BEFORE transport so
+    // "das second peeche" seeks instead of stepping
+    // to the previous track. A bare "peeche" (no
+    // second count, no seek word) never reaches here
+    // and stays Previous, exactly as before.
+    private val SECOND_WORDS = listOf(
+        "second", "seconds", "sec", "sekand", "secondon",
+        "سیکنڈ",
+    )
+    private val SEEK_BACK_WORDS = listOf(
+        "peeche", "peechay", "pichay", "back", "rewind",
+        "پیچھے",
+    )
+    private val SEEK_FORWARD_WORDS = listOf(
+        "aage", "aagay", "agay", "forward", "آگے",
+    )
+
+    // Volume (v4.51 Core 9): a volume noun plus a
+    // direction word, both required, so a title that
+    // merely contains "tez" is never a volume order.
+    private val VOLUME_NOUNS = listOf(
+        "awaz", "awaaz", "volume", "sound", "آواز",
+    )
+    private val VOLUME_UP_WORDS = listOf(
+        "tez", "barhao", "barha", "barhayein", "zyada",
+        "ziada", "onchi", "unchi", "up", "increase",
+        "louder", "تیز", "بڑھاؤ", "بڑھائیں", "زیادہ",
+        "اونچی",
+    )
+    private val VOLUME_DOWN_WORDS = listOf(
+        "kam", "ghatao", "ghata", "neeche", "down",
+        "decrease", "lower", "کم", "گھٹاؤ", "نیچے",
+    )
+
+    // Named-play filler (v4.51 Core 7): words that
+    // frame a request but are never part of the
+    // title the driver named. Removing them leaves
+    // the title tokens; nothing left means the bare
+    // "chalao" / "gana chalao" plain Play of before.
+    private val NAMED_FILLER = setOf(
+        "gana", "song", "track", "this", "ye", "yeh",
+        "woh", "wo", "wala", "wali", "ko", "ka", "ki",
+        "ke", "mein", "me", "se", "par", "bhi", "ek",
+        "karo", "karein", "kar", "do", "dein", "dijiye",
+        "lagao", "lagayein", "sunao", "sunayein", "suna",
+        "گانا", "یہ", "وہ", "والا", "والی", "کو", "کا",
+        "کی", "کے", "میں", "سے", "پر", "بھی", "ایک",
+        "کریں", "کر", "دیں", "دو", "لگاؤ", "سناؤ",
+        "سنائیں",
     )
 
     private val NEXT = listOf(
@@ -420,6 +509,12 @@ object VoiceCommandParser {
         ) {
             return command(VoiceCommand.FavouriteCurrent)
         }
+        // Seek / volume before transport (v4.51
+        // Core 9): "das second peeche" must seek, not
+        // step to the previous track, and "awaz tez
+        // karo" must never be read as anything else.
+        seekCommand(text)?.let { return it }
+        volumeCommand(text)?.let { return it }
         // Transport before section: "next naat" / "agla gana"
         // steps the queue, it does not open a list. The queue is
         // already one section only, so stepping it cannot mix.
@@ -456,6 +551,25 @@ object VoiceCommandParser {
                 },
             )
         }
+        // Named play (v4.51 Core 7): a play word plus
+        // leftover title tokens is a request for THAT
+        // track, never a plain resume. The section
+        // word (when named) scopes the search and is
+        // not part of the title; a bare section with
+        // no title still just opens the section, and
+        // a bare "chalao" / "gana chalao" is still
+        // the plain Play of before.
+        val namedQuery = namedTitleQuery(text)
+        val wantsPlay = PLAY.any { hasPhrase(text, it) } ||
+            listOf("lagao", "lagayein", "sunao", "sunayein")
+                .any { hasPhrase(text, it) } ||
+            listOf("لگاؤ", "سناؤ", "سنائیں")
+                .any { hasPhrase(text, it) }
+        if (wantsPlay && namedQuery.isNotEmpty()) {
+            return command(
+                VoiceCommand.PlayNamed(namedQuery, section),
+            )
+        }
         if (section != null) {
             return command(VoiceCommand.OpenSection(section))
         }
@@ -481,6 +595,74 @@ object VoiceCommandParser {
 
     private fun command(command: VoiceCommand): VoiceParseResult =
         VoiceParseResult.Command(command)
+
+    /**
+     * Seek order in [text] (v4.51 Core 9), or null.
+     * A second count with a direction ("das second
+     * peeche", "10 seconds forward") seeks that
+     * many seconds; an explicit seek / rewind / fast
+     * forward with no count seeks ten. An out-of-
+     * range count is refused instead of guessed.
+     */
+    private fun seekCommand(text: String): VoiceParseResult? {
+        val back = SEEK_BACK_WORDS.any { hasPhrase(text, it) }
+        val forward = SEEK_FORWARD_WORDS.any {
+            hasPhrase(text, it)
+        }
+        if (back == forward) return null
+        val hasSeconds = SECOND_WORDS.any {
+            hasPhrase(text, it)
+        }
+        val explicit = hasPhrase(text, "seek") ||
+            hasPhrase(text, "rewind") ||
+            hasPhrase(text, "fast forward")
+        if (!hasSeconds && !explicit) return null
+        val seconds = sleepMinutes(text) ?: 10
+        if (seconds !in 1..600) {
+            return VoiceParseResult.Refused(
+                VoiceRefusal.UNSUPPORTED,
+            )
+        }
+        val delta = seconds * 1_000L
+        return command(
+            VoiceCommand.SeekBy(if (back) -delta else delta),
+        )
+    }
+
+    /**
+     * Volume order in [text] (v4.51 Core 9), or
+     * null: a volume noun plus exactly one
+     * direction. Both directions named is no order
+     * at all, never a coin flip.
+     */
+    private fun volumeCommand(text: String): VoiceParseResult? {
+        if (VOLUME_NOUNS.none { hasPhrase(text, it) }) {
+            return null
+        }
+        val up = VOLUME_UP_WORDS.any { hasPhrase(text, it) }
+        val down = VOLUME_DOWN_WORDS.any {
+            hasPhrase(text, it)
+        }
+        if (up == down) return null
+        return command(VoiceCommand.Volume(up))
+    }
+
+    /**
+     * Title tokens left in [text] once play words,
+     * section words and request filler are lifted
+     * out (v4.51 Core 7). Empty means no track was
+     * named: the bare transport / section reading
+     * of before decides.
+     */
+    private fun namedTitleQuery(text: String): String {
+        val drop = HashSet<String>()
+        drop += PLAY
+        drop += NAMED_FILLER
+        for ((_, words) in SECTION_WORDS) drop += words
+        return text.split(" ")
+            .filter { it.isNotEmpty() && it !in drop }
+            .joinToString(" ")
+    }
 
     /**
      * Minute count named in a sleep utterance
@@ -551,8 +733,116 @@ object VoicePlaybackPolicy {
         // (v4.50 Core 8) must not resume the library
         // song underneath the screen the driver asked
         // for — that is the wrong content again.
+        // A named play (v4.51 Core 7) starts the
+        // named track itself on success; on a spoken
+        // denial the ducked track must NOT resume
+        // underneath, or the wrong track sounds
+        // exactly as if the request had been obeyed.
         return command != VoiceCommand.Pause &&
             command != VoiceCommand.OpenPodcast &&
-            command != VoiceCommand.OpenRadio
+            command != VoiceCommand.OpenRadio &&
+            command !is VoiceCommand.PlayNamed
+    }
+}
+
+/**
+ * Named-play resolution (v4.51 Core 7): the exact
+ * library match behind "Dil Dil Pakistan chalao".
+ *
+ * A candidate must sit in one known section (unknown
+ * rows are never candidates, so an unknown track can
+ * never be dressed as Songs to satisfy a request),
+ * must not be trashed, and its normalised title must
+ * carry the spoken tokens exactly and contiguously —
+ * a full-title equality beats a title that merely
+ * contains the phrase. [scope] pins the search to
+ * one section when the driver named it or a section
+ * is already shown / playing; unscoped, the same
+ * title in two sections is ambiguous and refused,
+ * because picking one would play a section the
+ * driver did not ask for. Exactly one match plays;
+ * zero or many is a spoken denial. The queue the
+ * caller builds from the found track stays inside
+ * that track's own section, as every queue does.
+ */
+object VoiceNamedPlayPolicy {
+
+    sealed interface Result {
+        data class Found(val song: Song) : Result
+        data object NotFound : Result
+        data class Ambiguous(val count: Int) : Result
+    }
+
+    fun resolve(
+        songs: List<Song>,
+        query: String,
+        scope: ContentCategory?,
+    ): Result {
+        val wanted = VoiceCommandParser.normalize(query)
+            .split(" ").filter { it.isNotEmpty() }
+        if (wanted.isEmpty()) return Result.NotFound
+        val candidates = songs.filter { song ->
+            song.trashedAt == null &&
+                ContentCategory.parseStrict(song.category)
+                    ?.let { scope == null || it == scope }
+                    ?: false
+        }
+        val full = candidates.filter { song ->
+            titleTokens(song.title) == wanted
+        }
+        val matches = full.ifEmpty {
+            candidates.filter { song ->
+                containsContiguous(
+                    titleTokens(song.title), wanted,
+                )
+            }
+        }
+        return when (matches.size) {
+            0 -> Result.NotFound
+            1 -> Result.Found(matches.single())
+            else -> Result.Ambiguous(matches.size)
+        }
+    }
+
+    private fun titleTokens(title: String): List<String> =
+        VoiceCommandParser.normalize(title)
+            .split(" ").filter { it.isNotEmpty() }
+
+    private fun containsContiguous(
+        title: List<String>,
+        wanted: List<String>,
+    ): Boolean {
+        if (wanted.size > title.size) return false
+        for (start in 0..title.size - wanted.size) {
+            if (title.subList(start, start + wanted.size) ==
+                wanted
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+/**
+ * Volume-step truth (v4.51 Core 9): one spoken step
+ * either moves the music stream or the phone is
+ * already at its limit, and the feedback says
+ * which. A stream with no usable range (max <= 0)
+ * is at its limit both ways, never a fake step.
+ */
+object VolumeStepPolicy {
+
+    enum class Outcome { STEPPED, AT_MAX, AT_MIN }
+
+    fun decide(
+        current: Int,
+        max: Int,
+        up: Boolean,
+    ): Outcome = when {
+        max <= 0 -> if (up) Outcome.AT_MAX else Outcome.AT_MIN
+        up && current >= max -> Outcome.AT_MAX
+        !up && current <= 0 -> Outcome.AT_MIN
+        else -> Outcome.STEPPED
     }
 }

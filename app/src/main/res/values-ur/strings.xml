@@ -113,7 +113,7 @@
     <string name="update_size_large">یہ بڑا ڈاؤن لوڈ ہے۔ اگر انتظار کر سکتے ہیں تو وائی فائی بہتر ہے۔</string>
     <string name="update_size_metered">آپ اس وقت موبائل ڈیٹا پر ہیں — یہ ڈاؤن لوڈ آپ کے پیکج سے %1$s لے گا۔ اگر انتظار کر سکتے ہیں تو وائی فائی بہتر ہے۔</string>
     <string name="update_size_wifi_only">آپ کی ڈاؤن لوڈ ترتیب صرف وائی فائی پر ہے، لیکن آپ اس وقت موبائل ڈیٹا پر ہیں۔ ”بعد میں“ دبا کر وائی فائی پر ڈاؤن لوڈ کریں، یا چاہیں تو یہیں جاری رکھیں۔</string>
-    <string name="update_size_low_space">خالی جگہ کم ہے: %1$s خالی ہے، لیکن مزید %2$s چاہیے۔ پہلے کچھ جگہ خالی کریں، ورنہ ڈاؤن لوڈ رک جائے گا۔</string>
+    <string name="update_size_low_space">خالی جگہ کم ہے: %1$s خالی ہے، لیکن ڈاؤن لوڈ اور اینڈرائیڈ کی انسٹال نقل کے لیے تقریباً %2$s چاہیے۔ ہو سکے تو پہلے کچھ جگہ خالی کر لیجیے — آپ پھر بھی جاری رکھ سکتے ہیں، اور جو حصہ ڈاؤن لوڈ ہو چکا ہے وہ محفوظ رہے گا۔</string>
     <string name="update_notes_title">نیا کیا ہے</string>
     <string name="update_scanner_note">انسٹال کرنے سے پہلے پڑھ لیں: یہ آپ کی اپنی ایپ ہے اور گوگل پلے کے باہر سے تازہ ہوتی ہے، اس لیے اینڈرائیڈ یا پلے پروٹیکٹ ”نامعلوم“ یا ”نقصان دہ ایپ“ کی تنبیہ دکھا سکتا ہے۔ صرف اس تنبیہ کا مطلب یہ نہیں کہ یہ تازہ کاری نقصان دہ ہے۔ صرف اس تازہ کاری کے لیے جو آپ نے اسی ایپ کے اندر شروع کی ہو: ”مزید تفصیل“ دبائیں، پھر ”پھر بھی انسٹال کریں“ دبائیں۔ ایپ کبھی حذف نہ کریں — پرانے ورژن کے اوپر انسٹال کرنے سے آپ کے گانے اور لائبریری محفوظ رہتے ہیں۔ اگر کوئی اے پی کے فائل کسی اور نے بھیجی ہو تو اسے انسٹال نہ کریں۔</string>
     <string name="update_download_install">ڈاؤن لوڈ اور انسٹال کریں</string>
@@ -1560,7 +1560,7 @@
     <string name="storage_analyzer_cache_done">ذخیرہ صاف ہو گیا: %1$s خالی ہوا۔</string>
     <string name="voice_button">آواز کا حکم</string>
     <string name="voice_listening">سن رہا ہوں… اب بولیں</string>
-    <string name="voice_hint">کہیں: چلائیں، روکیں، اگلا، نعت کھولیں، پسندیدہ دکھائیں۔ آواز سے کچھ حذف نہیں ہوتا۔</string>
+    <string name="voice_hint">کہیں: چلائیں، روکیں، اگلا، ٹریک کا نام چلائیں کے ساتھ، دس سیکنڈ پیچھے، آواز تیز کریں۔ آواز سے کچھ حذف نہیں ہوتا۔</string>
     <string name="voice_unavailable">اس فون پر آواز کا حکم دستیاب نہیں۔</string>
     <string name="voice_permission_denied">مائیک کی اجازت بند ہے، اس لیے آواز کا حکم نہیں سن سکتا۔ سسٹم سیٹنگز سے اجازت دیں۔</string>
     <string name="voice_error_no_match">بات سمجھ نہیں آئی۔ مائیک دبا کر دوبارہ کوشش کریں۔</string>
@@ -2676,4 +2676,26 @@
     <string name="v450c_bookmarks_jump_failed">وہ نشان نہیں کھل سکا۔ کچھ بدلا نہیں گیا۔</string>
     <string name="v450c_bookmarks_loop_failed">وہ لوپ شروع نہیں ہو سکا۔ آپ A اور B خود طے کریں، یا ٹریک کی لمبائی دیکھیں۔</string>
     <string name="v450c_bookmarks_chapter_failed">وہاں کوئی باب نہیں ملا۔ کچھ بدلا نہیں گیا۔</string>
+    <string name="v451b_classify_done_remaining">جیمنی نے %1$d اقساط کی قسم معلوم کر لی ہے۔ %2$d ابھی باقی ہیں، تاکہ آپ کی چابی کی حد ایک ہی بار میں ختم نہ ہو۔ آگے بڑھنے کے لیے دوبارہ قسم معلوم کریں والا بٹن دبائیں۔</string>
+    <string name="v451c_voice_named_playing">اب چل رہا ہے: %1$s۔</string>
+    <string name="v451c_voice_named_not_found">اس حصے میں \"%1$s\" نہیں ملا، اس لیے کچھ نہیں چلایا گیا۔ آپ براہ کرم نام دیکھ لیں، یا حصہ کھول کر ٹریک دبا دیں۔</string>
+    <string name="v451c_voice_named_ambiguous">\"%1$s\" سے ایک سے زیادہ ٹریک ملتے ہیں، اس لیے کچھ نہیں چلایا گیا۔ آپ براہ کرم پورا نام کہیں، یا فہرست میں ٹریک دبا دیں۔</string>
+    <string name="v451c_voice_seek_back">%1$s سیکنڈ پیچھے ہو گیا ہے۔</string>
+    <string name="v451c_voice_seek_forward">%1$s سیکنڈ آگے ہو گیا ہے۔</string>
+    <string name="v451c_voice_seek_unavailable">آگے پیچھے کرنا معلوم لمبائی والے لائبریری ٹریک پر ہوتا ہے۔ کچھ نہیں بدلا گیا۔</string>
+    <string name="v451c_voice_volume_up">آواز اب تیز ہو گئی ہے۔</string>
+    <string name="v451c_voice_volume_down">آواز اب کم ہو گئی ہے۔</string>
+    <string name="v451c_voice_volume_at_max">آواز پہلے ہی سب سے تیز ہے۔</string>
+    <string name="v451c_voice_volume_at_min">آواز پہلے ہی سب سے کم ہے۔</string>
+    <string name="v451c_car_seek_stream_reason">دس سیکنڈ آگے پیچھے کرنا لائبریری ٹریک پر ہوتا ہے، لائیو اسٹریم پر نہیں۔</string>
+    <string name="v451c_car_seek_unknown_reason">جب اس ٹریک کی لمبائی معلوم ہو جائے گی تو دس سیکنڈ آگے پیچھے کرنا کام کرے گا۔</string>
+    <string name="v451c_library_cross_button">%1$s کھولیں — وہاں %2$d ملتے ہیں۔ آپ کی تلاش وہی رہے گی۔</string>
+    <string name="v451c_library_cross_favourites_button">%1$s پسندیدہ کھولیں — وہاں %2$d ملتے ہیں۔ آپ کی تلاش وہی رہے گی۔</string>
+    <string name="v451c_library_cross_all_button">اس حصے کے تمام دکھائیں — %1$d ملتے ہیں۔ آپ کی تلاش وہی رہے گی۔</string>
+    <string name="v451c_library_cross_unknown">%1$d نامعلوم حصے میں ہیں، اس لیے یہاں نہیں دکھائے گئے۔ گانے، نعت اور قوالی الگ الگ رہتے ہیں۔</string>
+    <string name="v451c_widget_favourite_add">♡ پسندیدہ میں شامل کریں</string>
+    <string name="v451c_widget_favourite_already">♥ پسندیدہ</string>
+    <string name="v451c_widget_favourite_add_a11y">اس ٹریک کو پسندیدہ میں شامل کریں</string>
+    <string name="v451c_widget_favourite_already_a11y">یہ ٹریک پہلے ہی پسندیدہ ہے</string>
+    <string name="v451c_widget_summary_favourite">یہ ٹریک پسندیدہ ہے۔</string>
 </resources>

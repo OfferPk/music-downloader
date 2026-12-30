@@ -12,7 +12,9 @@ import com.offerpk.musicdownloader.playback.EqOutputRoute
 import com.offerpk.musicdownloader.download.DownloadDataSaver
 import com.offerpk.musicdownloader.download.DownloadScheduler
 import com.offerpk.musicdownloader.download.GateWakePolicy
+import com.offerpk.musicdownloader.download.PendingUsageRegistry
 import com.offerpk.musicdownloader.download.ScheduleConfig
+import com.offerpk.musicdownloader.download.UsageBucket
 import com.offerpk.musicdownloader.download.UsageLedger
 import java.io.File
 import java.util.Calendar
@@ -347,24 +349,64 @@ class SettingsStore(context: Context) {
         )
     }
 
+    /** Today's day/month ledger keys (v4.51). */
+    fun usageKeysNow(): Pair<String, String> = todayKeys()
+
     /**
-     * Add measured progress bytes to the ledger. Progress ticks
-     * arrive on background threads from several engines, so the
-     * read-add-write is one synchronized step on this store.
+     * Ledger plus every engine's still-buffered
+     * measured bytes (v4.51 Core 3): the budget gate
+     * reads this, so bytes measured but not yet
+     * written already count. Attribution is the
+     * registry's day/month truth — yesterday's
+     * buffered tail never inflates today.
      */
-    fun recordDownloadUsage(bytes: Long) {
-        if (bytes <= 0L) return
+    fun dataUsageLedgerWithPending(): UsageLedger {
+        val (today, month) = todayKeys()
+        val (pendingDay, pendingMonth) =
+            PendingUsageRegistry.pendingFor(today, month)
+        return DownloadDataSaver.withPending(
+            DownloadDataSaver.rollover(
+                storedUsageLedger(), today, month,
+            ),
+            pendingDayBytes = pendingDay,
+            pendingMonthBytes = pendingMonth,
+        )
+    }
+
+    /**
+     * Add one day-attributed bucket of measured bytes
+     * to the ledger (v4.51 Core 3). Progress ticks
+     * arrive on background threads from several
+     * engines, so the read-add-write is one
+     * synchronized step on this store. [commit] is
+     * the terminal flush (finish/park/cancel/error):
+     * the process may be killed next, so the tail
+     * lands on disk now instead of queueing behind
+     * apply() — a killed process used to lose it and
+     * the budget under-counted. Batched mid-transfer
+     * writes keep apply().
+     */
+    fun recordDownloadUsage(
+        bucket: UsageBucket,
+        commit: Boolean = false,
+    ) {
+        if (bucket.bytes <= 0L) return
         synchronized(this) {
             val (today, month) = todayKeys()
-            val updated = DownloadDataSaver.addUsage(
-                storedUsageLedger(), bytes, today, month,
-            )
-            prefs.edit()
+            val updated = DownloadDataSaver
+                .addUsageAttributed(
+                    storedUsageLedger(), bucket.bytes,
+                    bucketDayKey = bucket.dayKey,
+                    bucketMonthKey = bucket.monthKey,
+                    todayKey = today,
+                    thisMonthKey = month,
+                )
+            val editor = prefs.edit()
                 .putString(KEY_DS_USAGE_DAY_KEY, updated.dayKey)
                 .putLong(KEY_DS_USAGE_DAY_BYTES, updated.dayBytes)
                 .putString(KEY_DS_USAGE_MONTH_KEY, updated.monthKey)
                 .putLong(KEY_DS_USAGE_MONTH_BYTES, updated.monthBytes)
-                .apply()
+            if (commit) editor.commit() else editor.apply()
         }
     }
 

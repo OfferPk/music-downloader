@@ -311,4 +311,47 @@ object GateWakePolicy {
     ): Boolean = updaterWakeNeeded(
         gateParked, hasPendingRecord,
     ) && reason != UpdaterParkReason.WIFI
+
+    /**
+     * True while a podcast episode waits on the Wi-Fi
+     * gate (v4.51 Core 1). Episodes stay in the podcast
+     * queue; this only names the held truth the wake
+     * arming reads, exactly like the WAITING_BUDGET
+     * reading the boundary wake already used.
+     */
+    fun hasWifiWaitingEpisode(
+        statuses: List<PodcastDownloadStatus>,
+    ): Boolean = statuses.any {
+        it == PodcastDownloadStatus.WAITING_WIFI
+    }
+
+    /**
+     * UNMETERED Wi-Fi wake for a WAITING_WIFI episode
+     * (v4.51 Core 1): process death/reboot used to
+     * strand it until the app was opened by hand,
+     * while songs and the updater already woke on
+     * Wi-Fi. The wake only pokes the podcast queue,
+     * which re-checks Wi-Fi, budget, schedule and
+     * storage before starting — it can never bypass a
+     * gate. One suppression, mirroring the updater's
+     * v4.50 budget-park rule: on a proven unmetered
+     * connection ([meteredNow] false, fail-closed
+     * reading) whose budget still pauses, Wi-Fi is
+     * already here and is not the blocker — arming
+     * would refire the 60-second validated backstop
+     * into a still-PAUSE budget forever. That episode
+     * instead arms the budget-boundary wake (the
+     * caller ORs [hasWifiWaitingEpisode] there), and
+     * the boundary wake re-checks every gate. While
+     * metered (or captive/unknown, which reads
+     * metered), Wi-Fi arrival is a real release step
+     * even with the budget full — unmetered may also
+     * release the budget itself — so the wake arms.
+     */
+    fun podcastWifiWakeNeeded(
+        statuses: List<PodcastDownloadStatus>,
+        budgetPausedNow: Boolean,
+        meteredNow: Boolean,
+    ): Boolean = hasWifiWaitingEpisode(statuses) &&
+        !(budgetPausedNow && !meteredNow)
 }

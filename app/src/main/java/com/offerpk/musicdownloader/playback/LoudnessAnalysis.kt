@@ -353,8 +353,15 @@ class LoudnessAnalysisManager(
     }
 
     private fun isCandidate(song: Song): Boolean {
-        val category = ContentCategory.fromName(song.category)
-        if (!settings.loudnessEnabledForCategory(category)) {
+        // Unknown section (v4.51 Core 8): skipped,
+        // never measured under Songs' switch. The
+        // playback gain already reads unknown as
+        // neutral; analysis now agrees instead of
+        // borrowing the Songs setting by default.
+        if (!LoudnessCandidatePolicy.isEligible(
+                song.category,
+            ) { settings.loudnessEnabledForCategory(it) }
+        ) {
             return false
         }
         val file = File(song.filePath)
@@ -418,5 +425,25 @@ class LoudnessAnalysisManager(
         private const val BASE_BUDGET_MS: Long = 60_000L
         private const val MAX_BUDGET_MS: Long = 300_000L
         private const val MAX_TRACK_SECONDS: Long = 3_600L
+    }
+}
+
+/**
+ * Loudness-analysis eligibility (v4.51 Core 8):
+ * only a known section whose own switch is on may
+ * be measured. An unknown stored category is
+ * skipped outright — it never borrows the Songs
+ * switch through a lenient parse.
+ */
+object LoudnessCandidatePolicy {
+
+    fun isEligible(
+        categoryName: String?,
+        enabledFor: (ContentCategory) -> Boolean,
+    ): Boolean {
+        val category =
+            ContentCategory.parseStrict(categoryName)
+                ?: return false
+        return enabledFor(category)
     }
 }

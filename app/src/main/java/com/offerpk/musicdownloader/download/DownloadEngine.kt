@@ -981,7 +981,11 @@ class DownloadEngine(
 
     /** Current daily/monthly budget standing on this connection. */
     fun budgetStatus(): BudgetStatus {
-        val usage = settings.dataUsageLedger()
+        // v4.51 Core 3: still-buffered measured bytes
+        // (this engine's and the updater's) count
+        // already — the gate must not read a stale
+        // ledger while a burst is mid-flight.
+        val usage = settings.dataUsageLedgerWithPending()
         return DownloadDataSaver.evaluateBudget(
             metered = isMeteredConnection(),
             wifiUnlimited = settings.wifiUnlimitedDataSaver,
@@ -1159,19 +1163,34 @@ class DownloadEngine(
      * terminal paths flush it whole (see [flushUsage],
      * the Wi-Fi park, and [resetUsageTracker]).
      */
-    private val usageAccumulator = UsageAccumulator()
+    // v4.51 Core 3: registered so the budget gate
+    // sees this engine's buffered bytes (and the
+    // updater's) before they are written. The engine
+    // is app-scoped, so it registers for the process
+    // life.
+    private val usageAccumulator = UsageAccumulator().also {
+        PendingUsageRegistry.register(it)
+    }
 
     /**
      * Write whatever the accumulator holds right now
      * (v4.39 terminal flush). Safe any time: an empty
      * accumulator writes nothing, and a second flush
-     * can never double-count.
+     * can never double-count. v4.51: buckets keep
+     * their spend day, and the write commits — park/
+     * cancel/error/reset may be the last thing before
+     * process death, and the tail must not die with
+     * an unflushed apply().
      */
     fun flushUsageAccumulator() {
-        val bytes = synchronized(usageLastBytes) {
+        val buckets = synchronized(usageLastBytes) {
             usageAccumulator.flush()
         }
-        if (bytes > 0L) settings.recordDownloadUsage(bytes)
+        for (bucket in buckets) {
+            settings.recordDownloadUsage(
+                bucket, commit = true,
+            )
+        }
     }
 
     /**
@@ -1279,15 +1298,23 @@ class DownloadEngine(
             // recordable decision is still made per
             // tick on THIS connection, exactly as
             // before — only the prefs write batches.
+            // v4.51: the delta keeps today's keys, so a
+            // flush after midnight charges the spend
+            // day, not the flush day.
             if (delta > 0L && recordable) {
+                val (dayKey, monthKey) =
+                    settings.usageKeysNow()
                 usageAccumulator.add(
                     delta, System.currentTimeMillis(),
+                    dayKey, monthKey,
                 )
             } else {
-                0L
+                emptyList()
             }
         }
-        if (toWrite > 0L) settings.recordDownloadUsage(toWrite)
+        for (bucket in toWrite) {
+            settings.recordDownloadUsage(bucket)
+        }
     }
 
     /**
@@ -1315,17 +1342,28 @@ class DownloadEngine(
             )
             usageLastBytes.remove(owner)
             // Terminal flush (v4.39): the tail delta
-            // AND everything still buffered write in
-            // one ledger update; nothing measured is
-            // left behind for a later job to inherit.
-            val tail = if (delta > 0L && recordable) {
-                delta
-            } else {
-                0L
+            // AND everything still buffered write
+            // together; nothing measured is left behind
+            // for a later job to inherit. v4.51: the
+            // tail is today's bucket, buffered buckets
+            // keep their own spend day, and the whole
+            // terminal write commits.
+            val buckets = usageAccumulator.flush()
+                .toMutableList()
+            if (delta > 0L && recordable) {
+                val (dayKey, monthKey) =
+                    settings.usageKeysNow()
+                buckets += UsageBucket(
+                    delta, dayKey, monthKey,
+                )
             }
-            usageAccumulator.flush() + tail
+            buckets
         }
-        if (toWrite > 0L) settings.recordDownloadUsage(toWrite)
+        for (bucket in toWrite) {
+            settings.recordDownloadUsage(
+                bucket, commit = true,
+            )
+        }
     }
 
     /**
@@ -3760,6 +3798,44 @@ class DownloadEngine(
         }
     }
 
+    /**
+     * Storage floor before any fetch (v3.50 rescue +
+     * v4.51 Enh 1): a measured free space below the
+     * floor first tries the internal rescue folder,
+     * and only then fails with the honest storage
+     * message — before a single byte of info or audio
+     * is fetched, so a full phone spends no data.
+     * Unknown free space (-1) never blocks: the write
+     * itself decides and its real exception is
+     * reported. Nothing is deleted here; a kept .part
+     * stays exactly where it was for the retry.
+     */
+    private fun storagePreflightOrThrow() {
+        reprobeExternalAfterRescue()
+        var free = freeBytesHere()
+        if (SaveFolderPolicy.isStorageFull(free)) {
+            // v3.50: a full chosen folder is not the end
+            // when the internal folder has room — switch
+            // and download there instead of failing every
+            // song with the storage message.
+            val rescue = rescueSaveDir()
+            if (rescue != null) {
+                musicDirOverride = rescue
+                SaveFolderPolicy.recordSaveEvent(
+                    context, OWNER, currentSaveKind(),
+                    freeBytesIn(rescue), "rescue",
+                )
+                free = freeBytesHere()
+            }
+        }
+        if (SaveFolderPolicy.isStorageFull(free)) {
+            throw DownloadFailure(
+                context.getString(R.string.err_download_storage),
+                "storage freeBytes=$free neededAtLeast=$MIN_FREE_BYTES",
+            )
+        }
+    }
+
     private fun beginSharedAudioDownload(
         url: String,
         sourceLabel: String,
@@ -3779,6 +3855,15 @@ class DownloadEngine(
         _state.value = DownloadState.FetchingInfo(url)
         activeJob = scope.launch {
             try {
+                // v4.51 Enh 1: shared audio had no
+                // storage floor — it fetched info and
+                // audio on a full phone and died
+                // mid-write. Same preflight as a song
+                // download, before the fetch: rescue
+                // folder first, honest retryable
+                // storage error after, .part kept,
+                // unknown space never blocks.
+                storagePreflightOrThrow()
                 val info = fetchInfo(
                     applyCookies(
                         YoutubeDLRequest(url)
@@ -4573,29 +4658,7 @@ context.getString(R.string.err_link_unreadable),
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
     ): String {
-        reprobeExternalAfterRescue()
-        var free = freeBytesHere()
-        if (SaveFolderPolicy.isStorageFull(free)) {
-            // v3.50: a full chosen folder is not the end
-            // when the internal folder has room — switch
-            // and download there instead of failing every
-            // song with the storage message.
-            val rescue = rescueSaveDir()
-            if (rescue != null) {
-                musicDirOverride = rescue
-                SaveFolderPolicy.recordSaveEvent(
-                    context, OWNER, currentSaveKind(),
-                    freeBytesIn(rescue), "rescue",
-                )
-                free = freeBytesHere()
-            }
-        }
-        if (SaveFolderPolicy.isStorageFull(free)) {
-            throw DownloadFailure(
-                context.getString(R.string.err_download_storage),
-                "storage freeBytes=$free neededAtLeast=$MIN_FREE_BYTES",
-            )
-        }
+        storagePreflightOrThrow()
         // Fresh extractor before the download (v3.48).
         // v3.47 tried this only when BOTH update stamps
         // were zero, and its update call was refused by
@@ -5269,14 +5332,25 @@ context.getString(R.string.err_file_missing_song),
         // section's row is never merged or moved.
         val existingCopies =
             repository.getSongsByVideoId(videoId)
+        // Strict (v4.51 Core 8): only a known
+        // Naat/Qawwali sole copy preserves its
+        // section. An unknown-category copy is not
+        // "non-Songs" evidence and never reads as
+        // Songs through a lenient parse; the
+        // classifier decides, as for a fresh title.
         val soleNonSongs = existingCopies
-            .filter { it.category != "SONGS" }
+            .filter {
+                ContentCategory.parseStrict(it.category)
+                    ?.let { known ->
+                        known != ContentCategory.SONGS
+                    } == true
+            }
             .takeIf { it.size == 1 && existingCopies.size == 1 }
             ?.first()
         val category = categoryOverride
             ?: nextDownloadCategory
             ?: soleNonSongs?.let {
-                ContentCategory.fromName(it.category)
+                ContentCategory.parseStrict(it.category)
             }
             ?: ContentCategoryClassifier.classify(
                 info.fulltitle ?: info.title ?: "",
@@ -5618,17 +5692,21 @@ context.getString(R.string.err_file_missing_song),
 
     /**
      * Live gate truth for an extractor update nobody
-     * tapped for directly (v4.48 Core 4): Wi-Fi-only,
-     * budget pause and the effective speed cap, read
-     * fresh. A song's Download Now Anyway grant is
-     * never consulted here — the grant is for that
-     * song, and the update must not spend metered
-     * data (unmeasured in the usage ledger) under it.
+     * tapped for directly (v4.48 Core 4): schedule
+     * window (v4.51), Wi-Fi-only, budget pause and
+     * the effective speed cap, read fresh. A song's
+     * Download Now Anyway grant is never consulted
+     * here — the grant is for that song, and the
+     * update must not spend metered data (unmeasured
+     * in the usage ledger) under it. Deferring
+     * consumes neither update stamp; the manual
+     * "Update downloader now" tap never asks here.
      */
     private fun extractorUpdateGateNow(
         jobWifiOnly: Boolean = false,
     ): YtdlpUpdatePolicy.ExtractorUpdateGate {
         val metered = isMeteredConnection()
+        val now = java.util.Calendar.getInstance()
         return YtdlpUpdatePolicy.extractorUpdateGate(
             wifiOnlyEnabled = settings.wifiOnlyDownloads ||
                 jobWifiOnly,
@@ -5645,6 +5723,19 @@ context.getString(R.string.err_file_missing_song),
                     metered = metered,
                     wifiUnlimited =
                         settings.wifiUnlimitedDataSaver,
+                ),
+            scheduleWait = DownloadScheduler
+                .maintenanceScheduleWait(
+                    config = settings
+                        .downloadScheduleConfig(),
+                    minuteOfDay = now.get(
+                        java.util.Calendar.HOUR_OF_DAY,
+                    ) * 60 + now.get(
+                        java.util.Calendar.MINUTE,
+                    ),
+                    unmeteredInternet =
+                        hasUnmeteredInternet(),
+                    charging = isCharging(),
                 ),
         )
     }

@@ -852,9 +852,21 @@ private fun DuplicateReviewSection(
                         Text(
                             text = stringResource(
                                 R.string.health_dup_cross_warning,
-                                group.categories.joinToString(", ") {
+                                // Unknown copy named as
+                                // unknown (v4.51 Core 8),
+                                // never as Songs.
+                                (group.categories.map {
                                     categoryLabels.getValue(it)
-                                },
+                                } + if (group.hasUnknownCategory) {
+                                    listOf(
+                                        stringResource(
+                                            R.string
+                                                .song_info_category_unknown,
+                                        ),
+                                    )
+                                } else {
+                                    emptyList()
+                                }).joinToString(", "),
                             ),
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -963,7 +975,18 @@ private fun DuplicateGroupCard(
                 Text(
                     text = stringResource(
                         R.string.health_dup_cross_warning,
-                        group.categories.joinToString(", ") { categoryLabels.getValue(it) },
+                        (group.categories.map {
+                                    categoryLabels.getValue(it)
+                                } + if (group.hasUnknownCategory) {
+                                    listOf(
+                                        stringResource(
+                                            R.string
+                                                .song_info_category_unknown,
+                                        ),
+                                    )
+                                } else {
+                                    emptyList()
+                                }).joinToString(", "),
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,

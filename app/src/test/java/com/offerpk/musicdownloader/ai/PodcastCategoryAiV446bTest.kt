@@ -291,9 +291,11 @@ class PodcastCategoryAiV446bTest {
             val service = PodcastCategoryAiService(
                 readKey = { null },
                 generate = { _, _ ->
-                    calls.incrementAndGet(); "[]"
+                    calls.incrementAndGet()
+                    GeminiGenerateResult(
+                        "[]", GeminiGenerateOutcome.OK,
+                    )
                 },
-                lastOutcome = { null },
             )
             val result = service.classify(listOf(episode("a")))
             assertEquals(
@@ -304,9 +306,11 @@ class PodcastCategoryAiV446bTest {
             val blank = PodcastCategoryAiService(
                 readKey = { "   " },
                 generate = { _, _ ->
-                    calls.incrementAndGet(); "[]"
+                    calls.incrementAndGet()
+                    GeminiGenerateResult(
+                        "[]", GeminiGenerateOutcome.OK,
+                    )
                 },
-                lastOutcome = { null },
             )
             assertEquals(
                 PodcastCategoryAiService.Result.NoKey,
@@ -320,9 +324,11 @@ class PodcastCategoryAiV446bTest {
         runBlocking {
             val rateLimited = PodcastCategoryAiService(
                 readKey = { "key" },
-                generate = { _, _ -> null },
-                lastOutcome = {
-                    GeminiGenerateOutcome.RATE_LIMITED
+                generate = { _, _ ->
+                    GeminiGenerateResult(
+                        null,
+                        GeminiGenerateOutcome.RATE_LIMITED,
+                    )
                 },
             )
             assertEquals(
@@ -333,8 +339,12 @@ class PodcastCategoryAiV446bTest {
             )
             val junk = PodcastCategoryAiService(
                 readKey = { "key" },
-                generate = { _, _ -> "sorry, no idea" },
-                lastOutcome = { GeminiGenerateOutcome.OK },
+                generate = { _, _ ->
+                    GeminiGenerateResult(
+                        "sorry, no idea",
+                        GeminiGenerateOutcome.OK,
+                    )
+                },
             )
             assertEquals(
                 PodcastCategoryAiService.Result.Failed(
@@ -348,9 +358,11 @@ class PodcastCategoryAiV446bTest {
                 generate = { _, prompt ->
                     // The service prompt is title+show only.
                     assertFalse(prompt.contains("watch?v="))
-                    """[{"index":0,"category":"ISP"}]"""
+                    GeminiGenerateResult(
+                        """[{"index":0,"category":"ISP"}]""",
+                        GeminiGenerateOutcome.OK,
+                    )
                 },
-                lastOutcome = { GeminiGenerateOutcome.OK },
             )
             assertEquals(
                 PodcastCategoryAiService.Result.Answered(
@@ -377,9 +389,11 @@ class PodcastCategoryAiV446bTest {
                     started.complete(Unit)
                     release.await()
                     concurrent.decrementAndGet()
-                    """[{"index":0,"category":"NEWS"}]"""
+                    GeminiGenerateResult(
+                        """[{"index":0,"category":"NEWS"}]""",
+                        GeminiGenerateOutcome.OK,
+                    )
                 },
-                lastOutcome = { GeminiGenerateOutcome.OK },
             )
             val first = async {
                 service.classify(listOf(episode("a")))
@@ -406,9 +420,10 @@ class PodcastCategoryAiV446bTest {
                 readKey = { "key" },
                 generate = { _, _ ->
                     delay(60_000)
-                    "[]"
+                    GeminiGenerateResult(
+                        "[]", GeminiGenerateOutcome.OK,
+                    )
                 },
-                lastOutcome = { null },
             )
             val job = async {
                 service.classify(listOf(episode("a")))

@@ -3038,7 +3038,17 @@ private fun PodcastCategoryClassifyCard(
                 is PodcastCategoryClassifyState.Done -> Text(
                     // Done(0) is "nothing left", said
                     // plainly instead of "0 classified".
-                    text = if (state.classifiedCount > 0) {
+                    text = if (state.remainingCount > 0) {
+                        // v4.51 Core 4: a capped run says
+                        // how many remain; the button
+                        // below continues whenever tapped.
+                        stringResource(
+                            R.string
+                                .v451b_classify_done_remaining,
+                            state.classifiedCount,
+                            state.remainingCount,
+                        )
+                    } else if (state.classifiedCount > 0) {
                         stringResource(
                             R.string.v446c_classify_done,
                             state.classifiedCount,

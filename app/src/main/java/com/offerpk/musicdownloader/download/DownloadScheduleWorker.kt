@@ -78,13 +78,17 @@ class DownloadScheduleWorker(
  * Three independent one-time wakes share the worker:
  * - scheduler window (only while the scheduler is on),
  * - UNMETERED Wi-Fi wake for a WIFI-stamp held/waiting
- *   song/Facebook/TikTok job or a Wi-Fi/both/legacy
+ *   song/Facebook/TikTok job, a WAITING_WIFI podcast
+ *   episode (v4.51), or a Wi-Fi/both/legacy
  *   gate-parked updater transfer, scheduler on or
- *   off — process death used to strand both until
+ *   off — process death used to strand all three until
  *   the app was opened by hand. A proven budget-only
  *   updater park never arms it (v4.50): on validated
  *   Wi-Fi its 60-second backstop looped into a
- *   still-PAUSE budget,
+ *   still-PAUSE budget; a WAITING_WIFI episode on
+ *   validated Wi-Fi with the budget still paused is
+ *   suppressed the same way and arms the boundary
+ *   wake below instead (v4.51),
  * - budget-boundary wake (next releasing midnight /
  *   month-start + 5s) for a BUDGET-stamp held/waiting
  *   or podcast job, or a budget/both/legacy
@@ -140,7 +144,9 @@ object DownloadScheduleWork {
         context: Context,
         settings: SettingsStore,
     ): BudgetStatus {
-        val usage = settings.dataUsageLedger()
+        // v4.51 Core 3: buffered measured bytes count
+        // here too, so wake arming matches the gate.
+        val usage = settings.dataUsageLedgerWithPending()
         return DownloadDataSaver.evaluateBudget(
             metered = isMetered(context),
             wifiUnlimited = settings.wifiUnlimitedDataSaver,
@@ -238,7 +244,19 @@ object DownloadScheduleWork {
         ) || (wifiBlockedNow &&
             GateWakePolicy.anyUngrantedHeldJob(
                 savedJobs, nowMs,
-            )) || GateWakePolicy.updaterWifiWakeNeeded(
+            )) || GateWakePolicy.podcastWifiWakeNeeded(
+            // v4.51 Core 1: a WAITING_WIFI episode wakes
+            // on Wi-Fi after process death, gates
+            // re-checked by the podcast queue on the
+            // poke. On validated Wi-Fi with the budget
+            // still paused the policy suppresses this
+            // wake (no 60-second loop); the boundary
+            // wake below carries that episode.
+            statuses = PodcastDownloadManager
+                .episodeStatuses(),
+            budgetPausedNow = budgetPausedNow,
+            meteredNow = isMetered(context),
+        ) || GateWakePolicy.updaterWifiWakeNeeded(
             gateParked = settings.updateGateParked,
             hasPendingRecord =
                 settings.updateDownloadId != -1L &&
@@ -310,6 +328,12 @@ object DownloadScheduleWork {
                 savedJobs, nowMs,
             ) || PodcastDownloadManager
                 .hasBudgetWaitingEpisode() ||
+                // v4.51: a WAITING_WIFI episode whose
+                // budget is full (Wi-Fi already here,
+                // Wi-Fi-unlimited off) releases at the
+                // boundary, not on a Wi-Fi wake loop.
+                PodcastDownloadManager
+                    .hasWifiWaitingEpisode() ||
                 GateWakePolicy.anyUngrantedHeldJob(
                     savedJobs, nowMs,
                 ) || GateWakePolicy

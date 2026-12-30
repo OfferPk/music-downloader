@@ -222,24 +222,117 @@ object UpdateDownloadPolicy {
         if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
 
     /**
-     * True when [availableBytes] can hold the [remainingBytes]
-     * still to fetch plus a safety margin, so the download
-     * never dies at 56% for want of the last megabytes.
+     * True when [availableBytes] can hold the whole
+     * job: the [remainingBytes] still to fetch, PLUS
+     * Android's install copy of the full [apkBytes]
+     * (v4.51 Core 2), plus a safety margin. The old
+     * check counted only the remainder, so an auto
+     * download happily spent the data, then install
+     * died for want of the copy space the preflight
+     * never asked about. [apkBytes] defaults to 0 for
+     * callers that only mean the transfer itself.
      */
-    fun hasSpaceFor(availableBytes: Long, remainingBytes: Long): Boolean =
+    fun hasSpaceFor(
+        availableBytes: Long,
+        remainingBytes: Long,
+        apkBytes: Long = 0L,
+    ): Boolean =
         // Exactly nothing left to fetch (a complete .part,
         // v3.36): finishing is a rename, so demanding the
         // margin blocked a finished update on a nearly-full
-        // disk with a false "not enough space". A negative
+        // disk with a false "not enough space". The
+        // install copy is judged at install time then
+        // (kept APK, honest message) — a finished
+        // download is never blocked here. A negative
         // remainder (should not happen; oversized parts are
         // discarded first) keeps the old margin demand.
         remainingBytes == 0L ||
-            // v4.16: saturating add — overflow must never
+            // v4.16: saturating adds — overflow must never
             // read as "plenty of space".
             availableBytes >= saturatingAdd(
-                remainingBytes.coerceAtLeast(0L),
+                saturatingAdd(
+                    remainingBytes.coerceAtLeast(0L),
+                    apkBytes.coerceAtLeast(0L),
+                ),
                 SPACE_MARGIN_BYTES,
             )
+
+    /**
+     * Bytes the pre-download warning must quote as
+     * needed (v4.51 Core 2): remainder + install copy.
+     * A complete .part needs nothing more fetched, so
+     * it quotes 0 — finishing is a rename.
+     */
+    fun spaceNeededBytes(
+        remainingBytes: Long,
+        apkBytes: Long,
+    ): Long = if (remainingBytes <= 0L) {
+        0L
+    } else {
+        saturatingAdd(
+            remainingBytes, apkBytes.coerceAtLeast(0L),
+        )
+    }
+
+    /** What a space-short update start should do (v4.51). */
+    enum class SpaceStartDecision {
+        /** Enough room for download + install copy. */
+        START,
+
+        /**
+         * Automatic start, space short: park quietly
+         * as Available with the warning showing. No
+         * data is spent on a download whose install
+         * copy cannot fit; the .part and pending
+         * record stay exactly as they are.
+         */
+        PARK_AUTO,
+
+        /**
+         * Chief tapped Download with the low-space
+         * warning in front of him: his choice is not
+         * blocked. The transfer proceeds; if space
+         * really runs out it fails honestly with the
+         * .part kept, and the install step judges its
+         * own copy space with the kept APK.
+         */
+        START_MANUAL_WARNED,
+    }
+
+    fun spaceStartDecision(
+        availableBytes: Long,
+        remainingBytes: Long,
+        apkBytes: Long,
+        manualTap: Boolean,
+    ): SpaceStartDecision = when {
+        hasSpaceFor(availableBytes, remainingBytes, apkBytes) ->
+            SpaceStartDecision.START
+        manualTap -> SpaceStartDecision.START_MANUAL_WARNED
+        else -> SpaceStartDecision.PARK_AUTO
+    }
+
+    /**
+     * Updater auto-check gate (v4.51 Enh 2): the
+     * silent launch check spends data nobody asked
+     * for, so it defers while Wi-Fi-only blocks a
+     * metered connection or the data budget pauses.
+     * Deferring consumes no stamp — the caller simply
+     * does not check, so the next gate-open launch
+     * still checks. A manual check tap is exempt
+     * (the caller never asks this for it).
+     */
+    enum class AutoCheckGate { RUN, DEFER_WIFI, DEFER_BUDGET }
+
+    fun autoCheckGate(
+        wifiOnlyDownloads: Boolean,
+        metered: Boolean,
+        budgetPaused: Boolean,
+    ): AutoCheckGate = when {
+        wifiOnlyDownloads && metered ->
+            AutoCheckGate.DEFER_WIFI
+        budgetPaused -> AutoCheckGate.DEFER_BUDGET
+        else -> AutoCheckGate.RUN
+    }
 
     /**
      * True when the server's answer will not change by

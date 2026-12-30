@@ -269,7 +269,40 @@ class PlaybackService : MediaLibraryService() {
     // heal for later. Decisions: RadioHealPolicy.
     private var radioHealAttemptedKeys: Set<String> =
         emptySet()
+    private var radioHealKeysLoaded = false
     private var radioHealInFlightKey: String? = null
+
+    /**
+     * Spent heal attempts, loaded once from the
+     * phone-only store (v4.51 Core 6): an
+     * answered-empty (or answered) dead URL is not
+     * re-healed on every cold start. The store lives
+     * in noBackupFilesDir — never backup/transfer.
+     */
+    private fun healAttemptedKeys(): Set<String> {
+        if (!radioHealKeysLoaded) {
+            radioHealKeysLoaded = true
+            radioHealAttemptedKeys = runCatching {
+                RadioHealAttemptStore(
+                    java.io.File(noBackupFilesDir, "radio"),
+                ).read()
+            }.getOrDefault(emptySet())
+        }
+        return radioHealAttemptedKeys
+    }
+
+    /** Burn + persist one spent heal attempt. */
+    private fun burnHealAttempt(key: String) {
+        radioHealAttemptedKeys =
+            RadioBrowser.rememberHealAttempt(
+                healAttemptedKeys(), key,
+            )
+        runCatching {
+            RadioHealAttemptStore(
+                java.io.File(noBackupFilesDir, "radio"),
+            ).write(radioHealAttemptedKeys)
+        }
+    }
     private var radioHealJob: Job? = null
 
     /**
@@ -931,6 +964,11 @@ class PlaybackService : MediaLibraryService() {
                 if (favourites != favouriteBySongId) {
                     favouriteBySongId = favourites
                     refreshCustomLayout()
+                    // Widget favourite face follows the
+                    // live row (v4.51 Extra): a toggle
+                    // in the app while playing updates
+                    // the set-only button at once.
+                    publishWidgetState()
                 }
                 applyLoudnessGainForCurrent()
                 val songId = currentSongId() ?: return@collect
@@ -2608,7 +2646,7 @@ class PlaybackService : MediaLibraryService() {
         val favourite = target.station
         if (!RadioBrowser.shouldHealStation(
                 favourite,
-                attemptedKeys = radioHealAttemptedKeys,
+                attemptedKeys = healAttemptedKeys(),
                 errorCode = errorCode,
                 watchdogExpired = watchdogExpired,
             )
@@ -2627,20 +2665,36 @@ class PlaybackService : MediaLibraryService() {
         radioHealInFlightKey = key
         radioHealJob?.cancel()
         radioHealJob = serviceScope.launch {
-            val healed = withContext(Dispatchers.IO) {
+            val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    RadioBrowser.fetchByUuid(favourite.uuid)
-                }.getOrNull()
+                    RadioBrowser.fetchByUuidOutcome(
+                        favourite.uuid,
+                    )
+                }.getOrDefault(
+                    RadioBrowser.HealFetchOutcome
+                        .TransportFailure,
+                )
             }
             radioHealInFlightKey = null
             radioHealJob = null
+            val healed = (outcome as?
+                RadioBrowser.HealFetchOutcome.Found)
+                ?.station
             if (healed == null) {
-                // The directory never answered (offline
-                // or uuid unknown): the attempt is NOT
-                // burned, the heal stays available for a
-                // later play press. Stop paused with the
-                // plain radio face, exactly like the
-                // error path's STOP.
+                // v4.51 Core 6: answered-empty burns +
+                // persists the attempt (the directory
+                // spoke; this dead URL is not re-healed
+                // every cold start). Transport failure
+                // burns nothing — the heal stays
+                // available for a later play press.
+                // Either way stop paused with the plain
+                // radio face, exactly like the error
+                // path's STOP.
+                if (outcome is RadioBrowser
+                        .HealFetchOutcome.AnsweredEmpty
+                ) {
+                    burnHealAttempt(key)
+                }
                 stopAfterFailedRadioHeal(
                     errorMediaId, failureErrorCode,
                 )
@@ -2649,10 +2703,7 @@ class PlaybackService : MediaLibraryService() {
             // Directory answered: this dead URL has had
             // its one heal, even if the answer carries
             // the same (still dead) URL — no loop.
-            radioHealAttemptedKeys =
-                RadioBrowser.rememberHealAttempt(
-                    radioHealAttemptedKeys, key,
-                )
+            burnHealAttempt(key)
             // Fresh favourites merge: re-read storage at
             // apply time so a favourite added/removed
             // during the fetch is never resurrected or
@@ -3022,6 +3073,12 @@ class PlaybackService : MediaLibraryService() {
                 // widget pill/summary.
                 aiDownloadExtra = metadata?.extras
                     ?.getBoolean(EXTRA_AI_DOWNLOAD) == true,
+                // Live row wins over the queue stamp
+                // (v4.51 Extra).
+                favouriteExtra = currentSongId()
+                    ?.let { favouriteBySongId[it] }
+                    ?: metadata?.extras
+                        ?.getBoolean(EXTRA_FAVOURITE) == true,
                 isPlaying = showsPause,
                 // Resume boolean only (v4.49 Enh5): the
                 // position itself never reaches the
@@ -3073,6 +3130,10 @@ class PlaybackService : MediaLibraryService() {
                 ?.extras?.getString(EXTRA_PODCAST_CATEGORY),
             aiDownloadExtra = item?.mediaMetadata?.extras
                 ?.getBoolean(EXTRA_AI_DOWNLOAD) == true,
+            favouriteExtra = currentSongId()
+                ?.let { favouriteBySongId[it] }
+                ?: item?.mediaMetadata?.extras
+                    ?.getBoolean(EXTRA_FAVOURITE) == true,
             // Same intent truth for the tap (v4.45): a
             // buffering track pauses, it does not "play".
             isPlaying = showsPause,
@@ -3105,6 +3166,37 @@ class PlaybackService : MediaLibraryService() {
             WidgetCommand.NEXT -> player.seekToNextMediaItem()
             WidgetCommand.PREVIOUS_OR_RESTART ->
                 player.seekToPreviousMediaItem()
+            WidgetCommand.SET_FAVOURITE -> {
+                // Set-only favourite (v4.51 Extra):
+                // the live row is re-checked (known
+                // section, not trashed, not already
+                // favourite) and only ever set true.
+                // A stale tap after a track change
+                // resolves against the current item
+                // above, so it cannot favourite a
+                // stream or an unknown row.
+                val songId = state?.mediaId
+                    ?.toLongOrNull()
+                if (songId != null) {
+                    serviceScope.launch {
+                        val row = app.repository
+                            .getSongById(songId)
+                        if (row != null &&
+                            row.trashedAt == null &&
+                            !row.isFavourite &&
+                            com.offerpk.musicdownloader
+                                .data.ContentCategory
+                                .parseStrict(row.category) !=
+                                null
+                        ) {
+                            app.repository.setFavourite(
+                                songId, true,
+                            )
+                        }
+                        publishWidgetState()
+                    }
+                }
+            }
         }
         publishWidgetState()
     }
