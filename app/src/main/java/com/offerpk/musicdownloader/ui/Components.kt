@@ -1871,11 +1871,22 @@ fun MiniPlayer(
             val bufferingLabel = stringResource(
                 R.string.playback_buffering,
             )
+            // Resume-label truth (v4.49 Enh5): paused
+            // under one second is Play, at or past it
+            // Resume — the same policy Preview/Podcast
+            // already read.
             val playPauseLabel = stringResource(
-                if (isPlaying) {
-                    R.string.content_pause
-                } else {
-                    R.string.content_resume
+                when (
+                    PlaybackLabelPolicy.playPauseLabel(
+                        isPlaying, positionMs,
+                    )
+                ) {
+                    PlayPauseLabelKind.PAUSE ->
+                        R.string.content_pause
+                    PlayPauseLabelKind.RESUME ->
+                        R.string.content_resume
+                    PlayPauseLabelKind.PLAY ->
+                        R.string.content_play
                 },
             )
             FilledIconButton(

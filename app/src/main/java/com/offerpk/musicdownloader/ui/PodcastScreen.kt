@@ -455,6 +455,15 @@ fun PodcastScreen(
                 subscriptions = subscriptions,
                 engineReady = ready,
                 onListen = { viewModel.play(it) },
+                // v4.49 Core 4: offline pick pool and
+                // Listen read the downloaded-file truth
+                // and play through the episode path.
+                isDownloadedPlayable = {
+                    viewModel.isDownloadedEpisodePlayable(it)
+                },
+                onListenDownloaded = {
+                    viewModel.playEpisode(it)
+                },
             )
         }
         item(key = "url") {

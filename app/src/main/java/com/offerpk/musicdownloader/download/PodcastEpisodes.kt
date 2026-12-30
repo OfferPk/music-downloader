@@ -880,6 +880,37 @@ object PodcastEpisodePlanner {
             !name.contains("..") &&
             name.startsWith(PODCAST_FILE_PREFIX)
 
+    /**
+     * Really playable offline (v4.49 Core 4): status
+     * DOWNLOADED, a safe podcast file name, and the
+     * file actually present ([fileExists] receives
+     * the plain file name; the caller checks inside
+     * the podcast folder). A listed, queued, failed
+     * or file-missing episode is not an offline pick
+     * and must never be claimed as one.
+     */
+    fun isOfflinePlayable(
+        episode: PodcastEpisode,
+        fileExists: (String) -> Boolean,
+    ): Boolean {
+        if (episode.status !=
+            PodcastDownloadStatus.DOWNLOADED
+        ) {
+            return false
+        }
+        val name = episode.fileName ?: return false
+        return isSafePodcastFileName(name) &&
+            fileExists(name)
+    }
+
+    /** Only the really downloaded episodes, in order. */
+    fun offlinePlayableEpisodes(
+        episodes: List<PodcastEpisode>,
+        fileExists: (String) -> Boolean,
+    ): List<PodcastEpisode> = episodes.filter {
+        isOfflinePlayable(it, fileExists)
+    }
+
     /** After a confirmed delete: episode stays, download is gone. */
     fun markDownloadDeleted(
         episodes: List<PodcastEpisode>,

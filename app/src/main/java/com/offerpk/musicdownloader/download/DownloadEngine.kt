@@ -1000,6 +1000,19 @@ class DownloadEngine(
     private var lastLowStorageWarnAtMs = 0L
 
     /**
+     * Last budget WARN toast (v4.49 Enh 1): scope,
+     * escalation level and time, so a batch of starts
+     * inside the cooldown warns once — a widened
+     * scope or a fuller budget still warns at once.
+     * Guarded by [budgetWarnLock]; gating is never
+     * changed here, only the toast.
+     */
+    private val budgetWarnLock = Any()
+    private var lastBudgetWarnScope: BudgetScope? = null
+    private var lastBudgetWarnLevel = 0
+    private var lastBudgetWarnAtMs = 0L
+
+    /**
      * Non-blocking low-storage warning for a manual
      * download that really queued (v4.35): measured on
      * the save folder's own volume (musicDir, rescue
@@ -1033,12 +1046,32 @@ class DownloadEngine(
 
     /**
      * Budget decision for a download about to start; a WARN also
-     * tells the user once, at the moment it matters, instead of
-     * only showing in Settings.
+     * tells the user, at the moment it matters, instead of only
+     * showing in Settings. v4.49 Enh 1: the toast follows
+     * [DownloadDataSaver.shouldWarnBudget] — once per cooldown
+     * for the same scope/level, at once on escalation — while
+     * the returned decision (the gate) is exactly as before.
      */
     fun budgetDecisionOrWarn(): BudgetDecision {
         val status = budgetStatus()
-        if (status.decision == BudgetDecision.WARN) {
+        val nowMs = System.currentTimeMillis()
+        val warn = synchronized(budgetWarnLock) {
+            val due = DownloadDataSaver.shouldWarnBudget(
+                status = status,
+                lastWarnScope = lastBudgetWarnScope,
+                lastWarnLevel = lastBudgetWarnLevel,
+                lastWarnAtMs = lastBudgetWarnAtMs,
+                nowMs = nowMs,
+            )
+            if (due) {
+                lastBudgetWarnScope = status.scope
+                lastBudgetWarnLevel =
+                    DownloadDataSaver.budgetWarnLevel(status)
+                lastBudgetWarnAtMs = nowMs
+            }
+            due
+        }
+        if (warn) {
             scope.launch {
                 android.widget.Toast.makeText(
                     context,
@@ -1048,6 +1081,23 @@ class DownloadEngine(
             }
         }
         return status.decision
+    }
+
+    /**
+     * Held Start Now found the exact pair already live
+     * (v4.49 Core 7): the stale held line goes (shared
+     * heldDrainAction policy in every engine) and the
+     * user is told with the existing already-queued
+     * words — never a silent card disappearing.
+     */
+    internal fun toastAlreadyQueued() {
+        scope.launch {
+            android.widget.Toast.makeText(
+                context,
+                R.string.share_already_queued,
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 
     /**
@@ -1781,9 +1831,14 @@ class DownloadEngine(
      * tap on its queue card): gates are bypassed for this
      * job only, its own category/snapshot ride along, and
      * the held slot of another waiting job is untouched.
-     * The saved line is removed only when the job really
-     * queued; already-queued / not-started keeps it saved
-     * and visible instead of losing the link.
+     * v4.49 Core 7: the saved line follows the shared
+     * [DownloadQueueUx.heldDrainAction] policy — QUEUED /
+     * CHECKING_DUPLICATE / ALREADY_QUEUED / waiting-owned
+     * remove it (the job is live/owned; keeping the stale
+     * copy resurrected it after the live copy was
+     * cancelled), HELD_SAVED / HELD_REFUSED_FULL /
+     * PAUSED_NOT_SAVED / NOT_STARTED keep it, as the only
+     * copy. Already-queued says so with a toast.
      */
     fun startHeldLink(job: DownloadQueueUx.PendingJob): Boolean {
         if (job.owner != OWNER) return false
@@ -1824,9 +1879,15 @@ class DownloadEngine(
                 manualAsk = true,
             )
         }
-        val accepted = outcome == ShareDownloadOutcome.QUEUED ||
-            outcome == ShareDownloadOutcome.CHECKING_DUPLICATE
+        val accepted = DownloadQueueUx.heldDrainAction(
+            outcome,
+        ) == DownloadQueueUx.HeldDrainAction.REMOVE_HELD
         if (accepted) removeHeldLink(job, spendMark = false)
+        if (outcome ==
+            ShareDownloadOutcome.ALREADY_QUEUED
+        ) {
+            toastAlreadyQueued()
+        }
         return accepted
     }
 

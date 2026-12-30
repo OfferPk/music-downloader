@@ -1,5 +1,8 @@
 package com.offerpk.musicdownloader.widget
 
+import com.offerpk.musicdownloader.playback.PlaybackTapDestination
+import com.offerpk.musicdownloader.playback.PlaybackTapRoutingPolicy
+
 /**
  * Home-screen Now Playing widget (v2.65): the pure state/action
  * rules, kept free of Android types so they are unit-tested
@@ -55,6 +58,7 @@ enum class WidgetCategory {
     NAAT,
     QAWWALI,
     PODCAST,
+    RADIO,
     PREVIEW,
     UNKNOWN,
 }
@@ -97,12 +101,22 @@ data class NowPlayingWidgetState(
      * changes the playback category or the queue.
      */
     val podcastCategory: String? = null,
+    /**
+     * Resume-label truth (v4.49 Enh5): the service
+     * sends this one boolean — paused at or past one
+     * second — never the position itself, so position
+     * ticks cannot churn shouldUpdate. Normalised off
+     * while playing (that face is Pause). Paused under
+     * one second reads Play, never Resume.
+     */
+    val isResume: Boolean = false,
 )
 
 object NowPlayingWidgetPolicy {
 
     /** Media id prefixes for streams (see MediaItemMapper). */
     const val PODCAST_PREFIX = "podcast:"
+    const val RADIO_PREFIX = "radio:"
     const val PREVIEW_PREFIX = "preview:"
 
     /** Long titles/artists are trimmed before they reach RemoteViews. */
@@ -137,6 +151,8 @@ object NowPlayingWidgetPolicy {
          * plain Podcast, which is truthful.
          */
         podcastCategoryExtra: String? = null,
+        /** Resume boolean from the service (v4.49). */
+        isResume: Boolean = false,
     ): NowPlayingWidgetState? {
         val id = mediaId?.trim().orEmpty()
         if (id.isEmpty() || queueSize <= 0 || playerIdle) return null
@@ -156,6 +172,7 @@ object NowPlayingWidgetPolicy {
             podcastCategory = podcastCategoryFor(
                 category, podcastCategoryExtra,
             ),
+            isResume = isResume && !isPlaying,
         )
     }
 
@@ -191,15 +208,20 @@ object NowPlayingWidgetPolicy {
     fun categoryFor(mediaId: String, categoryExtra: String?): WidgetCategory =
         when {
             mediaId.startsWith(PODCAST_PREFIX) -> WidgetCategory.PODCAST
+            // Live radio truth (v4.49 Enh4): proven by
+            // the radio: prefix only, like podcast.
+            mediaId.startsWith(RADIO_PREFIX) -> WidgetCategory.RADIO
             mediaId.startsWith(PREVIEW_PREFIX) -> WidgetCategory.PREVIEW
             else -> when (categoryExtra?.trim()?.uppercase()) {
                 "SONGS" -> WidgetCategory.SONGS
                 "NAAT" -> WidgetCategory.NAAT
                 "QAWWALI" -> WidgetCategory.QAWWALI
-                // Strict tag (v3.86): PODCAST/PREVIEW are
-                // proven by the media-id prefix above only.
-                // A library row carrying that extra is
-                // corrupt and reads UNKNOWN, never Podcast.
+                // Strict tag (v3.86, radio v4.49):
+                // PODCAST/RADIO/PREVIEW are proven by
+                // the media-id prefix above only. A
+                // library row carrying that extra is
+                // corrupt and reads UNKNOWN, never
+                // Podcast or Live Radio.
                 else -> WidgetCategory.UNKNOWN
             }
         }
@@ -246,17 +268,19 @@ object NowPlayingWidgetPolicy {
         !hasPrevious
 
     /**
-     * Play-face name truth (v4.48 Core 9): the play face
-     * only ever shows over a live, paused session (the
-     * empty face is disabled and starts nothing), and
-     * tapping it continues that session where it
-     * stopped — so it is Resume, exactly as Now Playing
-     * names it. Only the empty face keeps plain Play.
+     * Play-face name truth (v4.48 Core 9, position
+     * truth v4.49 Enh5): Resume only when the service
+     * says the paused session sits at or past one
+     * second ([NowPlayingWidgetState.isResume]);
+     * paused at 0:00 is Play, exactly as Now Playing
+     * names it, and the empty face keeps plain Play.
      */
     fun playLabel(
         state: NowPlayingWidgetState?,
     ): WidgetPlayLabel =
-        if (state != null && !state.isPlaying) {
+        if (state != null && !state.isPlaying &&
+            state.isResume
+        ) {
             WidgetPlayLabel.RESUME
         } else {
             WidgetPlayLabel.PLAY
@@ -320,6 +344,24 @@ object NowPlayingWidgetPolicy {
     fun bodyOpensNowPlaying(
         state: NowPlayingWidgetState?,
     ): Boolean = state != null
+
+    /**
+     * Where a widget body tap lands (v4.49 Core 10):
+     * a library song opens Now Playing, a podcast the
+     * Podcast tab, live radio the radio section and a
+     * preview its own screen — routed by the media id
+     * proof, never by the category label. The empty
+     * face (and an unprovable id) opens the app only.
+     */
+    fun bodyDestination(
+        state: NowPlayingWidgetState?,
+    ): PlaybackTapDestination =
+        if (state == null) {
+            PlaybackTapDestination.APP
+        } else {
+            PlaybackTapRoutingPolicy
+                .destinationForMediaId(state.mediaId)
+        }
 
     /**
      * Large-font face (v4.47 Enh3): at a big system font

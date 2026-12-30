@@ -35,6 +35,189 @@ const val EXTRA_OPEN_CAR_MODE =
 const val EXTRA_OPEN_NOW_PLAYING =
     "com.offerpk.musicdownloader.extra.OPEN_NOW_PLAYING"
 
+/**
+ * Intent extra (v4.49 Core 10): which playback face a
+ * widget body / notification tap is about, carried
+ * beside [EXTRA_OPEN_NOW_PLAYING] as a
+ * [PlaybackTapDestination.extraValue]. A library song
+ * lands on Now Playing, a podcast on the Podcast tab
+ * and live radio on the radio section — never on the
+ * "no song" Now Playing dead-end a stream used to hit.
+ * A preview keeps its own screen, exactly as before.
+ * Navigation only; playback is never touched.
+ */
+const val EXTRA_PLAYBACK_TAP_DESTINATION =
+    "com.offerpk.musicdownloader.extra.PLAYBACK_TAP_DESTINATION"
+
+/**
+ * Resume-label truth threshold (v4.49 Enh5), shared by
+ * Now Playing, the Mini Player, Car Mode and the
+ * widget: below one second a paused tap is Play, at or
+ * past it the tap continues from a real place and is
+ * Resume. One second also absorbs the first position
+ * tick after a start, so the name never flickers
+ * Play -> Resume at 0:00.
+ */
+const val PLAYBACK_RESUME_MIN_POSITION_MS: Long = 1_000L
+
+/** Where a widget / notification tap lands (v4.49). */
+enum class PlaybackTapDestination(val extraValue: String) {
+    NOW_PLAYING("now_playing"),
+    PODCAST("podcast"),
+    RADIO("radio"),
+    PREVIEW("preview"),
+
+    /** No provable face: open the app only, claim nothing. */
+    APP("app"),
+}
+
+/**
+ * Tap routing truth (v4.49 Core 10), pure so the widget,
+ * the media-session activity and MainActivity all read
+ * the same answer. The media id is the proof: numeric
+ * is a library song, the stream prefixes are streams,
+ * and anything else is [PlaybackTapDestination.APP]
+ * rather than a guessed player. A category extra can
+ * never reroute a tap — a library row carrying a stray
+ * RADIO/PODCAST extra still lands on Now Playing.
+ */
+object PlaybackTapRoutingPolicy {
+
+    fun destinationForMediaId(
+        mediaId: String?,
+    ): PlaybackTapDestination {
+        val id = mediaId?.trim().orEmpty()
+        return when {
+            id.startsWith(StreamRecoveryPolicy.PODCAST_PREFIX) ->
+                PlaybackTapDestination.PODCAST
+            id.startsWith(StreamRecoveryPolicy.RADIO_PREFIX) ->
+                PlaybackTapDestination.RADIO
+            id.startsWith(StreamRecoveryPolicy.PREVIEW_PREFIX) ->
+                PlaybackTapDestination.PREVIEW
+            id.toLongOrNull() != null ->
+                PlaybackTapDestination.NOW_PLAYING
+            else -> PlaybackTapDestination.APP
+        }
+    }
+
+    /** Exact parse: unknown or missing reads null. */
+    fun parseExtra(
+        raw: String?,
+    ): PlaybackTapDestination? =
+        PlaybackTapDestination.entries
+            .firstOrNull { it.extraValue == raw?.trim() }
+
+    /**
+     * Reconcile a tap destination with what is live when
+     * the app opens. The sender's destination is trusted
+     * on a cold start (nothing live is known yet, so the
+     * explicit extra decides). On a warm start, positive
+     * contrary evidence wins: if the tapped face is gone
+     * and another face is the live one, land there —
+     * a podcast tap after a song took over opens Now
+     * Playing, and a song tap after a podcast took over
+     * opens the Podcast tab, never "no song". A live
+     * preview keeps its screen, as before.
+     */
+    fun reconcile(
+        destination: PlaybackTapDestination,
+        hasSong: Boolean,
+        hasPodcast: Boolean,
+        hasRadio: Boolean,
+        hasPreview: Boolean,
+    ): PlaybackTapDestination {
+        val ownFaceLive = when (destination) {
+            PlaybackTapDestination.NOW_PLAYING -> hasSong
+            PlaybackTapDestination.PODCAST -> hasPodcast
+            PlaybackTapDestination.RADIO -> hasRadio
+            PlaybackTapDestination.PREVIEW -> hasPreview
+            PlaybackTapDestination.APP -> true
+        }
+        if (ownFaceLive) return destination
+        return when {
+            hasPreview -> PlaybackTapDestination.PREVIEW
+            hasPodcast -> PlaybackTapDestination.PODCAST
+            hasRadio -> PlaybackTapDestination.RADIO
+            hasSong -> PlaybackTapDestination.NOW_PLAYING
+            // Cold start: nothing known live yet, the
+            // sender's explicit destination stands.
+            else -> destination
+        }
+    }
+}
+
+/** Which stream the Car Mode face is naming (v4.49). */
+enum class CarStreamKind { PODCAST, RADIO, PREVIEW }
+
+/**
+ * The stream face Car Mode shows instead of "Nothing
+ * is playing yet" while a podcast, live radio station
+ * or preview is the live session (v4.49 Core 10):
+ * its real name, its kind label and one big
+ * pause/resume target. [name] may be blank (the screen
+ * then shows the unknown-title words); the face still
+ * exists, because the stream really is playing.
+ */
+data class CarStreamFace(
+    val kind: CarStreamKind,
+    val name: String,
+    val subtitle: String?,
+)
+
+object CarStreamFacePolicy {
+
+    /**
+     * Decide the face. A current library song wins (the
+     * transport card already names it, and the two can
+     * never be the live session together). Otherwise a
+     * live podcast / radio / preview from the player
+     * flows wins; the widget bridge's live state is the
+     * fallback for a fresh UI process whose flows have
+     * not synced yet, so Car Mode still never claims
+     * nothing is playing over a sounding stream.
+     * A null name means that face is not live; a blank
+     * name is live but unnamed. Subtitles are trimmed,
+     * blank reads null.
+     */
+    fun face(
+        hasCurrentSong: Boolean,
+        podcastName: String?,
+        podcastSubtitle: String?,
+        radioName: String?,
+        radioSubtitle: String?,
+        previewName: String? = null,
+        previewSubtitle: String? = null,
+        widgetKind: CarStreamKind? = null,
+        widgetName: String? = null,
+        widgetSubtitle: String? = null,
+    ): CarStreamFace? {
+        if (hasCurrentSong) return null
+        return when {
+            podcastName != null -> CarStreamFace(
+                CarStreamKind.PODCAST,
+                podcastName.trim(),
+                podcastSubtitle?.trim()?.ifBlank { null },
+            )
+            radioName != null -> CarStreamFace(
+                CarStreamKind.RADIO,
+                radioName.trim(),
+                radioSubtitle?.trim()?.ifBlank { null },
+            )
+            previewName != null -> CarStreamFace(
+                CarStreamKind.PREVIEW,
+                previewName.trim(),
+                previewSubtitle?.trim()?.ifBlank { null },
+            )
+            widgetKind != null -> CarStreamFace(
+                widgetKind,
+                widgetName.orEmpty().trim(),
+                widgetSubtitle?.trim()?.ifBlank { null },
+            )
+            else -> null
+        }
+    }
+}
+
 /** Which list of the selected section the dashboard shows. */
 enum class CarListKind { FAVOURITES, RECENT, ALL }
 
@@ -438,6 +621,9 @@ object CarTrackActionPolicy {
      * Now-playing transport button truth (v4.41): a
      * paused current track resumes, it does not
      * "play" from nowhere; nothing current is Play.
+     * The screen refines Resume vs Play by position
+     * (v4.49 Enh5, PlaybackLabelPolicy): paused under
+     * one second reads Play, never Resume.
      */
     fun transportAction(
         hasCurrent: Boolean,

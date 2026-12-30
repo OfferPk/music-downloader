@@ -369,6 +369,35 @@ object DownloadQueueUx {
         }
     }
 
+    /**
+     * Repair variant retry busy truth (v4.49 Enh 2):
+     * the variant submit is refused as already-queued
+     * when the EXACT pair — owner + variant link
+     * (canonical, so a youtu.be copy of a watch link
+     * still counts) + category + options — is already
+     * ACTIVE or QUEUED. The caller must then keep the
+     * failed history row and say so, instead of
+     * dropping the row for a submit that adds nothing.
+     * A busy copy in another category/options is a
+     * different job and never blocks this retry:
+     * categories never mix.
+     */
+    fun variantRetryBusy(
+        jobs: List<Job>,
+        owner: String,
+        variantUrl: String,
+        category: ContentCategory?,
+        options: String?,
+    ): Boolean = variantUrl.isNotBlank() && jobs.any {
+        (it.status == DownloadQueue.JobStatus.ACTIVE ||
+            it.status == DownloadQueue.JobStatus.QUEUED) &&
+            it.owner == owner &&
+            QueueDedupe.canonicalUrlKey(it.url) ==
+            QueueDedupe.canonicalUrlKey(variantUrl) &&
+            it.category == category &&
+            it.options == options
+    }
+
     // ---- Playlist entry cap (v4.48 Core 5) ----
 
     /**

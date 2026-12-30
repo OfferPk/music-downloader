@@ -75,6 +75,8 @@ import com.offerpk.musicdownloader.playback.CarLabels
 import com.offerpk.musicdownloader.playback.CarLayoutPolicy
 import com.offerpk.musicdownloader.playback.CarListKind
 import com.offerpk.musicdownloader.playback.CarTabLayoutPolicy
+import com.offerpk.musicdownloader.playback.CarStreamFace
+import com.offerpk.musicdownloader.playback.CarStreamKind
 import com.offerpk.musicdownloader.playback.CarTrackAction
 import com.offerpk.musicdownloader.playback.CarTrackActionPolicy
 import com.offerpk.musicdownloader.playback.carQueueSongs
@@ -157,6 +159,24 @@ fun CarModeScreen(
      * the driver is never misled either way.
      */
     shuffleEnabled: Boolean = false,
+    /**
+     * Stream face (v4.49 Core 10): the live podcast /
+     * radio / preview naming itself with one big
+     * pause/resume target, instead of "Nothing is
+     * playing yet" over a sounding stream. Null when
+     * no stream is live; a current library song still
+     * wins over it. The Play-list button stays below
+     * it, clearly labelled, so switching to the shown
+     * library list is always a deliberate tap.
+     */
+    streamFace: CarStreamFace? = null,
+    /**
+     * Live position for the Resume-label truth
+     * (v4.49 Enh5): paused under one second reads
+     * Play, at or past it Resume — transport, stream
+     * face and the current track row alike.
+     */
+    positionMs: Long = 0L,
     /** One-tap Auto-DJ for the shown section (v3.60). */
     onAutoDj: (List<Song>) -> Unit = {},
     /** Voice control (v2.86): result, ducking start and end. */
@@ -290,6 +310,8 @@ fun CarModeScreen(
             repeatMode = repeatMode,
             onCycleRepeat = onCycleRepeat,
             shuffleEnabled = shuffleEnabled,
+            streamFace = streamFace,
+            positionMs = positionMs,
         )
     }
 
@@ -763,12 +785,37 @@ fun CarModeScreen(
             // Label = action (v4.41): current+playing
             // pauses, current+paused resumes, any other
             // track plays — never "Play" for a restart.
+            // Position truth (v4.49 Enh5): the current
+            // track paused under one second reads Play,
+            // not Resume; the tap itself still toggles
+            // the same session either way.
             val trackAction = CarTrackActionPolicy.action(
                 isCurrent, isPlaying,
             )
-            val trackLabel = CarTrackActionPolicy.label(
-                trackAction, state.section, song.title,
-            )
+            val trackLabel = if (isCurrent) {
+                when (
+                    PlaybackLabelPolicy.playPauseLabel(
+                        isPlaying, positionMs,
+                    )
+                ) {
+                    PlayPauseLabelKind.PAUSE ->
+                        CarLabels.pauseTrack(
+                            state.section, song.title,
+                        )
+                    PlayPauseLabelKind.RESUME ->
+                        CarLabels.resumeTrack(
+                            state.section, song.title,
+                        )
+                    PlayPauseLabelKind.PLAY ->
+                        CarLabels.playTrack(
+                            state.section, song.title,
+                        )
+                }
+            } else {
+                CarTrackActionPolicy.label(
+                    trackAction, state.section, song.title,
+                )
+            }
             val favouriteSuffix = if (song.isFavourite) {
                 ", " + stringResource(R.string.content_favourite)
             } else {
@@ -932,6 +979,8 @@ private fun CarNowPlayingCard(
     repeatMode: Int = Player.REPEAT_MODE_OFF,
     onCycleRepeat: () -> Unit = {},
     shuffleEnabled: Boolean = false,
+    streamFace: CarStreamFace? = null,
+    positionMs: Long = 0L,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -1014,21 +1063,21 @@ private fun CarNowPlayingCard(
                             ),
                         )
                     }
-                    // Paused current track = Resume,
-                    // never Play (v4.41).
+                    // Paused current track = Resume past
+                    // one second, Play under it (v4.41,
+                    // position truth v4.49 Enh5).
                     val playPauseLabel = stringResource(
                         when (
-                            CarTrackActionPolicy
-                                .transportAction(
-                                    hasCurrent = true,
-                                    isPlaying = isPlaying,
+                            PlaybackLabelPolicy
+                                .playPauseLabel(
+                                    isPlaying, positionMs,
                                 )
                         ) {
-                            CarTrackAction.PAUSE ->
+                            PlayPauseLabelKind.PAUSE ->
                                 R.string.car_pause
-                            CarTrackAction.RESUME ->
+                            PlayPauseLabelKind.RESUME ->
                                 R.string.car_resume
-                            CarTrackAction.PLAY ->
+                            PlayPauseLabelKind.PLAY ->
                                 R.string.car_play
                         },
                     )
@@ -1121,42 +1170,131 @@ private fun CarNowPlayingCard(
                     }
                 }
                 }
+            } else if (streamFace != null) {
+                // Stream face (v4.49 Core 10): the live
+                // podcast / radio / preview names itself
+                // — name, Podcast / Live Radio / Preview
+                // label, one big pause/resume target —
+                // never "Nothing is playing yet" over a
+                // sounding stream. The Play-list button
+                // stays below, clearly labelled, so the
+                // library list only takes over on a
+                // deliberate tap. Full-width targets
+                // (>=72dp) hold at 360dp and landscape.
+                val streamKindLabel = stringResource(
+                    when (streamFace.kind) {
+                        CarStreamKind.PODCAST ->
+                            R.string.widget_category_podcast
+                        CarStreamKind.RADIO ->
+                            R.string.v449c_widget_category_radio
+                        CarStreamKind.PREVIEW ->
+                            R.string.widget_category_preview
+                    },
+                )
+                val streamName = streamFace.name.ifBlank {
+                    stringResource(
+                        R.string.widget_unknown_title,
+                    )
+                }
+                Text(
+                    text = streamKindLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = streamName,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (streamFace.subtitle != null) {
+                    Text(
+                        text = streamFace.subtitle,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                val streamActionLabel = stringResource(
+                    when (
+                        PlaybackLabelPolicy.playPauseLabel(
+                            isPlaying, positionMs,
+                        )
+                    ) {
+                        PlayPauseLabelKind.PAUSE ->
+                            R.string.car_pause
+                        PlayPauseLabelKind.RESUME ->
+                            R.string.car_resume
+                        PlayPauseLabelKind.PLAY ->
+                            R.string.car_play
+                    },
+                )
+                val streamBufferingLabel = stringResource(
+                    R.string.playback_buffering,
+                )
+                Button(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(
+                            min = CarControlSizes
+                                .PLAY_BUTTON_DP.dp,
+                        )
+                        .semantics {
+                            // Action + kind + name in one
+                            // TalkBack stop; buffering is
+                            // the state, never the name.
+                            contentDescription =
+                                streamActionLabel + " — " +
+                                    streamKindLabel + ": " +
+                                    streamName
+                            if (isBuffering) {
+                                stateDescription =
+                                    streamBufferingLabel
+                            }
+                        },
+                ) {
+                    if (isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(40.dp),
+                            color = MaterialTheme
+                                .colorScheme.onPrimary,
+                            strokeWidth = 5.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlaying) {
+                                Icons.Filled.Pause
+                            } else {
+                                Icons.Filled.PlayArrow
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(40.dp),
+                        )
+                    }
+                    Text(
+                        text = streamActionLabel,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 12.dp),
+                    )
+                }
+                CarPlayListButton(
+                    playListLabel = playListLabel,
+                    canPlayList = canPlayList,
+                    onPlayList = onPlayList,
+                )
             } else {
                 Text(
                     text = stringResource(R.string.car_nothing_playing),
                     style = MaterialTheme.typography.titleLarge,
                 )
-                Button(
-                    onClick = onPlayList,
-                    enabled = canPlayList,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = CarControlSizes.PLAY_BUTTON_DP.dp)
-                        .semantics {
-                            contentDescription = carTalkBack(playListLabel)
-                        },
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(40.dp),
-                    )
-                    Column(
-                        modifier = Modifier.padding(start = 12.dp),
-                    ) {
-                        Text(
-                            text = carTalkBack(playListLabel),
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        if (!EffectiveAppLanguage.isUrdu()) {
-                            Text(
-                                text = playListLabel.urduScript,
-                                fontSize = 15.sp,
-                            )
-                        }
-                    }
-                }
+                CarPlayListButton(
+                    playListLabel = playListLabel,
+                    canPlayList = canPlayList,
+                    onPlayList = onPlayList,
+                )
             }
             // Repeat (v3.74): one full-width 72dp button
             // under the transport — Car Mode had no repeat
@@ -1288,6 +1426,52 @@ private fun CarNowPlayingCard(
                             .onSurfaceVariant,
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * The big Play-list button (v4.49 Core 10): one shared
+ * face for the nothing-playing card and the stream
+ * face, always labelled with the exact section list it
+ * plays ("Play Songs favourites"), so it can never be
+ * mistaken for the stream's pause/resume above it.
+ */
+@Composable
+private fun CarPlayListButton(
+    playListLabel: com.offerpk.musicdownloader.playback.CarLabel,
+    canPlayList: Boolean,
+    onPlayList: () -> Unit,
+) {
+    Button(
+        onClick = onPlayList,
+        enabled = canPlayList,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = CarControlSizes.PLAY_BUTTON_DP.dp)
+            .semantics {
+                contentDescription = carTalkBack(playListLabel)
+            },
+    ) {
+        Icon(
+            imageVector = Icons.Filled.PlayArrow,
+            contentDescription = null,
+            modifier = Modifier.size(40.dp),
+        )
+        Column(
+            modifier = Modifier.padding(start = 12.dp),
+        ) {
+            Text(
+                text = carTalkBack(playListLabel),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            if (!EffectiveAppLanguage.isUrdu()) {
+                Text(
+                    text = playListLabel.urduScript,
+                    fontSize = 15.sp,
+                )
             }
         }
     }

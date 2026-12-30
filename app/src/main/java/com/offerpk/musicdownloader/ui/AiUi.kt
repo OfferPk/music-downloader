@@ -113,6 +113,9 @@ internal fun aiReasonRes(status: String): Int = when {
         R.string.ai_reason_partial
     status.startsWith("already_queued") ->
         R.string.ai_reason_already
+    // v4.49 Enh 3: queue refused, not "no song".
+    status.startsWith("queue_refused") ->
+        R.string.ai_reason_queue_refused
     status == "save_failed" -> R.string.ai_reason_save_failed
     status == "store_unreadable" ->
         R.string.ai_reason_store_unreadable
@@ -166,6 +169,11 @@ internal fun aiMoreStatusText(status: String): AiMoreStatusText {
     ) ?: counted(
         Regex("""mixed_q(\d+)_w(\d+)_c(\d+)(?:_[A-Z]+)?"""),
         R.string.ai_more_mixed_count,
+    ) ?: counted(
+        // v4.49 Enh 3: exact refused count, category
+        // suffix is grammar, never shown raw.
+        Regex("""queue_refused_(\d+)(?:_[A-Z]+)?"""),
+        R.string.ai_more_queue_refused_count,
     ) ?: when {
         value == "waiting_wifi" ->
             AiMoreStatusText(R.string.ai_more_wifi)
@@ -887,6 +895,17 @@ fun PodcastAiCard(
     subscriptions: List<PodcastSubscription>,
     engineReady: Boolean,
     onListen: (String) -> Unit,
+    /**
+     * Downloaded-episode truth + play route (v4.49
+     * Core 4): the offline fallback pool is only
+     * episodes this says are really downloaded, and
+     * Listen on such a pick plays the downloaded
+     * file through the episode path. Defaults fail
+     * closed: no downloaded claim, no offline pick.
+     */
+    isDownloadedPlayable: (PodcastEpisode) -> Boolean =
+        { false },
+    onListenDownloaded: (PodcastEpisode) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -903,6 +922,13 @@ fun PodcastAiCard(
     var saveFailed by remember { mutableStateOf(false) }
     // v4.27: search failure is not "no candidates".
     var searchFailed by remember { mutableStateOf(false) }
+    // v4.49 Core 3: last failed pick attempt, so an
+    // automatic recheck rests instead of re-running
+    // Gemini + searches behind every network ring.
+    // The user's own tap always bypasses the rest.
+    var lastPickFailureAtMs by remember {
+        mutableStateOf(0L)
+    }
 
     suspend fun generate() {
         if (loading) return
@@ -1039,14 +1065,29 @@ fun PodcastAiCard(
                     day = today,
                 )
             } else {
-                // Offline fallback policy (v3.75): ranked
-                // unplayed episode already on the phone,
-                // never an invented pick.
+                // Offline fallback (v3.75; v4.49 Core 4
+                // sach): ranked unplayed episode REALLY
+                // downloaded on the phone — DOWNLOADED
+                // status, safe file name, file present.
+                // The whole history used to be the pool,
+                // so a merely listed episode could pick
+                // as "offline" and Listen then streamed
+                // it. Now the pool is downloaded-only;
+                // none downloaded means no pick (null),
+                // never a false offline claim.
+                val downloadedIds = episodes
+                    .filter { isDownloadedPlayable(it) }
+                    .map { it.id }
+                    .toSet()
                 PodcastAiPolicy.offlineFallback(
-                    history, profile, excluded,
+                    history.filter {
+                        it.id in downloadedIds
+                    },
+                    profile, excluded,
                 )?.let { item ->
                     val episode = episodes.firstOrNull {
-                        it.id == item.id
+                        it.id == item.id &&
+                            isDownloadedPlayable(it)
                     } ?: return@let null
                     PodcastRecommendation(
                         videoId = episode.id,
@@ -1059,6 +1100,7 @@ fun PodcastAiCard(
                         ),
                         fromGemini = false,
                         day = today,
+                        offlineDownloaded = true,
                     )
                 }
             }
@@ -1098,6 +1140,16 @@ fun PodcastAiCard(
                 }
             }
         } finally {
+            // v4.49 Core 3: a failed attempt starts
+            // the automatic-recheck rest; a pick that
+            // landed clears it. Manual taps bypass
+            // the rest either way.
+            if (failed && recommendation == null) {
+                lastPickFailureAtMs =
+                    System.currentTimeMillis()
+            } else if (recommendation != null) {
+                lastPickFailureAtMs = 0L
+            }
             loading = false
         }
     }
@@ -1123,7 +1175,15 @@ fun PodcastAiCard(
                 autoBlocked = true
             }
         } else if (engineReady && recommendation == null && failed &&
-            AiPrivacySettings.mayAutoFetchPodcastAi(context)
+            AiPrivacySettings.mayAutoFetchPodcastAi(context) &&
+            // v4.49 Core 3: engine-ready flip is an
+            // automatic recheck, so it rests after a
+            // failure like every other ring.
+            PodcastAiPolicy.dailyPickAutoRecheckAllowed(
+                lastPickFailureAtMs,
+                System.currentTimeMillis(),
+                manual = false,
+            )
         ) {
             generate()
         }
@@ -1152,6 +1212,23 @@ fun PodcastAiCard(
         if (!blocked && !hasFailed) return
         if (!AiPrivacySettings
                 .mayAutoFetchPodcastAi(context)
+        ) {
+            return
+        }
+        // v4.49 Core 3: after a failure, automatic
+        // rings rest for the cooldown instead of
+        // re-spending Gemini/search on every network
+        // callback. A merely gate-blocked pick (never
+        // attempted, no failure) still rechecks the
+        // moment the gate opens. The manual refresh
+        // tap below never passes through here, so it
+        // always bypasses the rest.
+        if (hasFailed &&
+            !PodcastAiPolicy.dailyPickAutoRecheckAllowed(
+                lastPickFailureAtMs,
+                System.currentTimeMillis(),
+                manual = false,
+            )
         ) {
             return
         }
@@ -1338,7 +1415,33 @@ fun PodcastAiCard(
                                         ),
                                     ),
                                 ).ok
-                                onListen(pick.watchUrl)
+                                // v4.49 Core 4: an offline
+                                // downloaded pick Listen
+                                // plays the downloaded file
+                                // through the episode path
+                                // (resume point included),
+                                // never a stream. If the
+                                // file is gone by tap time,
+                                // the stream door is the
+                                // honest fallback.
+                                val downloadedEpisode =
+                                    if (pick.offlineDownloaded) {
+                                        episodes.firstOrNull {
+                                            it.id == pick.videoId &&
+                                                isDownloadedPlayable(
+                                                    it,
+                                                )
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                if (downloadedEpisode != null) {
+                                    onListenDownloaded(
+                                        downloadedEpisode,
+                                    )
+                                } else {
+                                    onListen(pick.watchUrl)
+                                }
                             },
                         ) {
                             Text(stringResource(R.string.pc_ai_listen))

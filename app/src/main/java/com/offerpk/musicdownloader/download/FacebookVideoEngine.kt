@@ -946,8 +946,13 @@ class FacebookVideoEngine(
     /**
      * Start one saved overflow link now (v3.44, explicit
      * tap): own category/snapshot, gates bypassed for this
-     * job only, another held job's slot untouched. The
-     * saved line goes only when the job really queued.
+     * job only, another held job's slot untouched.
+     * v4.49 Core 7: the saved line follows the shared
+     * [DownloadQueueUx.heldDrainAction] policy, exactly
+     * like DownloadEngine — already-queued / waiting-
+     * owned remove the stale copy (with already-queued
+     * feedback), held-again / refused / not-started keep
+     * it as the only copy.
      */
     fun startHeldLink(job: DownloadQueueUx.PendingJob): Boolean {
         if (job.owner != OWNER) return false
@@ -965,8 +970,21 @@ class FacebookVideoEngine(
             aiOrigin = job.aiOrigin,
             manualAsk = true,
         )
-        val accepted = outcome == ShareDownloadOutcome.QUEUED
-        if (accepted) downloadEngine.removeHeldLink(job)
+        val accepted = DownloadQueueUx.heldDrainAction(
+            outcome,
+        ) == DownloadQueueUx.HeldDrainAction.REMOVE_HELD
+        if (accepted) {
+            // Job is live/owned: only its saved line
+            // goes, its AI-tag mark is not spent.
+            downloadEngine.removeHeldLink(
+                job, spendMark = false,
+            )
+        }
+        if (outcome ==
+            ShareDownloadOutcome.ALREADY_QUEUED
+        ) {
+            downloadEngine.toastAlreadyQueued()
+        }
         return accepted
     }
 

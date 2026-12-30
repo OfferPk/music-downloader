@@ -220,6 +220,79 @@ object DownloadDataSaver {
         )
     }
 
+    /** Budget WARN toast cooldown (v4.49 Enh 1): ~10 min. */
+    const val BUDGET_WARN_COOLDOWN_MS = 10L * 60L * 1000L
+
+    /**
+     * Escalation level of a budget standing (v4.49
+     * Enh 1): 0 when not warning, 1 at the warn
+     * fraction, 2 once a warned budget is actually
+     * full (WARN_ONLY still lets downloads start, so
+     * crossing 100% is a real escalation the user
+     * should hear about even inside the cooldown).
+     */
+    fun budgetWarnLevel(status: BudgetStatus): Int {
+        if (status.decision != BudgetDecision.WARN) {
+            return 0
+        }
+        val dailyFull = status.dailyBudgetBytes > 0L &&
+            status.dailyUsedBytes >= status.dailyBudgetBytes
+        val monthlyFull = status.monthlyBudgetBytes > 0L &&
+            status.monthlyUsedBytes >=
+            status.monthlyBudgetBytes
+        return if (dailyFull || monthlyFull) 2 else 1
+    }
+
+    /** True when [scope] adds nothing beyond [warned]. */
+    private fun budgetScopeCovered(
+        scope: BudgetScope,
+        warned: BudgetScope,
+    ): Boolean = when (warned) {
+        BudgetScope.BOTH -> true
+        BudgetScope.DAILY ->
+            scope == BudgetScope.DAILY ||
+                scope == BudgetScope.NONE
+        BudgetScope.MONTHLY ->
+            scope == BudgetScope.MONTHLY ||
+                scope == BudgetScope.NONE
+        BudgetScope.NONE -> scope == BudgetScope.NONE
+    }
+
+    /**
+     * Budget WARN toast truth (v4.49 Enh 1): gating is
+     * untouched — this only decides whether the toast
+     * shows. The same scope at the same level warns at
+     * most once per [BUDGET_WARN_COOLDOWN_MS], so a
+     * batch/playlist start cannot spam one toast per
+     * song. A widened scope (daily warned, now both —
+     * or the other budget newly warning) or a higher
+     * escalation level warns at once, cooldown or not.
+     * A clock reading before the last warning counts
+     * as inside the cooldown (backwards-clock safe,
+     * like LowStoragePolicy), never as a reason to
+     * warn again — escalation still breaks through.
+     */
+    fun shouldWarnBudget(
+        status: BudgetStatus,
+        lastWarnScope: BudgetScope?,
+        lastWarnLevel: Int,
+        lastWarnAtMs: Long,
+        nowMs: Long,
+        cooldownMs: Long = BUDGET_WARN_COOLDOWN_MS,
+    ): Boolean {
+        val level = budgetWarnLevel(status)
+        if (level == 0) return false
+        if (lastWarnScope == null || lastWarnAtMs <= 0L) {
+            return true
+        }
+        if (level > lastWarnLevel) return true
+        if (!budgetScopeCovered(status.scope, lastWarnScope)) {
+            return true
+        }
+        return nowMs - lastWarnAtMs >=
+            cooldownMs.coerceAtLeast(0L)
+    }
+
     /**
      * Whether progress bytes on this connection count toward the
      * budget: metered bytes always count; unmetered bytes count

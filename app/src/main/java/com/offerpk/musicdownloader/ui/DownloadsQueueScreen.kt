@@ -444,9 +444,22 @@ fun DownloadsQueueScreen(
     /**
      * One Repair Center variant: the history row is dropped by the
      * ORIGINAL owner+URL, then the same snapshot is retried with
-     * the variant URL — category and owner ride along unchanged.
+     * the variant URL — category, options and owner ride along
+     * unchanged (identity preserved). v4.49 Enh 2: when the exact
+     * variant pair is already active/queued the submit would be
+     * refused as already-queued, so the failed row stays exactly
+     * as it is and the feedback says why — the retry is never
+     * lost with its history. Otherwise submit once, as before.
      */
     fun retryVariant(job: DownloadQueue.Snapshot, variantUrl: String) {
+        if (DownloadQueueUx.variantRetryBusy(
+                jobs, job.owner, variantUrl,
+                job.category, job.options,
+            )
+        ) {
+            queueFeedback = "variantbusy:1"
+            return
+        }
         DownloadQueue.removeHistoryForRetry(listOf(job))
         onRetry(job.copy(url = variantUrl))
     }
@@ -488,6 +501,16 @@ fun DownloadsQueueScreen(
                                 stringResource(
                                     R.string
                                         .downloads_feedback_moved_front,
+                                )
+                            } else if (
+                                feedback.startsWith("variantbusy:")
+                            ) {
+                                // v4.49 Enh 2: variant pair
+                                // already busy; the failed
+                                // copy stayed, say so.
+                                stringResource(
+                                    R.string
+                                        .downloads_feedback_variant_busy,
                                 )
                             } else {
                                 stringResource(

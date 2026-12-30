@@ -1742,10 +1742,12 @@ object AiSongsPolicy {
      * daily run and Try More:
      * added_<n> / waiting_<n> / checking_<n> when uniform,
      * mixed_q<q>_w<w>_c<c> when mixed, already_queued
-     * when every try was already queued, no_candidates
-     * when nothing matched. A forced category appends
-     * _<CATEGORY>. "added" is claimed only for songs the
-     * queue actually accepted.
+     * when every try was already queued, queue_refused_<n>
+     * (v4.49 Enh 3) when the queue refused the tries it
+     * was handed, no_candidates only when nothing
+     * matched. A forced category appends _<CATEGORY>.
+     * "added" is claimed only for songs the queue
+     * actually accepted.
      */
     /** Search-failure backoff window (v3.75): 3 hours. */
     const val SEARCH_BACKOFF_MS = 30L * 60 * 1000
@@ -1764,6 +1766,10 @@ object AiSongsPolicy {
         } && !lastStatus.endsWith("_PODCAST") &&
         (lastStatus.startsWith("search_failed") ||
         lastStatus.startsWith("no_candidates") ||
+        // v4.49 Enh 3: the queue refused every try —
+        // rest the same way instead of re-spending
+        // search on every app open.
+        lastStatus.startsWith("queue_refused") ||
         lastStatus.startsWith("partial_") ||
         lastStatus.startsWith("already_queued")) &&
         lastAttemptAtMs > 0L &&
@@ -1908,12 +1914,24 @@ object AiSongsPolicy {
         already: Int,
         forcedCategory: ContentCategory?,
         searchFailed: Boolean = false,
+        // v4.49 Enh 3: tries the queue refused
+        // (NOT_ADDED — paused/full/not started).
+        notAdded: Int = 0,
     ): String {
         val suffix = forcedCategory?.let { "_${it.name}" }
             .orEmpty()
         val kinds = listOf(queued, waiting, checking)
             .count { it > 0 }
         return when {
+            // v4.49 Enh 3: candidates WERE found and
+            // the queue refused them — queue_refused
+            // with the exact count, never the
+            // no_candidates lie, and never dressed as
+            // already_queued when some tries were
+            // refused outright. With no refusals the
+            // old order stands exactly as before.
+            kinds == 0 && notAdded > 0 ->
+                "queue_refused_$notAdded$suffix"
             kinds == 0 && already > 0 ->
                 "already_queued$suffix"
             // Search failure is its own truth (v3.75),
@@ -3122,6 +3140,9 @@ object AiDailySongsManager {
             var waitingCount = 0
             var checkingCount = 0
             var alreadyCount = 0
+            // v4.49 Enh 3: queue-refused tries count
+            // toward the batch status truth.
+            var notAddedCount = 0
             // v4.29: per-category truth for the owed
             // shortfall — totals alone lose which
             // section is still owed its song.
@@ -3369,7 +3390,7 @@ object AiDailySongsManager {
                                     ?: 0) + 1
                         }
                         AiSongsPolicy.QueueTruth.NOT_ADDED ->
-                            Unit
+                            notAddedCount++
                     }
                     if (AiSongsPolicy.claimInBatch(truth)) {
                         batchClaimedIds += result.videoId
@@ -3408,6 +3429,7 @@ object AiDailySongsManager {
                 already = alreadyCount,
                 forcedCategory = forcedCategory,
                 searchFailed = searchFailed,
+                notAdded = notAddedCount,
             )
             // Zero-song batch is never "done" (v3.94):
             // search_failed / no_candidates / already_queued

@@ -138,13 +138,16 @@ class AutoBackupWorker(
             }
             // Read-back verify before SUCCESS/prune: a torn
             // SAF write must never replace good old backups.
+            // v4.49 Core 8: the read cap is a BYTE cap, so
+            // it is MAX_FILE_BYTES — MAX_JSON_CHARS as
+            // bytes refused a valid Urdu-heavy export
+            // (2 bytes/char) the manual read-back accepts.
             val written = context.contentResolver
                 .openInputStream(file.uri)?.use { input ->
                     com.offerpk.musicdownloader.data
                         .BoundedTextReader.read(
                             input,
-                            BackupImportPolicy.MAX_JSON_CHARS
-                                .toLong(),
+                            BackupImportPolicy.MAX_FILE_BYTES,
                         )
                 } ?: throw IllegalStateException(
                     "could not read back backup file",

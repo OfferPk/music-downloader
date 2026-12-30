@@ -161,6 +161,9 @@ class AsalGapsV448SliceCTest {
             artist = "Artist",
             categoryExtra = "SONGS",
             isPlaying = false,
+            // v4.49 Enh5: Resume needs the service's
+            // isResume boolean (paused past one second).
+            isResume = true,
             hasNext = false,
             hasPrevious = true,
             artworkUri = null,
@@ -170,7 +173,7 @@ class AsalGapsV448SliceCTest {
         assertEquals(
             WidgetCategory.SONGS, paused.category,
         )
-        // Live paused session: Resume, never plain Play.
+        // Live paused session past one second: Resume.
         assertEquals(
             WidgetPlayLabel.RESUME,
             NowPlayingWidgetPolicy.playLabel(paused),

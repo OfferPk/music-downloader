@@ -118,6 +118,14 @@ class PlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var player: ExoPlayer
     private var mediaLibrarySession: MediaLibrarySession? = null
+
+    // Notification / lock-screen tap destination
+    // (v4.49 Core 10): the session activity follows the
+    // live item — song to Now Playing, podcast to the
+    // Podcast tab, radio to the radio section — and is
+    // only re-sent when that destination changes.
+    private var lastSessionTapDestination:
+        PlaybackTapDestination? = null
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
 
@@ -876,27 +884,18 @@ class PlaybackService : MediaLibraryService() {
                 .setBitmapLoader(
                     CacheBitmapLoader(SimpleBitmapLoader()),
                 )
-                // Notification / lock-screen tap (v4.44)
-                // lands on Now Playing for this session,
-                // not the Download tab. Navigation only:
-                // the extra never starts or switches
-                // playback, and with no session there is
-                // no notification to tap at all.
+                // Notification / lock-screen tap (v4.44,
+                // routed v4.49 Core 10) lands on this
+                // session's own face, not the Download
+                // tab and never the "no song" dead-end.
+                // Starts at Now Playing; publishWidgetState
+                // re-points it as the live item changes.
+                // Navigation only: the extras never start
+                // or switch playback, and with no session
+                // there is no notification to tap at all.
                 .setSessionActivity(
-                    PendingIntent.getActivity(
-                        this,
-                        SESSION_ACTIVITY_REQUEST_CODE,
-                        Intent(this, MainActivity::class.java)
-                            .apply {
-                                flags =
-                                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                                        Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                putExtra(
-                                    EXTRA_OPEN_NOW_PLAYING, true,
-                                )
-                            },
-                        PendingIntent.FLAG_UPDATE_CURRENT or
-                            PendingIntent.FLAG_IMMUTABLE,
+                    sessionActivityPendingIntent(
+                        PlaybackTapDestination.NOW_PLAYING,
                     ),
                 )
                 .build()
@@ -2943,6 +2942,36 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /**
+     * Session-activity PendingIntent for one tap
+     * destination (v4.49 Core 10). Distinct request
+     * codes per destination, because PendingIntent
+     * identity ignores extras.
+     */
+    private fun sessionActivityPendingIntent(
+        destination: PlaybackTapDestination,
+    ): PendingIntent {
+        lastSessionTapDestination = destination
+        return PendingIntent.getActivity(
+            this,
+            SESSION_ACTIVITY_REQUEST_CODE +
+                destination.ordinal,
+            Intent(this, MainActivity::class.java)
+                .apply {
+                    flags =
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(EXTRA_OPEN_NOW_PLAYING, true)
+                    putExtra(
+                        EXTRA_PLAYBACK_TAP_DESTINATION,
+                        destination.extraValue,
+                    )
+                },
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun publishWidgetState() {
         if (!::player.isInitialized) {
             NowPlayingWidgetBridge.publish(this, null)
@@ -2950,6 +2979,25 @@ class PlaybackService : MediaLibraryService() {
         }
         val item = player.currentMediaItem
         val metadata = item?.mediaMetadata
+        // Notification tap follows the live item
+        // (v4.49 Core 10), re-sent only on a real
+        // destination change — position and other
+        // invisible events never churn the session.
+        val tapDestination = PlaybackTapRoutingPolicy
+            .destinationForMediaId(item?.mediaId)
+        val session = mediaLibrarySession
+        if (session != null &&
+            tapDestination != lastSessionTapDestination
+        ) {
+            session.setSessionActivity(
+                sessionActivityPendingIntent(tapDestination),
+            )
+        }
+        // Play intent, not sounding state (v4.45):
+        // buffering shows Pause and taps to pause.
+        val showsPause = PlayIntentPolicy.showsPause(
+            player.playWhenReady, player.playbackState,
+        )
         NowPlayingWidgetBridge.publish(
             this,
             NowPlayingWidgetPolicy.stateFor(
@@ -2961,11 +3009,13 @@ class PlaybackService : MediaLibraryService() {
                     ?: currentCategory?.name,
                 podcastCategoryExtra = metadata?.extras
                     ?.getString(EXTRA_PODCAST_CATEGORY),
-                // Play intent, not sounding state (v4.45):
-                // buffering shows Pause and taps to pause.
-                isPlaying = PlayIntentPolicy.showsPause(
-                    player.playWhenReady, player.playbackState,
-                ),
+                isPlaying = showsPause,
+                // Resume boolean only (v4.49 Enh5): the
+                // position itself never reaches the
+                // widget, so ticks cannot churn it.
+                isResume = !showsPause &&
+                    player.currentPosition >=
+                    PLAYBACK_RESUME_MIN_POSITION_MS,
                 isBuffering = PlayIntentPolicy.isBuffering(
                     player.playbackState,
                 ),
@@ -2997,6 +3047,9 @@ class PlaybackService : MediaLibraryService() {
     private fun handleWidgetAction(action: WidgetAction) {
         if (!::player.isInitialized) return
         val item = player.currentMediaItem
+        val showsPause = PlayIntentPolicy.showsPause(
+            player.playWhenReady, player.playbackState,
+        )
         val state = NowPlayingWidgetPolicy.stateFor(
             mediaId = item?.mediaId,
             title = item?.mediaMetadata?.title?.toString(),
@@ -3007,9 +3060,11 @@ class PlaybackService : MediaLibraryService() {
                 ?.extras?.getString(EXTRA_PODCAST_CATEGORY),
             // Same intent truth for the tap (v4.45): a
             // buffering track pauses, it does not "play".
-            isPlaying = PlayIntentPolicy.showsPause(
-                player.playWhenReady, player.playbackState,
-            ),
+            isPlaying = showsPause,
+            // Same Resume boolean as the published
+            // face (v4.49 Enh5).
+            isResume = !showsPause && player.currentPosition >=
+                PLAYBACK_RESUME_MIN_POSITION_MS,
             isBuffering = PlayIntentPolicy.isBuffering(
                 player.playbackState,
             ),
@@ -4053,6 +4108,12 @@ class PlaybackService : MediaLibraryService() {
                     )
                 }
                 savePlaybackSession()
+                // A paused seek can cross the Resume
+                // threshold either way (v4.49 Enh5);
+                // shouldUpdate drops the publish when
+                // the boolean did not flip, so seeks
+                // never churn the launcher.
+                publishWidgetState()
             }
         }
 

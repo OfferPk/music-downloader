@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.download
 
+import com.offerpk.musicdownloader.data.ContentCategoryClassifier
+import com.offerpk.musicdownloader.data.RomanUrduAliases
 import java.util.Locale
 import kotlin.math.exp
 import kotlin.math.floor
@@ -593,29 +595,83 @@ object PodcastCategoryInterest {
  * strict majority, suggests nothing (null) rather
  * than guessing. This only suggests; applying it
  * must still never overwrite MANUAL/GEMINI.
+ *
+ * Evidence bar (v4.49 Core 6): at least
+ * [MIN_VOTES] categorized show-mates must vote, so
+ * one LOCAL keyword guess can never colour a whole
+ * show. Votes are weighted — MANUAL/GEMINI are
+ * heavy ([HEAVY_VOTE_WEIGHT]), LOCAL/NONE light
+ * ([LIGHT_VOTE_WEIGHT]) — and the winner needs a
+ * strict majority of the total weight, which is
+ * also the margin: it must outweigh every other
+ * category combined, not merely edge out the
+ * runner-up. The show key is folded (case,
+ * punctuation, Urdu/Arabic letter variants and
+ * airaab), so "Fiber Adda!", "fiber-adda" and the
+ * same show typed on an Arabic keyboard are one
+ * show, while a genuinely different show is not.
  */
 object PodcastCategoryInherit {
+
+    /** Categorized show-mates needed before suggesting. */
+    const val MIN_VOTES = 3
+
+    /** MANUAL/GEMINI vote weight: a judged category. */
+    const val HEAVY_VOTE_WEIGHT = 2
+
+    /** LOCAL/NONE vote weight: a keyword guess. */
+    const val LIGHT_VOTE_WEIGHT = 1
+
+    /**
+     * Folded show identity: shared script fold
+     * (Arabic ي/ك variants, airaab, tatweel),
+     * lowercase, punctuation to spaces, whitespace
+     * collapsed. Matching only — the stored show
+     * name is never rewritten.
+     */
+    fun showKey(show: String): String =
+        ContentCategoryClassifier.foldScript(show)
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{M}\\p{N}]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    /** One episode's vote weight by category source. */
+    fun voteWeight(source: PodcastCategorySource): Int =
+        when (source) {
+            PodcastCategorySource.MANUAL,
+            PodcastCategorySource.GEMINI,
+            -> HEAVY_VOTE_WEIGHT
+            PodcastCategorySource.LOCAL,
+            PodcastCategorySource.NONE,
+            -> LIGHT_VOTE_WEIGHT
+        }
 
     fun suggestedCategory(
         episodes: List<PodcastEpisode>,
         show: String,
         excludeEpisodeId: String? = null,
     ): PodcastCategory? {
-        val wanted = show.trim().lowercase(Locale.ROOT)
+        val wanted = showKey(show)
         if (wanted.isEmpty()) return null
         val votes = episodes.filter { episode ->
             episode.id != excludeEpisodeId &&
                 episode.category != null &&
-                episode.show.trim()
-                    .lowercase(Locale.ROOT) == wanted
+                showKey(episode.show) == wanted
         }
-        if (votes.isEmpty()) return null
-        val counts = votes.groupingBy { it.category }
-            .eachCount()
-        val best = counts.entries.maxByOrNull { it.value }
+        if (votes.size < MIN_VOTES) return null
+        val weights = mutableMapOf<PodcastCategory, Int>()
+        for (vote in votes) {
+            val category = vote.category ?: continue
+            weights[category] = (weights[category] ?: 0) +
+                voteWeight(vote.categorySource)
+        }
+        val totalWeight = weights.values.sum()
+        val best = weights.entries.maxByOrNull { it.value }
             ?: return null
-        // Strict majority only; a tie can never be one.
-        return if (best.value * 2 > votes.size) {
+        // Strict weighted majority only; a tie or a
+        // mere plurality can never be one.
+        return if (best.value * 2 > totalWeight) {
             best.key
         } else {
             null
@@ -654,6 +710,21 @@ object PodcastCategoryPlanner {
             episode.title, episode.show,
         )
 
+    /**
+     * Not classified yet and nothing to classify
+     * from (v4.49 Core 5): a pasted link whose title
+     * and show have not resolved. Such a row is
+     * unclassified, not OTHERS — counting it in the
+     * Others chip would claim a judgement nobody
+     * made. It stays in the All list, and a stored
+     * category (the user's own MANUAL pick above
+     * all) still counts exactly as stored.
+     */
+    fun isBlankUnclassified(
+        episode: PodcastEpisode,
+    ): Boolean = episode.category == null &&
+        episode.title.isBlank() && episode.show.isBlank()
+
     /** Count per category (all six keys) for the chips. */
     fun counts(
         episodes: List<PodcastEpisode>,
@@ -661,6 +732,7 @@ object PodcastCategoryPlanner {
         val result = PodcastCategory.entries
             .associateWith { 0 }.toMutableMap()
         for (episode in episodes) {
+            if (isBlankUnclassified(episode)) continue
             val category = displayCategory(episode)
             result[category] = (result[category] ?: 0) + 1
         }
@@ -668,28 +740,100 @@ object PodcastCategoryPlanner {
     }
 
     /**
+     * Folded search form (v4.49 Core 5), the same
+     * shared fold library/radio search use, reached
+     * through the data package so no ui import cycle
+     * appears: Urdu harakaat/airaab dropped, Arabic
+     * ي/ك/ه variants folded to Urdu ی/ک/ہ, Latin
+     * diacritics dropped, Urdu/Arabic digits folded
+     * to Latin, lowercase, punctuation to spaces.
+     * Matching only — stored text is never rewritten.
+     */
+    fun searchFold(text: String): String {
+        val folded = ContentCategoryClassifier
+            .foldScript(text)
+        val out = StringBuilder(folded.length)
+        for (ch in folded) {
+            when {
+                ch.code in 0x0300..0x036F -> Unit
+                ch.code in 0x0660..0x0669 ->
+                    out.append('0' + (ch.code - 0x0660))
+                ch.code in 0x06F0..0x06F9 ->
+                    out.append('0' + (ch.code - 0x06F0))
+                ch.isLetterOrDigit() ->
+                    out.append(ch.lowercaseChar())
+                ch.category ==
+                    CharCategory.NON_SPACING_MARK ||
+                    ch.category ==
+                    CharCategory.COMBINING_SPACING_MARK ->
+                    out.append(ch)
+                else -> out.append(' ')
+            }
+        }
+        return out.toString()
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    /**
+     * Episode search match (v4.49 Core 5): every
+     * folded query word must match a folded title or
+     * show word, in any order across the two fields.
+     * Roman-Urdu alias words match by word prefix in
+     * either script ("dil" finds دل, "دل" finds
+     * Dilbar, never Adil), exactly like library/radio
+     * search; ordinary words keep substring matching.
+     * A blank or punctuation-only query matches all.
+     */
+    fun matchesSearch(
+        episode: PodcastEpisode,
+        query: String,
+    ): Boolean {
+        val queryTokens = searchFold(query)
+            .split(' ').filter { it.isNotEmpty() }
+        if (queryTokens.isEmpty()) return true
+        val words = searchFold(
+            "${episode.title} ${episode.show}",
+        ).split(' ').filter { it.isNotEmpty() }
+        if (words.isEmpty()) return false
+        return queryTokens.all { token ->
+            val forms = RomanUrduAliases.expandToken(token)
+            if (RomanUrduAliases.isAliasToken(token)) {
+                words.any { word ->
+                    forms.any { word.startsWith(it) }
+                }
+            } else {
+                words.any { word ->
+                    forms.any { it in word }
+                }
+            }
+        }
+    }
+
+    /**
      * Chip + existing filter + search, all combined.
      * [category] null means the All chip. Order is the
      * list's own order — filtering never re-sorts; the
      * caller ranks only the unfiltered All view.
+     * A blank unclassified episode (Core 5) is in
+     * All but under no category chip, Others
+     * included; search folds as [matchesSearch].
      */
     fun filter(
         episodes: List<PodcastEpisode>,
         category: PodcastCategory?,
         episodeFilter: PodcastEpisodeFilter,
         query: String,
-    ): List<PodcastEpisode> {
-        val needle = query.trim().lowercase()
-        return PodcastEpisodeFilterPlanner
+    ): List<PodcastEpisode> =
+        PodcastEpisodeFilterPlanner
             .filter(episodes, episodeFilter)
             .filter { episode ->
                 (category == null ||
-                    displayCategory(episode) == category) &&
-                    (needle.isEmpty() ||
-                        needle in episode.title.lowercase() ||
-                        needle in episode.show.lowercase())
+                    (!isBlankUnclassified(episode) &&
+                        displayCategory(episode) ==
+                        category)) &&
+                    matchesSearch(episode, query)
             }
-    }
 
     /**
      * All-list ranking by interest (v4.46 Core 10):
