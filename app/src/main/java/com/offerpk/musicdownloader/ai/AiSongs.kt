@@ -12,6 +12,8 @@ import androidx.work.WorkerParameters
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
+import com.offerpk.musicdownloader.data.ListeningDailyRecord
+import com.offerpk.musicdownloader.data.ListeningLedgerStore
 import com.offerpk.musicdownloader.data.RomanUrduAliases
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.download.AiJobOrigin
@@ -49,6 +51,17 @@ import org.json.JSONObject
  */
 
 enum class AiSongStatus { QUEUED, DOWNLOADED, REMOVED, FAILED }
+
+/**
+ * Which duty one batch run serves (v4.55 slice B).
+ * WEEKLY is its own path end to end — its own origin,
+ * owed allocation, week marker, status and backoff —
+ * so a weekly batch can never eat the daily 2-hour
+ * clock, daily owed top-up, allocation epoch or daily
+ * search backoff, and the daily batch never eats the
+ * weekly duty. MORE is the manual Try More extra.
+ */
+enum class AiBatchKind { DAILY, WEEKLY, MORE }
 
 data class AiSongEntry(
     val videoId: String,
@@ -92,6 +105,7 @@ data class AiSongEntry(
 ) {
     companion object {
         const val ORIGIN_DAILY = "daily"
+        const val ORIGIN_WEEKLY = "weekly"
         const val ORIGIN_MORE = "more"
         const val ORIGIN_REVIEW = "review"
         const val ORIGIN_INDEX = "index"
@@ -259,6 +273,9 @@ object AiSongsPolicy {
     const val BATCH_SIZE = 5
     const val DAILY_LIMIT = BATCH_SIZE
 
+    /** Weekly most-listened-like batch (v4.55 slice B). */
+    const val WEEKLY_SIZE = 10
+
     /**
      * One verdict per (videoId, category) (v4.29): the
      * shared dedupe for profiles AND record rows. Latest
@@ -292,8 +309,27 @@ object AiSongsPolicy {
      */
     fun sanitizeOwedAllocation(
         allocation: Map<ContentCategory, Int>,
+    ): Map<ContentCategory, Int> =
+        sanitizeAllocation(allocation, BATCH_SIZE)
+
+    /**
+     * Weekly owed top-up sanitize (v4.55 slice B):
+     * same shape as the daily owed duty but capped at
+     * one weekly batch of [WEEKLY_SIZE] — a stored or
+     * corrupt weekly allocation can never grow past
+     * ten, and it is sanitized separately so the daily
+     * cap of five never trims a real weekly duty.
+     */
+    fun sanitizeWeeklyOwedAllocation(
+        allocation: Map<ContentCategory, Int>,
+    ): Map<ContentCategory, Int> =
+        sanitizeAllocation(allocation, WEEKLY_SIZE)
+
+    private fun sanitizeAllocation(
+        allocation: Map<ContentCategory, Int>,
+        cap: Int,
     ): Map<ContentCategory, Int> {
-        var left = BATCH_SIZE
+        var left = cap
         val out = LinkedHashMap<ContentCategory, Int>()
         for (category in ContentCategory.entries) {
             val count = allocation[category] ?: continue
@@ -316,6 +352,19 @@ object AiSongsPolicy {
                 (alreadyByCategory[category] ?: 0)
         },
     )
+
+    /** Exact weekly category shortfall (cap ten). */
+    fun weeklyOwedShortfall(
+        allocation: Map<ContentCategory, Int>,
+        filledByCategory: Map<ContentCategory, Int>,
+        alreadyByCategory: Map<ContentCategory, Int>,
+    ): Map<ContentCategory, Int> =
+        sanitizeWeeklyOwedAllocation(
+            allocation.mapValues { (category, count) ->
+                count - (filledByCategory[category] ?: 0) -
+                    (alreadyByCategory[category] ?: 0)
+            },
+        )
 
     /**
      * Which allocation a daily batch runs (v4.29): an app
@@ -348,6 +397,265 @@ object AiSongsPolicy {
             )
         }
     }
+
+    // ---- Weekly most-listened-like batch (v4.55 B) ----
+
+    /**
+     * Monday epochDay of the week holding
+     * [todayEpochDay] (epochDay 0 was a Thursday).
+     * The weekly duty is keyed by this marker only.
+     */
+    fun weekStartEpochDay(todayEpochDay: Long): Long =
+        todayEpochDay - Math.floorMod(todayEpochDay + 3L, 7L)
+
+    /**
+     * Real listening evidence in the last seven days
+     * (today and the six days before it) from the
+     * phone-only listening ledger. Future-dated rows
+     * and empty rows are not history; lifetime
+     * playCount is never read here, so a first run
+     * with no ledger week honestly waits instead of
+     * dressing lifetime plays up as a weekly taste.
+     */
+    fun weeklyHistoryPresent(
+        records: List<ListeningDailyRecord>,
+        todayEpochDay: Long,
+    ): Boolean = records.any { record ->
+        record.epochDay in (todayEpochDay - 6L)..todayEpochDay &&
+            (record.listenedMs > 0L || record.plays > 0)
+    }
+
+    /**
+     * Split the weekly ten across categories by real
+     * last-seven-days listening share (listened time,
+     * each play worth one minute of evidence), largest
+     * remainder, deterministic on ties. A category
+     * with zero listening that week gets exactly
+     * zero — unlike the daily allocation there is NO
+     * Songs-only fallback and no taste is invented:
+     * no history at all allocates nothing.
+     */
+    fun weeklyAllocation(
+        records: List<ListeningDailyRecord>,
+        todayEpochDay: Long,
+        total: Int = WEEKLY_SIZE,
+    ): Map<ContentCategory, Int> {
+        val safeTotal = total.coerceIn(0, WEEKLY_SIZE)
+        if (safeTotal == 0) return emptyMap()
+        val scores = LinkedHashMap<ContentCategory, Double>()
+        records.forEach { record ->
+            if (record.epochDay !in
+                (todayEpochDay - 6L)..todayEpochDay
+            ) {
+                return@forEach
+            }
+            val score = record.listenedMs.coerceAtLeast(0L)
+                .toDouble() +
+                record.plays.coerceAtLeast(0) * 60_000.0
+            if (score > 0.0 && score.isFinite()) {
+                scores[record.category] =
+                    (scores[record.category] ?: 0.0) + score
+            }
+        }
+        val active = scores.entries.filter {
+            it.value.isFinite() && it.value > 0.0
+        }
+        if (active.isEmpty()) return emptyMap()
+        val sum = active.sumOf { it.value }
+        if (!sum.isFinite() || sum <= 0.0) return emptyMap()
+        val exact = active.map {
+            it.key to safeTotal * (it.value / sum)
+        }
+        val result = exact.associate {
+            it.first to it.second.toInt()
+        }.toMutableMap()
+        var left = safeTotal - result.values.sum()
+        exact.sortedWith(
+            compareByDescending<Pair<ContentCategory, Double>> {
+                it.second - it.second.toInt()
+            }.thenBy { it.first.ordinal },
+        ).forEach { (category, _) ->
+            if (left > 0) {
+                result[category] =
+                    (result[category] ?: 0) + 1
+                left--
+            }
+        }
+        return ContentCategory.entries.mapNotNull { category ->
+            val count = result[category] ?: 0
+            if (count > 0) category to count else null
+        }.toMap()
+    }
+
+    /**
+     * Per-song taste boost from the same last seven
+     * ledger days, keyed by exact (videoId, category)
+     * so listening in one section can never boost
+     * another section's profile. Bounded, positive
+     * only, phone-only: the boost feeds [profiles]
+     * locally and never leaves the phone. The full
+     * library still goes into [profiles] unchanged,
+     * so deleted-song detection is untouched.
+     */
+    fun weeklyBoostBySong(
+        records: List<ListeningDailyRecord>,
+        todayEpochDay: Long,
+    ): Map<Pair<String, ContentCategory>, Double> {
+        val raw = mutableMapOf<Pair<String, ContentCategory>, Double>()
+        records.forEach { record ->
+            if (record.epochDay !in
+                (todayEpochDay - 6L)..todayEpochDay ||
+                record.videoId.isBlank()
+            ) {
+                return@forEach
+            }
+            val boost = record.listenedMs.coerceAtLeast(0L) /
+                60_000.0 / 5.0 +
+                record.plays.coerceAtLeast(0).toDouble()
+            if (boost > 0.0 && boost.isFinite()) {
+                val key = record.videoId to record.category
+                raw[key] = (raw[key] ?: 0.0) + boost
+            }
+        }
+        return raw.mapValues { (_, boost) ->
+            boost.coerceIn(0.0, MAX_WEEKLY_BOOST)
+        }.filterValues { it > 0.0 }
+    }
+
+    /** One song's weekly boost ceiling (v4.55 B). */
+    const val MAX_WEEKLY_BOOST = 24.0
+
+    /** Weekly duty truth for one trigger (v4.55 B). */
+    data class WeeklyDecision(
+        val due: Boolean,
+        /** Exact allocation to run when [due]. */
+        val allocation: Map<ContentCategory, Int>,
+        /** Monday epochDay of the current week. */
+        val weekStart: Long,
+        /** No real last-7-days history: wait, never guess. */
+        val waitingHistory: Boolean,
+        /** True when [allocation] is a partial top-up. */
+        val topUp: Boolean,
+    )
+
+    /**
+     * One weekly duty per calendar week, never a
+     * catch-up stack: three weeks away still earns
+     * exactly one fresh ten, allocated from the last
+     * seven days. A partial batch tops up its exact
+     * owed categories inside the same week; when the
+     * week rolls over, last week's owed duty expires
+     * and is replaced by the fresh ten. First run
+     * (no week marker) is due only with real ledger
+     * history in the last seven days, else
+     * waiting_history. A future week marker (clock
+     * moved back) is not due and invents nothing.
+     */
+    fun weeklyDecision(
+        lastWeeklyWeekStart: Long,
+        weeklyOwedAllocation: Map<ContentCategory, Int>,
+        records: List<ListeningDailyRecord>,
+        todayEpochDay: Long,
+    ): WeeklyDecision {
+        val weekStart = weekStartEpochDay(todayEpochDay)
+        if (lastWeeklyWeekStart > weekStart) {
+            return WeeklyDecision(
+                due = false, allocation = emptyMap(),
+                weekStart = weekStart,
+                waitingHistory = false, topUp = false,
+            )
+        }
+        if (lastWeeklyWeekStart == weekStart &&
+            lastWeeklyWeekStart > 0L
+        ) {
+            val owed = sanitizeWeeklyOwedAllocation(
+                weeklyOwedAllocation,
+            )
+            return WeeklyDecision(
+                due = owed.isNotEmpty(),
+                allocation = owed,
+                weekStart = weekStart,
+                waitingHistory = false,
+                topUp = owed.isNotEmpty(),
+            )
+        }
+        val allocation = weeklyAllocation(
+            records, todayEpochDay,
+        )
+        return WeeklyDecision(
+            due = allocation.isNotEmpty(),
+            allocation = allocation,
+            weekStart = weekStart,
+            waitingHistory = allocation.isEmpty(),
+            topUp = false,
+        )
+    }
+
+    /**
+     * Weekly search-failure rest (v4.55 B): the weekly
+     * path keeps its own status + attempt time, so a
+     * weekly failure never starts the daily backoff
+     * and a daily failure never rests the weekly duty.
+     * waiting_wifi / waiting_history / waiting_budget
+     * never rest — the moment the gate clears, the
+     * next trigger may run.
+     */
+    fun weeklyBackoffActive(
+        weeklyStatus: String,
+        weeklyAttemptAtMs: Long,
+        nowMs: Long,
+    ): Boolean = (weeklyStatus.startsWith("search_failed") ||
+        weeklyStatus.startsWith("no_candidates") ||
+        weeklyStatus.startsWith("queue_refused") ||
+        weeklyStatus.startsWith("partial_") ||
+        weeklyStatus.startsWith("already_queued")) &&
+        weeklyAttemptAtMs > 0L &&
+        nowMs - weeklyAttemptAtMs in 0 until SEARCH_BACKOFF_MS
+
+    /**
+     * Truthful weekly status (v4.55 B): waiting_wifi /
+     * waiting_budget are reported as themselves and
+     * never dressed as added; a partial batch keeps
+     * the partial_<landed>_of_<remaining> grammar so
+     * the owed top-up stays exact. "added" is claimed
+     * only for songs the queue actually accepted,
+     * through the shared [batchStatus] grammar.
+     */
+    fun weeklyBatchStatus(
+        queued: Int,
+        waitingWifi: Int,
+        waitingBudget: Int,
+        waitingOther: Int,
+        checking: Int,
+        already: Int,
+        notAdded: Int,
+        searchFailed: Boolean,
+        remaining: Int,
+    ): String {
+        val waiting = waitingWifi + waitingBudget + waitingOther
+        val landed = queued + waiting + checking
+        val complete = batchComplete(landed, already, remaining)
+        return when {
+            !complete && landed > 0 ->
+                "partial_${landed}_of_$remaining"
+            landed > 0 && queued == 0 && checking == 0 &&
+                waitingBudget > 0 && waitingWifi == 0 &&
+                waitingOther == 0 -> "waiting_budget"
+            landed > 0 && queued == 0 && checking == 0 &&
+                waitingWifi > 0 && waitingBudget == 0 &&
+                waitingOther == 0 -> "waiting_wifi"
+            else -> batchStatus(
+                queued = queued,
+                waiting = waiting,
+                checking = checking,
+                already = already,
+                forcedCategory = null,
+                searchFailed = searchFailed,
+                notAdded = notAdded,
+            )
+        }
+    }
+
     /** New batch every 2 hours (Chief: har 2-3 ghantay). */
     const val BATCH_INTERVAL_MS = 2L * 60 * 60 * 1000
     const val MAX_ATTEMPTS = 3
@@ -589,11 +897,30 @@ object AiSongsPolicy {
             baseline.learningGeneration
         ) {
             return current.copy(
-                lastStatus = batch.lastStatus,
+                // Adopt only a status the batch itself
+                // changed (v4.55 B): a weekly batch
+                // preserves the daily lastStatus, so
+                // adopting its snapshot after a reset
+                // would rewind a fresher daily status.
+                lastStatus = if (
+                    batch.lastStatus != baseline.lastStatus
+                ) {
+                    batch.lastStatus
+                } else {
+                    current.lastStatus
+                },
                 lastAttemptAtMs = maxOf(
                     current.lastAttemptAtMs,
                     batch.lastAttemptAtMs,
                 ),
+                // Weekly fields are NOT adopted at
+                // all (v4.55 B): a reset clears the
+                // whole weekly duty — status, attempt,
+                // owed allocation and week marker —
+                // and a batch started before it must
+                // never resurrect any of it.
+                weeklyStatus = current.weeklyStatus,
+                weeklyAttemptAtMs = current.weeklyAttemptAtMs,
             )
         }
         fun key(e: AiSongEntry) = e.videoId to e.category
@@ -642,8 +969,46 @@ object AiSongsPolicy {
                     baseline.owedAllocation,
                 ) || current.owedTopUpCount !=
                     baseline.owedTopUpCount)
+        // v4.55 B: the same protection for the weekly
+        // duty — a daily/Try More batch that never
+        // touched the weekly fields must not rewind a
+        // weekly finish that landed under it, and a
+        // weekly batch must not rewind the daily owed
+        // duty above. Each duty only ever moves on
+        // its own path.
+        fun weeklyFields(state: AiSongsStore.State) = listOf(
+            state.lastWeeklyWeekStart,
+            AiSongsPolicy.sanitizeWeeklyOwedAllocation(
+                state.weeklyOwedAllocation,
+            ),
+            state.weeklyStatus,
+            state.weeklyAttemptAtMs,
+        )
+        val weeklyChangedUnderBatch =
+            weeklyFields(batch) == weeklyFields(baseline) &&
+                weeklyFields(current) != weeklyFields(baseline)
         return batch.copy(
             entries = merged.values.toList(),
+            lastWeeklyWeekStart = if (weeklyChangedUnderBatch) {
+                current.lastWeeklyWeekStart
+            } else {
+                batch.lastWeeklyWeekStart
+            },
+            weeklyOwedAllocation = if (weeklyChangedUnderBatch) {
+                current.weeklyOwedAllocation
+            } else {
+                batch.weeklyOwedAllocation
+            },
+            weeklyStatus = if (weeklyChangedUnderBatch) {
+                current.weeklyStatus
+            } else {
+                batch.weeklyStatus
+            },
+            weeklyAttemptAtMs = if (weeklyChangedUnderBatch) {
+                current.weeklyAttemptAtMs
+            } else {
+                batch.weeklyAttemptAtMs
+            },
             owedAllocation = if (owedChangedUnderBatch) {
                 current.owedAllocation
             } else {
@@ -692,6 +1057,17 @@ object AiSongsPolicy {
         records: List<AiRecordEvent> = emptyList(),
         playlistNamesBySongId: Map<Long, List<String>> = emptyMap(),
         nowMs: Long = System.currentTimeMillis(),
+        /**
+         * Weekly most-listened boost (v4.55 B), exact
+         * (videoId, category) keys from
+         * [weeklyBoostBySong]. Optional: daily and Try
+         * More pass nothing and taste is byte-identical
+         * to before. The full library input is never
+         * narrowed for the weekly batch, so deleted
+         * detection below sees exactly what it saw.
+         */
+        weeklyBoost: Map<Pair<String, ContentCategory>, Double> =
+            emptyMap(),
     ): List<AiCategoryProfile> {
         // v4.11: duplicate (videoId, category) entry rows
         // (old merge / corrupt recovery) must not count one
@@ -791,7 +1167,16 @@ object AiSongsPolicy {
                     }
                 val entry = entryByKey[song.videoId to category]
                 var weight = songWeight(song) +
-                    AiRecordPolicy.signalWeight(record)
+                    AiRecordPolicy.signalWeight(record) +
+                    // v4.55 B: this week's real listening
+                    // speaks louder in the weekly batch.
+                    // Exact category key only, bounded,
+                    // and the un-kept/user-removed cap
+                    // below still clamps it to zero — a
+                    // removed song's boost never teaches
+                    // positive taste back.
+                    (weeklyBoost[song.videoId to category]
+                        ?: 0.0).coerceIn(0.0, MAX_WEEKLY_BOOST)
                 // Playlist membership is the user's own curation:
                 // the strongest mood evidence there is.
                 val playlists = playlistNamesBySongId[song.id]
@@ -1636,11 +2021,21 @@ object AiSongsPolicy {
         entries: List<AiSongEntry>,
         today: String,
         forcedCategory: ContentCategory?,
+        /**
+         * Exact-origin retry scope (v4.55 B): a weekly
+         * run retries only its own weekly picks, never
+         * the daily batch's queued songs as a side
+         * effect. Null keeps the daily behaviour of
+         * retrying every origin.
+         */
+        originFilter: String? = null,
     ): List<AiSongEntry> = entries.filter { entry ->
         val day = productionDay(entry.day)
         entry.status == AiSongStatus.QUEUED &&
             entry.attempts < MAX_ATTEMPTS &&
             day != null && day < today &&
+            (originFilter == null ||
+                entry.origin == originFilter) &&
             (forcedCategory == null ||
                 (entry.category == forcedCategory &&
                     entry.origin == AiSongEntry.ORIGIN_MORE))
@@ -2247,6 +2642,23 @@ class AiSongsStore(private val context: Context) {
         val allocationEpoch: Long = 0L,
         /** Learning-reset generation (v4.27). */
         val learningGeneration: Long = 0L,
+        /**
+         * v4.55 B weekly duty, phone-only like the
+         * rest of this store (noBackupFilesDir, never
+         * in backup, never sent to Gemini): Monday
+         * epochDay of the week whose weekly batch last
+         * landed (complete or partial), the exact
+         * category top-up still owed inside that week
+         * (cap ten, sanitized separately), the weekly
+         * run's own truthful status, and its own
+         * attempt time for its own backoff. Reset
+         * clears all four with the rest of the state.
+         */
+        val lastWeeklyWeekStart: Long = 0L,
+        val weeklyOwedAllocation: Map<ContentCategory, Int> =
+            emptyMap(),
+        val weeklyStatus: String = "",
+        val weeklyAttemptAtMs: Long = 0L,
     )
 
     fun load(): State = loadChecked() ?: State()
@@ -2321,6 +2733,34 @@ class AiSongsStore(private val context: Context) {
                 learningGeneration = root.optLong(
                     "learningGeneration",
                 ).coerceAtLeast(0L),
+                // Old state has no weekly fields: the
+                // duty simply has not run yet, and the
+                // first weekly decision reads real
+                // ledger history or waits honestly.
+                lastWeeklyWeekStart = root.optLong(
+                    "lastWeeklyWeekStart",
+                ).coerceAtLeast(0L),
+                weeklyOwedAllocation = AiSongsPolicy
+                    .sanitizeWeeklyOwedAllocation(
+                        root.optJSONObject(
+                            "weeklyOwedAllocation",
+                        )?.let { obj ->
+                            ContentCategory.entries
+                                .mapNotNull { category ->
+                                    if (obj.has(category.name)) {
+                                        category to obj.optInt(
+                                            category.name,
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                }.toMap()
+                        } ?: emptyMap(),
+                    ),
+                weeklyStatus = root.optString("weeklyStatus"),
+                weeklyAttemptAtMs = root.optLong(
+                    "weeklyAttemptAtMs",
+                ).coerceAtLeast(0L),
             )
         }.getOrNull()
     }
@@ -2382,6 +2822,26 @@ class AiSongsStore(private val context: Context) {
                 .put(
                     "learningGeneration",
                     state.learningGeneration.coerceAtLeast(0L),
+                )
+                .put(
+                    "lastWeeklyWeekStart",
+                    state.lastWeeklyWeekStart.coerceAtLeast(0L),
+                )
+                .put(
+                    "weeklyOwedAllocation",
+                    JSONObject().apply {
+                        AiSongsPolicy
+                            .sanitizeWeeklyOwedAllocation(
+                                state.weeklyOwedAllocation,
+                            ).forEach { (category, count) ->
+                                put(category.name, count)
+                            }
+                    },
+                )
+                .put("weeklyStatus", state.weeklyStatus)
+                .put(
+                    "weeklyAttemptAtMs",
+                    state.weeklyAttemptAtMs.coerceAtLeast(0L),
                 )
         AiVault.writeResult(
             file, root.toString(), ::isValidSchema,
@@ -2669,6 +3129,7 @@ class AiSongsStore(private val context: Context) {
                     "lastAttemptAtMs", "lastBatchAtMs",
                     "lastVersionCode", "owedTopUpCount",
                     "allocationEpoch", "learningGeneration",
+                    "lastWeeklyWeekStart", "weeklyAttemptAtMs",
                 ).any {
                     root.has(it) && !root.isNull(it) &&
                         root.opt(it) !is Number
@@ -2676,22 +3137,26 @@ class AiSongsStore(private val context: Context) {
             ) {
                 return false
             }
-            if (root.has("owedAllocation") &&
-                !root.isNull("owedAllocation")
-            ) {
-                val obj = root.optJSONObject("owedAllocation")
-                    ?: return false
-                val keys = obj.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    if (ContentCategory.parseStrict(key) ==
-                        null || obj.opt(key) !is Number
-                    ) {
-                        return false
+            for (field in listOf(
+                "owedAllocation", "weeklyOwedAllocation",
+            )) {
+                if (root.has(field) && !root.isNull(field)) {
+                    val obj = root.optJSONObject(field)
+                        ?: return false
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        if (ContentCategory.parseStrict(key) ==
+                            null || obj.opt(key) !is Number
+                        ) {
+                            return false
+                        }
                     }
                 }
             }
-            return listOf("lastRunDay", "lastStatus").all {
+            return listOf(
+                "lastRunDay", "lastStatus", "weeklyStatus",
+            ).all {
                 !root.has(it) || root.isNull(it) ||
                     root.opt(it) is String
             }
@@ -2753,6 +3218,15 @@ object AiDailySongsManager {
         onPhase: (AiBatchPhase) -> Unit = {},
     ): String = runBatch(
         app, extra = 0, forcedCategory = null, force = force,
+        // Auto kind (v4.55 B): the 2-hour worker and
+        // app-open check serve whichever duty is due —
+        // weekly first when both are due, because the
+        // weekly duty expires at week rollover while
+        // the daily duty only waits for the next
+        // trigger. One trigger, one batch, always.
+        // A forced retry stays the daily batch the
+        // user asked for.
+        kind = null,
         onPhase = onPhase,
     )
 
@@ -2784,6 +3258,7 @@ object AiDailySongsManager {
         onPhase: (AiBatchPhase) -> Unit = {},
     ): String = runBatch(
         app, extra = DAILY_LIMIT, forcedCategory = category,
+        kind = AiBatchKind.MORE,
         onPhase = onPhase,
     )
 
@@ -2792,9 +3267,10 @@ object AiDailySongsManager {
         extra: Int,
         forcedCategory: ContentCategory?,
         force: Boolean = false,
+        kind: AiBatchKind? = null,
         onPhase: (AiBatchPhase) -> Unit = {},
     ): String = gate.run(onPhase) {
-        runBatchLocked(app, extra, forcedCategory, force)
+        runBatchLocked(app, extra, forcedCategory, force, kind)
     }
 
     private suspend fun runBatchLocked(
@@ -2802,6 +3278,7 @@ object AiDailySongsManager {
         extra: Int,
         forcedCategory: ContentCategory?,
         force: Boolean = false,
+        requestedKind: AiBatchKind? = null,
     ): String {
             val settings = app.settings
             val store = AiSongsStore(app)
@@ -2839,12 +3316,92 @@ object AiDailySongsManager {
                 return result.ok
             }
             val today = PodcastAiPolicy.today()
+            val todayEpochDay = runCatching {
+                java.time.LocalDate.parse(today).toEpochDay()
+            }.getOrDefault(0L)
             // Side-effect boundary (v3.70): only a daily
             // run that actually ran marks lastRunDay. A
             // forced Try More, or a gate failure (off /
             // Wi-Fi / storage / engine), never makes the
             // daily batch look done for today.
             val versionCode = currentVersionCode(app)
+            // Duty decision (v4.55 B): one trigger, one
+            // batch. Weekly first when both duties are
+            // due (its duty expires at week rollover,
+            // the daily duty only waits); a weekly duty
+            // resting in its own backoff lets the daily
+            // batch run, and a daily backoff never rests
+            // the weekly duty. A forced retry is the
+            // daily batch the user asked for.
+            val dailyDue = AiSongsPolicy.batchDue(
+                state.lastBatchAtMs,
+                state.lastVersionCode,
+                versionCode,
+                System.currentTimeMillis(),
+                force = force,
+            )
+            var ledgerRecords: List<ListeningDailyRecord> =
+                emptyList()
+            var weeklyDecision: AiSongsPolicy.WeeklyDecision? =
+                null
+            fun readWeeklyDecision():
+                AiSongsPolicy.WeeklyDecision {
+                // Phone-only ledger; unreadable/empty
+                // reads as no history, never a guess.
+                ledgerRecords = runCatching {
+                    ListeningLedgerStore(app).records()
+                }.getOrDefault(emptyList())
+                return AiSongsPolicy.weeklyDecision(
+                    state.lastWeeklyWeekStart,
+                    state.weeklyOwedAllocation,
+                    ledgerRecords,
+                    todayEpochDay,
+                ).also { weeklyDecision = it }
+            }
+            val kind: AiBatchKind = when {
+                requestedKind != null -> requestedKind
+                force -> AiBatchKind.DAILY
+                else -> {
+                    val decision = readWeeklyDecision()
+                    // Truth on record (v4.55 B): no real
+                    // last-7-days history is
+                    // waiting_history, and an expired
+                    // owed duty from an old week is
+                    // cleared, never carried into a
+                    // fresh week — recorded even when
+                    // the daily batch runs this trigger.
+                    if (decision.waitingHistory &&
+                        (state.weeklyStatus !=
+                            "waiting_history" ||
+                            state.weeklyOwedAllocation
+                                .isNotEmpty())
+                    ) {
+                        state = state.copy(
+                            weeklyStatus = "waiting_history",
+                            weeklyOwedAllocation = emptyMap(),
+                        )
+                        saveBatch()
+                    }
+                    val weeklyResting =
+                        AiSongsPolicy.weeklyBackoffActive(
+                            state.weeklyStatus,
+                            state.weeklyAttemptAtMs,
+                            System.currentTimeMillis(),
+                        )
+                    when {
+                        decision.due && !weeklyResting ->
+                            AiBatchKind.WEEKLY
+                        dailyDue -> AiBatchKind.DAILY
+                        decision.due -> AiBatchKind.WEEKLY
+                        else -> return "waiting_next_batch"
+                    }
+                }
+            }
+            if (kind == AiBatchKind.WEEKLY &&
+                weeklyDecision == null
+            ) {
+                readWeeklyDecision()
+            }
             fun finish(
                 status: String,
                 markDay: Boolean = false,
@@ -2853,33 +3410,50 @@ object AiDailySongsManager {
                 owedAllocation: Map<ContentCategory, Int>? =
                     null,
                 advanceAllocationEpoch: Boolean = false,
+                weeklyOwedAllocation:
+                    Map<ContentCategory, Int>? = null,
+                weeklyWeekStart: Long? = null,
             ): Boolean {
+                val nowMs = System.currentTimeMillis()
                 state = state.copy(
                     lastRunDay = if (markDay &&
-                        forcedCategory == null
+                        kind == AiBatchKind.DAILY
                     ) {
                         today
                     } else {
                         state.lastRunDay
                     },
-                    lastStatus = status,
+                    // v4.55 B: a weekly finish writes its
+                    // own weeklyStatus only — the daily
+                    // status, attempt/backoff, 2-hour
+                    // clock, owed duty and allocation
+                    // epoch are preserved byte for byte.
+                    lastStatus = if (
+                        kind == AiBatchKind.WEEKLY
+                    ) {
+                        state.lastStatus
+                    } else {
+                        status
+                    },
                     // v4.07: a forced Try More never eats the
                     // daily/update 5-song duty clock, and its
                     // failure never starts the daily backoff.
-                    lastAttemptAtMs = if (forcedCategory == null) {
-                        System.currentTimeMillis()
+                    lastAttemptAtMs = if (
+                        kind == AiBatchKind.DAILY
+                    ) {
+                        nowMs
                     } else {
                         state.lastAttemptAtMs
                     },
                     lastBatchAtMs = if (markBatch &&
-                        forcedCategory == null
+                        kind == AiBatchKind.DAILY
                     ) {
-                        System.currentTimeMillis()
+                        nowMs
                     } else {
                         state.lastBatchAtMs
                     },
                     lastVersionCode = if (markBatch &&
-                        forcedCategory == null
+                        kind == AiBatchKind.DAILY
                     ) {
                         versionCode
                     } else {
@@ -2889,14 +3463,14 @@ object AiDailySongsManager {
                     // the owed top-up and allocation epoch;
                     // only a daily result may change them.
                     owedTopUpCount = if (
-                        forcedCategory == null &&
+                        kind == AiBatchKind.DAILY &&
                         owedAllocation != null
                     ) {
                         AiSongsPolicy.sanitizeOwedAllocation(
                             owedAllocation,
                         ).values.sum()
                     } else if (
-                        forcedCategory == null &&
+                        kind == AiBatchKind.DAILY &&
                         owedTopUpCount != null
                     ) {
                         owedTopUpCount.coerceIn(
@@ -2909,7 +3483,7 @@ object AiDailySongsManager {
                     // erases the owed duty; gate finishes
                     // (null) preserve it exactly.
                     owedAllocation = if (
-                        forcedCategory == null &&
+                        kind == AiBatchKind.DAILY &&
                         owedAllocation != null
                     ) {
                         AiSongsPolicy.sanitizeOwedAllocation(
@@ -2919,7 +3493,7 @@ object AiDailySongsManager {
                         state.owedAllocation
                     },
                     allocationEpoch = if (
-                        forcedCategory == null &&
+                        kind == AiBatchKind.DAILY &&
                         advanceAllocationEpoch
                     ) {
                         (state.allocationEpoch + 1L)
@@ -2927,42 +3501,93 @@ object AiDailySongsManager {
                     } else {
                         state.allocationEpoch
                     },
+                    // Weekly fields move only on the
+                    // weekly path (v4.55 B); gate
+                    // finishes pass null and preserve a
+                    // top-up duty exactly.
+                    lastWeeklyWeekStart = if (
+                        kind == AiBatchKind.WEEKLY &&
+                        weeklyWeekStart != null
+                    ) {
+                        weeklyWeekStart
+                    } else {
+                        state.lastWeeklyWeekStart
+                    },
+                    weeklyOwedAllocation = if (
+                        kind == AiBatchKind.WEEKLY &&
+                        weeklyOwedAllocation != null
+                    ) {
+                        AiSongsPolicy
+                            .sanitizeWeeklyOwedAllocation(
+                                weeklyOwedAllocation,
+                            )
+                    } else {
+                        state.weeklyOwedAllocation
+                    },
+                    weeklyStatus = if (
+                        kind == AiBatchKind.WEEKLY
+                    ) {
+                        status
+                    } else {
+                        state.weeklyStatus
+                    },
+                    weeklyAttemptAtMs = if (
+                        kind == AiBatchKind.WEEKLY
+                    ) {
+                        nowMs
+                    } else {
+                        state.weeklyAttemptAtMs
+                    },
                 )
                 return saveBatch()
             }
+            // Gate finishes on a fresh weekly duty clear
+            // any expired owed allocation from an old
+            // week; a same-week top-up duty is preserved
+            // exactly until it can run (v4.55 B).
+            val gateWeeklyOwed:
+                Map<ContentCategory, Int>? =
+                if (kind == AiBatchKind.WEEKLY &&
+                    weeklyDecision?.topUp == false
+                ) {
+                    emptyMap()
+                } else {
+                    null
+                }
             // Batch due (v3.82): update install ke baad 5
             // lazmi, phir har 2 ghantay; daily hard cap nahi.
-            if (forcedCategory == null &&
-                !AiSongsPolicy.batchDue(
-                    state.lastBatchAtMs,
-                    state.lastVersionCode,
-                    versionCode,
-                    System.currentTimeMillis(),
-                    force = force,
-                )
-            ) {
+            if (kind == AiBatchKind.DAILY && !dailyDue) {
                 return "waiting_next_batch"
             }
             if (!settings.aiDailySongsEnabled) {
-                finish("off")
+                finish("off", weeklyOwedAllocation = gateWeeklyOwed)
                 return "off"
             }
             if (settings.aiDailyWifiOnly && app.downloadEngine.isMetered()) {
-                finish("waiting_wifi")
+                finish(
+                    "waiting_wifi",
+                    weeklyOwedAllocation = gateWeeklyOwed,
+                )
                 return "waiting_wifi"
             }
             val free = runCatching {
                 StatFs(app.filesDir.absolutePath).availableBytes
             }.getOrDefault(-1L)
             if (free in 0 until AiSongsPolicy.MIN_FREE_BYTES) {
-                finish("low_storage")
+                finish(
+                    "low_storage",
+                    weeklyOwedAllocation = gateWeeklyOwed,
+                )
                 return "low_storage"
             }
             if (!app.downloadEngine.engineReady.value) {
-                finish("engine_not_ready")
+                finish(
+                    "engine_not_ready",
+                    weeklyOwedAllocation = gateWeeklyOwed,
+                )
                 return "engine_not_ready"
             }
-            if (forcedCategory == null && !force &&
+            if (kind == AiBatchKind.DAILY && !force &&
                 AiSongsPolicy.searchBackoffActive(
                     state.lastStatus,
                     state.lastAttemptAtMs,
@@ -2971,6 +3596,18 @@ object AiDailySongsManager {
             ) {
                 // Resting after search failure; attempt time
                 // is NOT refreshed, so the window really ends.
+                return "search_backoff"
+            }
+            if (kind == AiBatchKind.WEEKLY &&
+                AiSongsPolicy.weeklyBackoffActive(
+                    state.weeklyStatus,
+                    state.weeklyAttemptAtMs,
+                    System.currentTimeMillis(),
+                )
+            ) {
+                // Weekly rest is its own (v4.55 B): the
+                // daily attempt/status are untouched and
+                // the weekly attempt is not refreshed.
                 return "search_backoff"
             }
             val songs = app.repository.getAllSongsOnce()
@@ -3060,6 +3697,15 @@ object AiDailySongsManager {
             // exhausts honestly at the bound.
             for (entry in AiSongsPolicy.retryable(
                 state.entries, today, forcedCategory,
+                // Weekly run retries only weekly picks
+                // (v4.55 B); daily keeps every origin.
+                originFilter = if (
+                    kind == AiBatchKind.WEEKLY
+                ) {
+                    AiSongEntry.ORIGIN_WEEKLY
+                } else {
+                    null
+                },
             )) {
                 // v4.28: fresh settings/tombstones/mutes —
                 // a delete, mute or AI-off during the long
@@ -3170,7 +3816,14 @@ object AiDailySongsManager {
                 versionCode != state.lastVersionCode
             val owedAllocation = AiSongsPolicy
                 .sanitizeOwedAllocation(state.owedAllocation)
-            val remaining = if (extra > 0) {
+            val remaining = if (kind == AiBatchKind.WEEKLY) {
+                // Exact weekly duty (v4.55 B): fresh ten
+                // by last-7-days share, or the same-week
+                // owed top-up — never daily owed, never
+                // a catch-up stack.
+                weeklyDecision?.allocation?.values?.sum()
+                    ?: AiSongsPolicy.WEEKLY_SIZE
+            } else if (extra > 0) {
                 extra
             } else if (forcedCategory == null) {
                 if (versionChanged) {
@@ -3209,9 +3862,24 @@ object AiDailySongsManager {
                             }
                     }
             }
+            // Full library input on every path (v4.55
+            // B): the weekly batch only adds the
+            // most-listened boost, it never narrows
+            // the library profiles() reads, so
+            // deleted detection and gallery/playlist/
+            // favourite taste stay exactly as they are.
             val profiles = AiSongsPolicy.profiles(
                 songs, state.entries, records,
                 playlistNamesBySongId,
+                weeklyBoost = if (
+                    kind == AiBatchKind.WEEKLY
+                ) {
+                    AiSongsPolicy.weeklyBoostBySong(
+                        ledgerRecords, todayEpochDay,
+                    )
+                } else {
+                    emptyMap()
+                },
             )
             // Gemini scope (v3.70): a forced Try More sends
             // only its own category's aggregate profile and
@@ -3222,7 +3890,9 @@ object AiDailySongsManager {
             } else {
                 profiles
             }
-            val allocation = if (forcedCategory != null) {
+            val allocation = if (kind == AiBatchKind.WEEKLY) {
+                weeklyDecision?.allocation ?: emptyMap()
+            } else if (forcedCategory != null) {
                 mapOf(forcedCategory to remaining)
             } else {
                 AiSongsPolicy.batchAllocation(
@@ -3233,6 +3903,18 @@ object AiDailySongsManager {
                     versionChanged = versionChanged,
                     epoch = state.allocationEpoch,
                 )
+            }
+            if (kind == AiBatchKind.WEEKLY &&
+                allocation.isEmpty()
+            ) {
+                // No real history, no invented batch:
+                // the week stays unmarked and the duty
+                // waits honestly (v4.55 B).
+                finish(
+                    "waiting_history",
+                    weeklyOwedAllocation = emptyMap(),
+                )
+                return "waiting_history"
             }
             // v4.27: totals follow the same allocated-only
             // rule as profiles — a zero-allocation section
@@ -3262,6 +3944,12 @@ object AiDailySongsManager {
             var searchFailed = false
             var queuedCount = 0
             var waitingCount = 0
+            // Weekly status truth (v4.55 B): waiting is
+            // split by its real gate so waiting_budget /
+            // waiting_wifi are never reported as added.
+            var waitingWifiCount = 0
+            var waitingBudgetCount = 0
+            var waitingOtherCount = 0
             var checkingCount = 0
             var alreadyCount = 0
             // v4.49 Enh 3: queue-refused tries count
@@ -3458,10 +4146,13 @@ object AiDailySongsManager {
                         attempts = 1,
                         sourceQuery = query,
                         durationSec = result.durationSec,
-                        origin = if (extra > 0) {
-                            AiSongEntry.ORIGIN_MORE
-                        } else {
-                            AiSongEntry.ORIGIN_DAILY
+                        origin = when (kind) {
+                            AiBatchKind.WEEKLY ->
+                                AiSongEntry.ORIGIN_WEEKLY
+                            AiBatchKind.MORE ->
+                                AiSongEntry.ORIGIN_MORE
+                            AiBatchKind.DAILY ->
+                                AiSongEntry.ORIGIN_DAILY
                         },
                         reason = AiGeminiIdeasPolicy.reasonFor(
                             result, profile,
@@ -3503,8 +4194,18 @@ object AiDailySongsManager {
                     when (truth) {
                         AiSongsPolicy.QueueTruth.QUEUED ->
                             queuedCount++
-                        AiSongsPolicy.QueueTruth.WAITING ->
+                        AiSongsPolicy.QueueTruth.WAITING -> {
                             waitingCount++
+                            when (outcome) {
+                                ShareDownloadOutcome
+                                    .WAITING_WIFI ->
+                                    waitingWifiCount++
+                                ShareDownloadOutcome
+                                    .WAITING_BUDGET ->
+                                    waitingBudgetCount++
+                                else -> waitingOtherCount++
+                            }
+                        }
                         AiSongsPolicy.QueueTruth.CHECKING ->
                             checkingCount++
                         AiSongsPolicy.QueueTruth.ALREADY -> {
@@ -3546,15 +4247,29 @@ object AiDailySongsManager {
                     }
                 }
             }
-            val status = AiSongsPolicy.batchStatus(
-                queued = queuedCount,
-                waiting = waitingCount,
-                checking = checkingCount,
-                already = alreadyCount,
-                forcedCategory = forcedCategory,
-                searchFailed = searchFailed,
-                notAdded = notAddedCount,
-            )
+            val status = if (kind == AiBatchKind.WEEKLY) {
+                AiSongsPolicy.weeklyBatchStatus(
+                    queued = queuedCount,
+                    waitingWifi = waitingWifiCount,
+                    waitingBudget = waitingBudgetCount,
+                    waitingOther = waitingOtherCount,
+                    checking = checkingCount,
+                    already = alreadyCount,
+                    notAdded = notAddedCount,
+                    searchFailed = searchFailed,
+                    remaining = remaining,
+                )
+            } else {
+                AiSongsPolicy.batchStatus(
+                    queued = queuedCount,
+                    waiting = waitingCount,
+                    checking = checkingCount,
+                    already = alreadyCount,
+                    forcedCategory = forcedCategory,
+                    searchFailed = searchFailed,
+                    notAdded = notAddedCount,
+                )
+            }
             // Zero-song batch is never "done" (v3.94):
             // search_failed / no_candidates / already_queued
             // keep the update-batch duty alive and retry
@@ -3567,6 +4282,7 @@ object AiDailySongsManager {
                 landed, alreadyCount, remaining,
             )
             val finalStatus = if (
+                kind != AiBatchKind.WEEKLY &&
                 !complete && landed > 0 &&
                 forcedCategory == null
             ) {
@@ -3582,7 +4298,8 @@ object AiDailySongsManager {
             // duty with its own exact shortfall.
             val owedAfterAllocation:
                 Map<ContentCategory, Int>? = when {
-                forcedCategory != null -> null
+                // Weekly/Try More never touch daily owed.
+                kind != AiBatchKind.DAILY -> null
                 complete -> emptyMap()
                 landed > 0 || alreadyCount > 0 ->
                     AiSongsPolicy.owedShortfall(
@@ -3592,6 +4309,39 @@ object AiDailySongsManager {
                     )
                 else -> owedAllocation
             }
+            // Weekly duty after this run (v4.55 B):
+            // complete clears the owed top-up and marks
+            // the week; partial keeps the exact
+            // shortfall for a same-week top-up and
+            // marks the week so rollover replaces it;
+            // zero landed on a fresh duty leaves the
+            // week unmarked (retry after weekly
+            // backoff, fresh allocation from the then
+            // last seven days), while a zero-landed
+            // top-up preserves its owed duty exactly.
+            val weeklyOwedAfter:
+                Map<ContentCategory, Int>? = when {
+                kind != AiBatchKind.WEEKLY -> null
+                complete -> emptyMap()
+                landed > 0 || alreadyCount > 0 ->
+                    AiSongsPolicy.weeklyOwedShortfall(
+                        allocation,
+                        filledByCategory,
+                        alreadyByCategory,
+                    )
+                weeklyDecision?.topUp == true ->
+                    weeklyDecision?.allocation
+                else -> emptyMap()
+            }
+            val weeklyWeekStartAfter: Long? =
+                if (kind == AiBatchKind.WEEKLY &&
+                    (complete || landed > 0 ||
+                        alreadyCount > 0)
+                ) {
+                    weeklyDecision?.weekStart
+                } else {
+                    null
+                }
             val saved = finish(
                 finalStatus,
                 markDay = complete && landed > 0,
@@ -3599,6 +4349,8 @@ object AiDailySongsManager {
                 owedAllocation = owedAfterAllocation,
                 advanceAllocationEpoch =
                 complete && landed > 0,
+                weeklyOwedAllocation = weeklyOwedAfter,
+                weeklyWeekStart = weeklyWeekStartAfter,
             )
             return if (AiSongsPolicy.batchClockMayMark(
                     saved, complete && landed > 0,

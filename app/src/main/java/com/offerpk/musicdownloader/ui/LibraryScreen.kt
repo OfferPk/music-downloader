@@ -96,6 +96,8 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.data.LibraryAutoSortPlanner
 import com.offerpk.musicdownloader.data.LibraryWithCount
+import com.offerpk.musicdownloader.data.ListeningDailyRecord
+import com.offerpk.musicdownloader.data.ListeningLedgerStore
 import com.offerpk.musicdownloader.data.SmartCollection
 import com.offerpk.musicdownloader.data.SmartCollectionKind
 import com.offerpk.musicdownloader.data.SmartCollections
@@ -3153,6 +3155,29 @@ private fun SmartCollectionsSection(
             SmartPlaylistRules.encode(smartPlaylists)
     }
 
+    // Listening history ledger (v4.55): loaded once
+    // for the report card and the Most/Recently row
+    // meta, refreshed when the section changes or a
+    // new play is counted. Null while loading, so
+    // the report never claims an empty history
+    // before the real records arrive. Phone-only:
+    // the records never leave this device here.
+    var ledgerRecords by remember {
+        mutableStateOf<List<ListeningDailyRecord>?>(null)
+    }
+    LaunchedEffect(section, stats.totalPlays) {
+        ledgerRecords = withContext(Dispatchers.IO) {
+            runCatching {
+                ListeningLedgerStore(context).records()
+            }.getOrDefault(emptyList())
+        }
+    }
+    val ledgerBySong = remember(ledgerRecords, section) {
+        ledgerRecords?.let {
+            ListeningHistoryReportPolicy.bySong(it, section)
+        } ?: emptyMap()
+    }
+
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "smart-stats", contentType = "stats") {
             Card(
@@ -3206,6 +3231,18 @@ private fun SmartCollectionsSection(
                     )
                 }
             }
+        }
+        item(key = "listening-history", contentType = "history") {
+            // Listening history report for THIS section
+            // only (v4.55), between the stats card and
+            // the goals card: 1/2/6 month periods, top
+            // songs and the app/car split, never mixed
+            // across Songs / Naat / Qawwali.
+            ListeningHistoryCard(
+                section = section,
+                songs = songs,
+                records = ledgerRecords,
+            )
         }
         item(key = "listening-goals", contentType = "goals") {
             // Weekly goal + streak for THIS section only (v2.87);
@@ -3403,6 +3440,30 @@ private fun SmartCollectionsSection(
                     ),
                     onGoToArtist = onGoToArtist,
                     searchQuery = searchQuery,
+                    // Ledger plays + listened time on
+                    // the meta line (v4.55), Most /
+                    // Recently only. The title keeps
+                    // its own two lines above, so at
+                    // 360dp the title is never cut for
+                    // this; the meta line ellipsises.
+                    listeningMeta = if (
+                        selected.kind ==
+                        SmartCollectionKind.MOST_PLAYED ||
+                        selected.kind ==
+                        SmartCollectionKind.RECENTLY_PLAYED
+                    ) {
+                        ledgerBySong[song.id]?.let { top ->
+                            stringResource(
+                                R.string.history_top_meta,
+                                top.plays,
+                                formatTotalDuration(
+                                    top.listenedMs / 1000L,
+                                ),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
         }
