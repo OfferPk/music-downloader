@@ -537,7 +537,8 @@ class AsalGapsV432Test {
     @Test
     fun miniPreviousAndSpeedCycle() {
         assertEquals(1.25f, AudioFxPolicy.nextMusicSpeed(1f))
-        assertEquals(0.5f, AudioFxPolicy.nextMusicSpeed(2f))
+        // v4.54 hotfix: chip wraps 2x -> 1x, never slow.
+        assertEquals(1f, AudioFxPolicy.nextMusicSpeed(2f))
         assertEquals(1.25f, AudioFxPolicy.nextMusicSpeed(
             Float.NaN,
         ))

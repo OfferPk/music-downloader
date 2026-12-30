@@ -2039,7 +2039,9 @@
     <string name="surround_8d_title">8D باس والی آواز</string>
     <string name="surround_8d_note">آواز آہستہ آہستہ کانوں کے گرد گھومے گی، باس گہرا اور ہلکی گونج ہوگی۔ ہیڈ فون پر اثر سب سے صاف ہے۔ فون اسپیکر پر باس ہلکا رکھا ہے تاکہ آواز نہ پھٹے۔ آپ کی فائل کبھی نہیں بدلتی — بند کرتے ہی اصل آواز واپس آ جائے گی۔</string>
     <string name="surround_8d_mono_note">مونو گانے نہیں گھومیں گے — صرف باس اور گونج لگے گی، جھوٹا سراؤنڈ نہیں ہوگا۔</string>
-    <string name="surround_8d_headphone_note">ہیڈ فون پر سب سے صاف • اسپیکر باس ہلکا رکھا ہے</string>
+    <string name="surround_8d_headphone_note">8D چالو ہے — آواز خود بائیں دائیں گھومے گی۔ بند کرنے کے لیے اصل آواز دبائیں۔</string>
+    <string name="audio_original_reset">اصل آواز</string>
+    <string name="audio_original_reset_a11y">اصل آواز: 8D بند کریں اور اس حصے کی رفتار 1x کر دیں</string>
     <string name="pc_lang_title">پوڈکاسٹ کی زبان</string>
     <string name="pc_lang_original">اصل آواز</string>
     <string name="pc_lang_urdu">اردو</string>

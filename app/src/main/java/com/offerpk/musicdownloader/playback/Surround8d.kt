@@ -44,8 +44,19 @@ object Surround8dPolicy {
      * Pan depth 0..1. Slightly under full so the sound orbits
      * around the head instead of vanishing into one ear; the
      * equal-power law keeps centre at unity either way.
+     * Headphones keep the full orbit; the phone speaker gets
+     * a much gentler depth (v4.54 hotfix) — on a speaker the
+     * deep orbit only reads as the volume swinging up and
+     * down by itself (Chief bug 2026-12-31), and Bluetooth /
+     * car sits between the two.
      */
     const val PAN_DEPTH: Float = 0.85f
+
+    fun panDepth(route: EqOutputRoute): Float = when (route) {
+        EqOutputRoute.SPEAKER -> 0.35f
+        EqOutputRoute.WIRED -> PAN_DEPTH
+        EqOutputRoute.BLUETOOTH_CAR -> 0.65f
+    }
 
     /** Light reverb amount 0..1 (Remix SURROUND_8D uses 0.35). */
     const val REVERB_AMOUNT: Float = 0.30f
@@ -80,8 +91,16 @@ object Surround8dPolicy {
      * so the crossfade overlap player can continue the main
      * player's orbit instead of starting its own.
      */
-    fun panGains(phase: Double): Pair<Float, Float> {
-        val pan = sin(phase) * PAN_DEPTH // -depth (left) .. depth
+    fun panGains(
+        phase: Double,
+        depth: Float = PAN_DEPTH,
+    ): Pair<Float, Float> {
+        val safeDepth = if (depth.isFinite()) {
+            depth.coerceIn(0f, 1f)
+        } else {
+            PAN_DEPTH
+        }
+        val pan = sin(phase) * safeDepth // -depth (left) .. depth
         val angle = (pan + 1.0) * PI / 4.0
         return (cos(angle) * SQRT_2).toFloat() to
             (sin(angle) * SQRT_2).toFloat()
@@ -113,11 +132,17 @@ class Surround8dDsp(
     @Volatile
     private var targetBassAmount: Float = 0f
 
+    @Volatile
+    private var targetPanDepth: Float = Surround8dPolicy.PAN_DEPTH
+
     /** Mix actually being applied right now (ramps to target). */
     private var currentMix: Float = 0f
 
     /** Bass amount actually being applied (ramps on route change). */
     private var currentBassAmount: Float = 0f
+
+    /** Pan depth actually being applied (ramps on route change). */
+    private var currentPanDepth: Float = Surround8dPolicy.PAN_DEPTH
 
     private val rampCoefficient: Float =
         (1.0 - exp(-1.0 / (safeSampleRate * Surround8dPolicy.RAMP_SECONDS)))
@@ -179,21 +204,29 @@ class Surround8dDsp(
         bassAmount: Float,
         immediate: Boolean = false,
         initialPanPhase: Double? = null,
+        panDepth: Float = Surround8dPolicy.PAN_DEPTH,
     ) {
         val safeBass = if (bassAmount.isFinite()) {
             bassAmount.coerceIn(0f, 1f)
         } else {
             0f
         }
+        val safeDepth = if (panDepth.isFinite()) {
+            panDepth.coerceIn(0f, 1f)
+        } else {
+            Surround8dPolicy.PAN_DEPTH
+        }
         if (enabled && isBypassed) resetTail()
         if (initialPanPhase != null && initialPanPhase.isFinite()) {
             panPhase = initialPanPhase
         }
         targetBassAmount = safeBass
+        targetPanDepth = safeDepth
         targetMix = if (enabled) 1f else 0f
         if (immediate) {
             currentMix = targetMix
             currentBassAmount = safeBass
+            currentPanDepth = safeDepth
         }
     }
 
@@ -244,7 +277,9 @@ class Surround8dDsp(
             var gainL = 1f
             var gainR = 1f
             if (ch >= 2) {
-                val gains = Surround8dPolicy.panGains(panPhase)
+                val gains = Surround8dPolicy.panGains(
+                    panPhase, currentPanDepth,
+                )
                 gainL = gains.first
                 gainR = gains.second
             }
@@ -335,6 +370,16 @@ class Surround8dDsp(
                 SNAP_EPSILON
             ) {
                 currentBassAmount = bassTarget
+            }
+        }
+        val depthTarget = targetPanDepth
+        if (currentPanDepth != depthTarget) {
+            currentPanDepth +=
+                (depthTarget - currentPanDepth) * rampCoefficient
+            if (kotlin.math.abs(depthTarget - currentPanDepth) <
+                SNAP_EPSILON
+            ) {
+                currentPanDepth = depthTarget
             }
         }
     }

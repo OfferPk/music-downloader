@@ -143,12 +143,23 @@ object AudioFxPolicy {
     }
 
     /** Snap a saved speed to an offered chip; corrupt values are 1x. */
-    /** Next offered speed, wrapping (v4.32 chip). */
-    fun nextMusicSpeed(current: Float): Float {
-        val snapped = sanitizeMusicSpeed(current)
-        val index = MUSIC_SPEEDS.indexOf(snapped)
-        return MUSIC_SPEEDS[(index + 1) % MUSIC_SPEEDS.size]
-    }
+    /**
+     * Next speed for the Now Playing chip (v4.54 hotfix).
+     * The chip cycles 1 -> 1.25 -> 1.5 -> 2 -> 1 and NEVER
+     * wraps into a slow speed: the old wrap (2x -> 0.5x)
+     * meant one extra tap beside the 8D chip silently saved
+     * half speed for the whole category (Chief bug
+     * 2026-12-31: gana khud slow). A saved slow speed escapes
+     * to 1x on the next tap. Deliberate 0.5/0.75 stay on
+     * the Equalizer screen's own chips.
+     */
+    fun nextMusicSpeed(current: Float): Float =
+        when (sanitizeMusicSpeed(current)) {
+            1f -> 1.25f
+            1.25f -> 1.5f
+            1.5f -> 2f
+            else -> 1f
+        }
 
     fun sanitizeMusicSpeed(speed: Float?): Float {
         if (speed == null || speed.isNaN() || speed.isInfinite() ||

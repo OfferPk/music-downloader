@@ -34,6 +34,9 @@ class Surround8dAudioProcessor : BaseAudioProcessor() {
     private var bassAmount: Float = 0f
 
     @Volatile
+    private var panDepth: Float = Surround8dPolicy.PAN_DEPTH
+
+    @Volatile
     private var pendingPanPhase: Double? = null
 
     private var dsp: Surround8dDsp? = null
@@ -57,15 +60,18 @@ class Surround8dAudioProcessor : BaseAudioProcessor() {
         bassAmount: Float,
         immediate: Boolean = false,
         initialPanPhase: Double? = null,
+        panDepth: Float = Surround8dPolicy.PAN_DEPTH,
     ) {
         this.enabled = enabled
         this.bassAmount = bassAmount
+        this.panDepth = panDepth
         if (initialPanPhase != null) pendingPanPhase = initialPanPhase
         dsp?.setEnabled(
             enabled = enabled,
             bassAmount = bassAmount,
             immediate = immediate,
             initialPanPhase = initialPanPhase,
+            panDepth = panDepth,
         )
     }
 
@@ -82,6 +88,12 @@ class Surround8dAudioProcessor : BaseAudioProcessor() {
         ) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
+        // The DSP is built for at most 8 channels; a wider
+        // layout is declined untouched rather than risking
+        // channel misalignment (v4.54 hotfix guard).
+        if (inputAudioFormat.channelCount > MAX_CHANNELS) {
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
         encoding = inputAudioFormat.encoding
         channels = inputAudioFormat.channelCount.coerceAtLeast(1)
         sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(1)
@@ -96,6 +108,7 @@ class Surround8dAudioProcessor : BaseAudioProcessor() {
                 bassAmount = bassAmount,
                 immediate = true,
                 initialPanPhase = phase,
+                panDepth = panDepth,
             )
         }
         return inputAudioFormat
@@ -184,6 +197,7 @@ class Surround8dAudioProcessor : BaseAudioProcessor() {
     }
 
     private companion object {
+        const val MAX_CHANNELS: Int = 8
         const val SHORT_BYTES: Int = 2
         const val FLOAT_BYTES: Int = 4
     }
