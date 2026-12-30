@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader.search
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.ui.LibraryListLogic
 import com.offerpk.musicdownloader.ui.LibrarySearchText
 
 /**
@@ -378,38 +379,62 @@ object SearchResultsPolicy {
      * connection (or no online result). Urdu-aware matching
      * (v4.04) across title/uploader/album/genre/year, the
      * same folding Library search uses. De-duplicated by
-     * video id (one tap plays one stored row), newest first,
-     * capped. Blank query matches nothing.
+     * video id (one tap plays one stored row), capped.
+     * Blank query matches nothing. Ranking (v4.53
+     * Enh3): a badge-number match first, then
+     * [LibrarySearchText.relevance], then newest.
+     * [numbersBySongId] is the caller's per-section
+     * library numbering over the full library
+     * ([LibraryListLogic.numbersBySongId]); empty
+     * keeps the old text-only matching.
      */
     fun offlineDownloadedMatches(
         songs: List<Song>,
         query: String,
         maxResults: Int = 20,
         category: ContentCategory? = null,
+        numbersBySongId: Map<Long, Int> = emptyMap(),
     ): List<Song> = offlineDownloadedMatches(
         LibrarySearchText.indexSongs(songs),
-        query, maxResults, category,
+        query, maxResults, category, numbersBySongId,
     )
 
     /**
      * Same matches over a pre-folded index (v4.41):
      * the screen builds the index once per library
      * change and re-runs only this filter per
-     * debounced query. Ranking (exact title, then
-     * newest) and the category locks are byte-for-byte
-     * the old behaviour.
+     * debounced query.
+     *
+     * Badge + relevance ranking (v4.53 Enh3): a
+     * single numeric query also matches the row
+     * wearing that library badge number — the same
+     * union Library search makes — and that row
+     * sits on top, above text relevance. The
+     * badge is per section, so with no section
+     * filter the same number can match once per
+     * section; each such row keeps its own stored
+     * section label on screen, never a guessed
+     * one, and the active filter still scopes
+     * every match. Below the badge row(s),
+     * [LibrarySearchText.relevance] ranks exact
+     * title over prefix over word-prefix over
+     * artist, then newest wins. Unknown-category
+     * rows are excluded throughout, badge or not.
      */
     internal fun offlineDownloadedMatches(
         index: List<LibrarySearchText.IndexedSong>,
         query: String,
         maxResults: Int = 20,
         category: ContentCategory? = null,
+        numbersBySongId: Map<Long, Int> = emptyMap(),
     ): List<Song> {
         val cleanQuery = SearchQuery.normalize(query)
         val words = LibrarySearchText.tokens(cleanQuery)
         if (words.isEmpty()) return emptyList()
         val seen = mutableSetOf<String>()
-        val foldedQuery = LibrarySearchText.normalize(cleanQuery)
+        val badge = LibraryListLogic.badgeNumberQuery(words)
+        fun isBadgeMatch(song: Song): Boolean =
+            badge != null && numbersBySongId[song.id] == badge
         return index
             .filter { indexed ->
                 val song = indexed.song
@@ -422,14 +447,16 @@ object SearchResultsPolicy {
                     null &&
                 (category == null ||
                     song.category == category.name) &&
-                    LibrarySearchText.matches(indexed, words)
+                    (LibrarySearchText.matches(indexed, words) ||
+                        isBadgeMatch(song))
             }
-            // v4.25: exact title first, then newest —
-            // relevance like Library search, not date only.
             .sortedWith(
                 compareByDescending<LibrarySearchText.IndexedSong> {
-                    it.normalizedTitle == foldedQuery
-                }.thenByDescending { it.song.dateAdded },
+                    isBadgeMatch(it.song)
+                }.thenByDescending {
+                    LibrarySearchText.relevance(it, words)
+                }.thenByDescending { it.song.dateAdded }
+                    .thenByDescending { it.song.id },
             )
             .map { it.song }
             .filter {
@@ -445,10 +472,11 @@ object SearchResultsPolicy {
         query: String,
         maxResults: Int = 20,
         category: ContentCategory? = null,
+        numbersBySongId: Map<Long, Int> = emptyMap(),
     ): Pair<List<Song>, Int> =
         offlineDownloadedMatchesPage(
             LibrarySearchText.indexSongs(songs),
-            query, maxResults, category,
+            query, maxResults, category, numbersBySongId,
         )
 
     /** Page over a pre-folded index (v4.41). */
@@ -457,9 +485,11 @@ object SearchResultsPolicy {
         query: String,
         maxResults: Int = 20,
         category: ContentCategory? = null,
+        numbersBySongId: Map<Long, Int> = emptyMap(),
     ): Pair<List<Song>, Int> {
         val all = offlineDownloadedMatches(
             index, query, Int.MAX_VALUE, category,
+            numbersBySongId,
         )
         return all.take(maxResults.coerceAtLeast(0)) to all.size
     }

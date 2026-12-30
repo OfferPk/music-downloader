@@ -1288,6 +1288,77 @@ class SettingsStore(context: Context) {
             ).apply()
 
     /**
+     * Later snooze (v4.53 Core 2): the version Chief
+     * put off with Later and when that pause ends.
+     * While it binds, no relaunch, gate wake or
+     * foreground resume auto-starts that version's
+     * pending transfer; the pending record and the
+     * kept .part stay exactly as they are, and a
+     * manual Download tap or a newer version ends
+     * it at once. Absent keys (a record saved
+     * before this existed) read as no snooze, so
+     * older pending downloads behave exactly as
+     * before. Device-local only, never in backup
+     * export. Written with commit(): Later is the
+     * last thing before the app may be killed, and
+     * an apply() still in flight would resurrect
+     * the auto-start Chief just refused.
+     */
+    val updateLaterSnoozeVersionCode: Long
+        get() = prefs.getLong(
+            KEY_UPDATE_LATER_SNOOZE_CODE, -1L,
+        )
+    val updateLaterSnoozeVersionName: String
+        get() = prefs.getString(
+            KEY_UPDATE_LATER_SNOOZE_NAME, "",
+        ) ?: ""
+    val updateLaterSnoozeUntilMs: Long
+        get() = prefs.getLong(
+            KEY_UPDATE_LATER_SNOOZE_UNTIL_MS, 0L,
+        )
+
+    /** Save the snooze atomically, never half a pause. */
+    fun saveUpdateLaterSnooze(
+        versionCode: Long,
+        versionName: String,
+        untilMs: Long,
+    ) {
+        prefs.edit()
+            .putLong(KEY_UPDATE_LATER_SNOOZE_CODE, versionCode)
+            .putString(KEY_UPDATE_LATER_SNOOZE_NAME, versionName)
+            .putLong(KEY_UPDATE_LATER_SNOOZE_UNTIL_MS, untilMs)
+            .commit()
+    }
+
+    /** End any snooze (manual tap / newer version). */
+    fun clearUpdateLaterSnooze() {
+        prefs.edit()
+            .remove(KEY_UPDATE_LATER_SNOOZE_CODE)
+            .remove(KEY_UPDATE_LATER_SNOOZE_NAME)
+            .remove(KEY_UPDATE_LATER_SNOOZE_UNTIL_MS)
+            .commit()
+    }
+
+    /**
+     * True while the Later snooze binds
+     * [versionCode] at [nowMs] (v4.53 Core 2) —
+     * the one reading every auto-start path and
+     * wake arming shares.
+     */
+    fun updateLaterSnoozed(
+        versionCode: Long,
+        nowMs: Long,
+    ): Boolean =
+        com.offerpk.musicdownloader.update
+            .UpdateDownloadPolicy.laterSnoozeActive(
+                snoozeVersionCode =
+                    updateLaterSnoozeVersionCode,
+                snoozeUntilMs = updateLaterSnoozeUntilMs,
+                versionCode = versionCode,
+                nowMs = nowMs,
+            )
+
+    /**
      * In-flight install attempt (v3.49): which verified APK was
      * handed to the system installer, so a process restart can
      * tell "installed" from "silently never completed" instead
@@ -1565,16 +1636,36 @@ class SettingsStore(context: Context) {
      * Combined sleep (v4.38): when the duration runs
      * out, finish the current library track before
      * pausing instead of pausing mid-track. Persisted
-     * with the deadline/total in the same edit, and
-     * just as device-local: never in backup/restore,
-     * cleared with the timer, and classified in the
-     * Playback settings-reset group (the deadline and
-     * total themselves stay never-reset armed state).
+     * with the deadline/total in the same edit.
+     * The flag alone travels in backup/restore
+     * (v4.53 Core 4) so the choice survives a phone
+     * change; the deadline and total never do, so a
+     * restored flag can never arm a timer by itself
+     * — only a still-future deadline re-arms, and
+     * arming a timer always writes the flag chosen
+     * then. Cleared with the timer, and classified
+     * in the Playback settings-reset group (the
+     * deadline and total themselves stay never-reset
+     * armed state).
      */
     val sleepTimerFinishTrack: Boolean
         get() = prefs.getBoolean(
             KEY_SLEEP_TIMER_FINISH_TRACK, false,
         )
+
+    /**
+     * Write only the finish-track flag (v4.53 Core
+     * 4 restore/undo): deadline and total are not
+     * touched, so restoring the choice never arms,
+     * extends or cancels a timer on this phone.
+     */
+    fun saveSleepTimerFinishTrack(finishTrack: Boolean) {
+        prefs.edit()
+            .putBoolean(
+                KEY_SLEEP_TIMER_FINISH_TRACK, finishTrack,
+            )
+            .apply()
+    }
 
     /** Save deadline + total + flag in one edit, never half a timer. */
     fun saveSleepTimer(
@@ -1848,6 +1939,12 @@ class SettingsStore(context: Context) {
         const val KEY_UPDATE_GATE_PARKED = "update_gate_parked"
         const val KEY_UPDATE_GATE_PARK_REASON =
             "update_gate_park_reason"
+        const val KEY_UPDATE_LATER_SNOOZE_CODE =
+            "update_later_snooze_version_code"
+        const val KEY_UPDATE_LATER_SNOOZE_NAME =
+            "update_later_snooze_version_name"
+        const val KEY_UPDATE_LATER_SNOOZE_UNTIL_MS =
+            "update_later_snooze_until_ms"
         const val KEY_INSTALL_ATTEMPT_CODE = "install_attempt_version_code"
         const val KEY_INSTALL_ATTEMPT_NAME = "install_attempt_version_name"
         const val KEY_INSTALL_ATTEMPT_URL = "install_attempt_url"

@@ -210,6 +210,13 @@ object SettingsResetPolicy {
         "bluetooth_permission_asked",
         "sleep_timer_deadline_ms_v1",
         "sleep_timer_total_ms_v1",
+        // Later snooze (v4.53 Core 2): armed
+        // pause state, like the sleep deadline —
+        // a settings reset must never resurrect
+        // an auto-start Chief put off.
+        "update_later_snooze_version_code",
+        "update_later_snooze_version_name",
+        "update_later_snooze_until_ms",
     )
 
     /**

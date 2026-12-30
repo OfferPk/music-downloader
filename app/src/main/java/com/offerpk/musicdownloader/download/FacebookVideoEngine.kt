@@ -1407,10 +1407,108 @@ class FacebookVideoEngine(
             }
             return
         }
-        val baseDir = if (audioOnly) audioDir else videoDir
-        val targetDir = category
+        var baseDir = if (audioOnly) audioDir else videoDir
+        var targetDir = category
             ?.let { File(baseDir, it.folder).apply { mkdirs() } }
             ?: baseDir
+        // v4.53 Core 3: Facebook audio is a fixed
+        // 128k MP3 extraction, so its size estimates
+        // honestly from duration. A download that
+        // provably cannot fit (kept .part already
+        // subtracted) stops before the transfer with
+        // needed-vs-free truth; the internal rescue
+        // folder earns it first when it fits there.
+        // Video mode (unknown size) and unknown/live
+        // duration skip. Nothing is deleted; the
+        // kept .part stays for the retry.
+        if (audioOnly) {
+            fun estimateBlockIn(
+                base: File,
+                target: File,
+            ): SaveFolderPolicy.StorageEstimate? {
+                val kept = target.listFiles()
+                    ?.filter { it.isFile }
+                    ?.map { it.name to it.length() }
+                    .orEmpty()
+                return SaveFolderPolicy.estimateBlock(
+                    durationSec = info.duration.toLong(),
+                    bitrateKbps = SaveFolderPolicy
+                        .bitrateKbps(
+                            FacebookDownloadOptions
+                                .AUDIO_BITRATE,
+                        ) ?: 0,
+                    keptPartBytes = DownloadIntegrity
+                        .keptPartialSeedBytes(
+                            kept,
+                            info.id?.takeIf {
+                                it.isNotBlank()
+                            }?.let {
+                                DownloadIntegrity
+                                    .OutputIdentity
+                                    .suffixId(it)
+                            },
+                        ),
+                    freeBytes = SaveFolderPolicy
+                        .freeBytesIn(context, base),
+                )
+            }
+            val estimateBlock =
+                estimateBlockIn(baseDir, targetDir)
+            if (estimateBlock != null) {
+                val rescue = rescueDir(audioOnly = true)
+                val rescueTarget = rescue?.let { dir ->
+                    category?.let {
+                        File(dir, it.folder)
+                            .apply { mkdirs() }
+                    } ?: dir
+                }
+                if (rescue != null &&
+                    rescueTarget != null &&
+                    estimateBlockIn(
+                        rescue, rescueTarget,
+                    ) == null
+                ) {
+                    applyRescue(
+                        audioOnly = true, rescue,
+                    )
+                    baseDir = rescue
+                    targetDir = rescueTarget
+                } else {
+                    if (gate.isCurrent(gen)) {
+                        _state.value = DownloadState.Error(
+                            message = context.getString(
+                                R.string
+                                    .err_download_storage_estimate,
+                                com.offerpk
+                                    .musicdownloader.update
+                                    .UpdateLogic.formatBytes(
+                                        estimateBlock
+                                            .neededBytes,
+                                    ),
+                                com.offerpk
+                                    .musicdownloader.update
+                                    .UpdateLogic.formatBytes(
+                                        estimateBlock
+                                            .freeBytes,
+                                    ),
+                            ),
+                            details = errorDetails(
+                                SaveFolderPolicy
+                                    .ESTIMATE_MARKER +
+                                    " neededBytes=" +
+                                    estimateBlock
+                                        .neededBytes +
+                                    " freeBytes=" +
+                                    estimateBlock
+                                        .freeBytes,
+                                audioOnly, category,
+                            ),
+                        )
+                    }
+                    return
+                }
+            }
+        }
         val title = info.fulltitle ?: info.title
             ?: if (audioOnly) "Facebook song" else "Facebook video"
         val request = downloadEngine.applyCookies(

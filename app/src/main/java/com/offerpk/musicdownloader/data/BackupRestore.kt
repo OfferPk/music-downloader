@@ -554,6 +554,14 @@ fun backupSettingsFields(
     "lyricsTalkBackAnnounce" to settings.lyricsTalkBackAnnounce,
     "sleepDimEnabled" to settings.sleepDimEnabled,
     "podcastSpeed" to settings.podcastSpeed,
+    // v4.53 Core 4: counted in preview/undo like
+    // every field; absent (null) never counts and
+    // never applies.
+    "facebookMode" to settings.facebookMode,
+    "facebookVideoQuality" to
+        settings.facebookVideoQuality,
+    "sleepTimerFinishTrack" to
+        settings.sleepTimerFinishTrack,
 )
 
 /** How many fields [backup] carries that differ from [current]. */

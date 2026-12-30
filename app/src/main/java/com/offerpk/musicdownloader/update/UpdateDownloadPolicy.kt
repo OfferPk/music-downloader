@@ -543,7 +543,21 @@ object UpdateDownloadPolicy {
 
     /** Launch resume gate (v4.02): Installing wins; Wi-Fi-only
      *  on metered never auto-spends mobile data. */
-    enum class LaunchResumeGate { RESUME, WAIT_INSTALLING, WAIT_WIFI }
+    enum class LaunchResumeGate {
+        RESUME, WAIT_INSTALLING, WAIT_WIFI,
+
+        /**
+         * The download schedule window is closed
+         * (v4.53 Core 1): an automatic resume parks
+         * exactly like a Wi-Fi wait — .part and
+         * pending record kept, schedule wake armed —
+         * instead of spending data outside the
+         * window Chief chose. A manual Download tap
+         * never asks this gate.
+         */
+        WAIT_SCHEDULE,
+    }
+
     fun launchResumeGate(
         installing: Boolean,
         wifiOnlyDownloads: Boolean,
@@ -551,13 +565,35 @@ object UpdateDownloadPolicy {
         // v4.31: auto-resume also obeys the data-saver
         // budget pause; a manual tap still overrides.
         budgetPaused: Boolean = false,
+        // v4.53 Core 1: auto-resume also obeys the
+        // download schedule (window / quiet hours /
+        // charging), the same wait the silent check
+        // already honoured.
+        scheduleWait: Boolean = false,
     ): LaunchResumeGate = when {
         installing -> LaunchResumeGate.WAIT_INSTALLING
         wifiOnlyDownloads && metered ->
             LaunchResumeGate.WAIT_WIFI
         budgetPaused -> LaunchResumeGate.WAIT_WIFI
+        scheduleWait -> LaunchResumeGate.WAIT_SCHEDULE
         else -> LaunchResumeGate.RESUME
     }
+
+    /**
+     * Who started this transfer (v4.53 Core 1).
+     * [AUTO] is every start nobody tapped for: the
+     * launch resume, the gate wake, the foreground
+     * park resume and each retry inside one. It
+     * obeys Wi-Fi, budget AND schedule at every
+     * attempt and mid-transfer recheck. [MANUAL_TAP]
+     * is Chief tapping Download/Retry: exempt from
+     * the schedule (his tap is the consent the
+     * window was waiting for), while the Wi-Fi /
+     * budget override still has to be earned at tap
+     * time exactly as v4.40 decided — a clean-Wi-Fi
+     * tap still parks if Wi-Fi drops mid-APK.
+     */
+    enum class TransferOrigin { AUTO, MANUAL_TAP }
 
     /**
      * Mid-transfer / before-retry gate (v4.32): an
@@ -589,12 +625,119 @@ object UpdateDownloadPolicy {
         wifiOnlyDownloads: Boolean,
         metered: Boolean,
         budgetPaused: Boolean,
+        // v4.53 Core 1: the schedule gate joins the
+        // recheck for AUTO transfers only. A manual
+        // tap is exempt from the schedule even when
+        // it earned no Wi-Fi/budget override.
+        scheduleWait: Boolean = false,
+        origin: TransferOrigin = TransferOrigin.AUTO,
     ): AutoTransferGate = when {
         manualOverride -> AutoTransferGate.CONTINUE
         wifiOnlyDownloads && metered ->
             AutoTransferGate.PAUSE_WAIT
         budgetPaused -> AutoTransferGate.PAUSE_WAIT
+        scheduleWait &&
+            origin == TransferOrigin.AUTO ->
+            AutoTransferGate.PAUSE_WAIT
         else -> AutoTransferGate.CONTINUE
+    }
+
+    /**
+     * Later snooze length (v4.53 Core 2): tapping
+     * Later on one version pauses every automatic
+     * start of THAT version for 24 hours. The
+     * pending record and the kept .part stay
+     * exactly as they are; only auto-start waits.
+     */
+    const val LATER_SNOOZE_MS: Long = 24L * 60L * 60L * 1000L
+
+    /**
+     * True while a persisted Later snooze still
+     * binds [versionCode] (v4.53 Core 2). No snooze
+     * stored (an older record without the field,
+     * version -1 / until 0) binds nothing — the
+     * transfer behaves exactly as before. A newer
+     * version is never bound by an older version's
+     * snooze. An expired snooze binds nothing. A
+     * snooze ending implausibly far ahead (the
+     * clock was set back after Later was tapped)
+     * is treated as expired rather than stretching
+     * "not now" past the day Chief asked for; a
+     * small slack covers the tap-to-write moment.
+     */
+    fun laterSnoozeActive(
+        snoozeVersionCode: Long,
+        snoozeUntilMs: Long,
+        versionCode: Long,
+        nowMs: Long,
+    ): Boolean {
+        if (snoozeVersionCode <= 0L ||
+            snoozeUntilMs <= 0L ||
+            versionCode != snoozeVersionCode
+        ) {
+            return false
+        }
+        val remainingMs = snoozeUntilMs - nowMs
+        return remainingMs > 0L &&
+            remainingMs <= LATER_SNOOZE_MS + 5L * 60L * 1000L
+    }
+
+    /** When a Later tap at [nowMs] stops binding. */
+    fun laterSnoozeUntilMs(nowMs: Long): Long =
+        nowMs + LATER_SNOOZE_MS
+
+    /** What dismissing the update dialog means. */
+    enum class DismissAction {
+        /** Downloading: Hide only, transfer runs on. */
+        HIDE_DOWNLOADING,
+
+        /** Installing: Hide only, Android decides. */
+        HIDE_INSTALLING,
+
+        /**
+         * Later (v4.53 Core 2): dialog closes, gate
+         * wake disarms and the version snoozes for
+         * 24 hours so no relaunch or wake auto-starts
+         * what Chief just put off. .part kept.
+         */
+        LATER_SNOOZE,
+
+        /** Nothing on show to put off: plain close. */
+        CLOSE,
+    }
+
+    /**
+     * Dismiss meaning by dialog state (v4.53 Core
+     * 2). Downloading/Installing dismiss is Hide
+     * and never snoozes — the transfer/install is
+     * already running and must not be paused by
+     * hiding its dialog. Available / ready /
+     * permission / failed dismiss is Later and
+     * snoozes that version. Checking dismiss is
+     * Later only when a release/pending record
+     * names a version to snooze; idle/up-to-date
+     * dismiss snoozes nothing.
+     */
+    fun dismissAction(
+        stateKind: String,
+        hasSnoozeTarget: Boolean,
+    ): DismissAction = when (stateKind) {
+        "Downloading" -> DismissAction.HIDE_DOWNLOADING
+        "Installing" -> DismissAction.HIDE_INSTALLING
+        "Available", "ReadyToInstall",
+        "NeedsPermission", "Failed" ->
+            if (hasSnoozeTarget) {
+                DismissAction.LATER_SNOOZE
+            } else {
+                DismissAction.CLOSE
+            }
+        "Checking" ->
+            if (hasSnoozeTarget) {
+                DismissAction.LATER_SNOOZE
+            } else {
+                DismissAction.CLOSE
+            }
+        else -> DismissAction.CLOSE
     }
 
     /**

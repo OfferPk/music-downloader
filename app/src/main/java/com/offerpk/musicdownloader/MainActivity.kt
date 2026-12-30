@@ -1619,6 +1619,15 @@ private fun MainScreen(
     // Every outcome returns the confirmation the button speaks
     // back as a toast and a TalkBack live region.
     var voiceWasPlaying by remember { mutableStateOf(false) }
+    // Ducked-resume outcome of a resolved named
+    // play (v4.53 Core 10): the handler knows
+    // found / ambiguous / fallback, the parse
+    // result alone does not. Null = no named
+    // outcome this listen; read and cleared by
+    // onVoiceListeningEnd, cleared at start.
+    var voiceDuckedResumeOverride by remember {
+        mutableStateOf<Boolean?>(null)
+    }
     fun handleVoiceResult(
         result: VoiceParseResult,
         shownSection: ContentCategory? = null,
@@ -1854,6 +1863,12 @@ private fun MainScreen(
                 // searched, and the loaded track is
                 // never resumed as if it were the
                 // named one.
+                // A hijack candidate (v4.53 Core 10,
+                // "Next Level chalao") is exact-only
+                // too: unique exact plays, ambiguous
+                // exact denies with NO fallback, and
+                // no exact runs the original command
+                // unchanged through this same handler.
                 val scope = com.offerpk.musicdownloader
                     .playback.VoiceNamedPlayPolicy.scopeFor(
                         named = command.category,
@@ -1868,11 +1883,22 @@ private fun MainScreen(
                             songs,
                             command.query,
                             scope,
-                            exactOnly = command.negated,
+                            exactOnly = command.negated ||
+                                command.fallback != null,
                         )
                 ) {
                     is com.offerpk.musicdownloader.playback
                         .VoiceNamedPlayPolicy.Result.Found -> {
+                        voiceDuckedResumeOverride =
+                            VoicePlaybackPolicy
+                                .shouldResumeDuckedAfterNamed(
+                                    found = true,
+                                    ambiguous = false,
+                                    fallback = command.fallback,
+                                    negated = command.negated,
+                                    wasPlayingBeforeListening =
+                                        true,
+                                )
                         playerViewModel.playSong(
                             found.song, songs,
                         )
@@ -1884,21 +1910,53 @@ private fun MainScreen(
                     }
                     is com.offerpk.musicdownloader.playback
                         .VoiceNamedPlayPolicy.Result
-                        .Ambiguous -> namedPlayDenialFeedback(
-                        command.query, scope,
-                        ambiguous = true,
-                    )
-                    com.offerpk.musicdownloader.playback
-                        .VoiceNamedPlayPolicy.Result
-                        .NotFound -> if (command.negated) {
-                        VoiceFeedback(
-                            R.string.voice_refused_negated,
-                        )
-                    } else {
+                        .Ambiguous -> {
+                        // Denial truth (v4.53 Core 10):
+                        // no fallback, and the ducked
+                        // track never resumes under it.
+                        voiceDuckedResumeOverride =
+                            VoicePlaybackPolicy
+                                .shouldResumeDuckedAfterNamed(
+                                    found = false,
+                                    ambiguous = true,
+                                    fallback = command.fallback,
+                                    negated = command.negated,
+                                    wasPlayingBeforeListening =
+                                        true,
+                                )
                         namedPlayDenialFeedback(
                             command.query, scope,
-                            ambiguous = false,
+                            ambiguous = true,
                         )
+                    }
+                    com.offerpk.musicdownloader.playback
+                        .VoiceNamedPlayPolicy.Result
+                        .NotFound -> {
+                        voiceDuckedResumeOverride =
+                            VoicePlaybackPolicy
+                                .shouldResumeDuckedAfterNamed(
+                                    found = false,
+                                    ambiguous = false,
+                                    fallback = command.fallback,
+                                    negated = command.negated,
+                                    wasPlayingBeforeListening =
+                                        true,
+                                )
+                        when {
+                            command.fallback != null ->
+                                handleVoiceResult(
+                                    command.fallback,
+                                    shownSection,
+                                )
+                            command.negated -> VoiceFeedback(
+                                R.string
+                                    .voice_refused_negated,
+                            )
+                            else -> namedPlayDenialFeedback(
+                                command.query, scope,
+                                ambiguous = false,
+                            )
+                        }
                     }
                 }
             }
@@ -2105,17 +2163,23 @@ private fun MainScreen(
     // unless the command itself was Pause.
     val onVoiceListeningStart: () -> Unit = {
         voiceWasPlaying = isPlaying
+        voiceDuckedResumeOverride = null
         if (isPlaying) playerViewModel.pause()
     }
     val onVoiceListeningEnd: (VoiceParseResult?) -> Unit = { result ->
-        if (
-            VoicePlaybackPolicy.shouldResumeDucked(
+        // A resolved named play reports its own
+        // ducked truth (v4.53 Core 10); every
+        // other result reads the parse policy.
+        val resume = voiceDuckedResumeOverride
+            ?.let { it && voiceWasPlaying }
+            ?: VoicePlaybackPolicy.shouldResumeDucked(
                 result,
                 voiceWasPlaying,
             )
-        ) {
+        if (resume) {
             playerViewModel.play()
         }
+        voiceDuckedResumeOverride = null
         voiceWasPlaying = false
     }
 
@@ -2263,6 +2327,9 @@ private fun MainScreen(
                 onVoiceResult = { handleVoiceResult(it) },
                 onVoiceListeningStart = onVoiceListeningStart,
                 onVoiceListeningEnd = onVoiceListeningEnd,
+                onVoiceDuckedResumeOverride = {
+                    voiceDuckedResumeOverride = it
+                },
             )
         }
         return
@@ -3575,6 +3642,46 @@ private fun MainScreen(
                         ).edit().putFloat("speed", speed)
                             .apply()
                     },
+                    // Facebook tab choice (v4.53 Core 4)
+                    // through its engine owner, strict
+                    // enum names both ways.
+                    facebookOptionsProvider = {
+                        app.facebookVideoEngine.mode.value
+                            .name to
+                            app.facebookVideoEngine
+                                .videoQuality.value.name
+                    },
+                    facebookOptionsRestorer =
+                        { mode, quality ->
+                            var written = false
+                            mode?.let { name ->
+                                com.offerpk
+                                    .musicdownloader.download
+                                    .FacebookDownloadOptions
+                                    .Mode.entries
+                                    .firstOrNull {
+                                        it.name == name
+                                    }?.let {
+                                        app.facebookVideoEngine
+                                            .setMode(it)
+                                        written = true
+                                    }
+                            }
+                            quality?.let { name ->
+                                com.offerpk
+                                    .musicdownloader.download
+                                    .FacebookDownloadOptions
+                                    .VideoQuality.entries
+                                    .firstOrNull {
+                                        it.name == name
+                                    }?.let {
+                                        app.facebookVideoEngine
+                                            .setVideoQuality(it)
+                                        written = true
+                                    }
+                            }
+                            written
+                        },
                     categoryMoveHook = { songId, from, to ->
                         libraryViewModel
                             .moveCategoryForRestore(

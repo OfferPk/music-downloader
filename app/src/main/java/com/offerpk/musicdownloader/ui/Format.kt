@@ -87,22 +87,65 @@ fun formatFileSize(
     val kbUnit = if (urdu) "کے بی" else "KB"
     val mbUnit = if (urdu) "ایم بی" else "MB"
     val gbUnit = if (urdu) "جی بی" else "GB"
-    if (bytes < 1024) return "$bytes $b"
-    val kb = bytes / 1024.0
-    if (kb < 1024) {
+    // Negative sizes are unknown, never "-5 B"
+    // (v4.53 Enh5), exactly as views clamp.
+    val size = bytes.coerceAtLeast(0L)
+    if (size < 1024) return "$size $b"
+    // Promotion at the rounding boundary (v4.53
+    // Enh5): 1,048,575 bytes is 1023.999… KB,
+    // which "%.1f" prints as the impossible
+    // "1024.0 KB" — that is 1.0 MB. A value that
+    // rounds up to 1024.0 of its unit is shown
+    // in the next unit instead; GB is the top
+    // unit and keeps its two decimals.
+    val kb = size / 1024.0
+    if (kb < 1023.95) {
         return "%.1f $kbUnit".format(java.util.Locale.US, kb)
     }
     val mb = kb / 1024.0
-    if (mb < 1024) {
+    if (mb < 1023.95) {
         return "%.1f $mbUnit".format(java.util.Locale.US, mb)
     }
     return "%.2f $gbUnit".format(java.util.Locale.US, mb / 1024.0)
 }
 
-private fun formatCompact(value: Double, suffix: String): String {
-    if (value >= 100) return "${value.toInt()}$suffix"
+/**
+ * One scaled view count (v4.53 Enh5): one decimal
+ * under 100 (trimmed when whole), whole numbers
+ * at 100 and over. Returns the shown number so
+ * the caller can promote to the next unit when
+ * rounding reaches it — 999.999K rounds to
+ * 1000K, which is 1M, and 99.999 ہزار rounds to
+ * 100 ہزار, which is 1 لاکھ. The old form printed
+ * the truncated integer after a ".0" rounding
+ * (9.999 لاکھ became "9 لاکھ", 999999 views
+ * "999K"); the rounded number is the truth.
+ */
+private fun formatCompact(
+    value: Double,
+    suffix: String,
+): Pair<Double, String> {
+    if (value >= 100) {
+        val rounded = kotlin.math.round(value)
+        // Whole-number display truncates as before
+        // (350.9M is 350M), except at the promotion
+        // boundary where rounding reaches the
+        // next unit (999.5K and over is 1M).
+        val shown = if (rounded >= 1000) {
+            rounded
+        } else {
+            value.toInt().toDouble()
+        }
+        return shown to "${shown.toInt()}$suffix"
+    }
     val oneDecimal = "%.1f".format(java.util.Locale.US, value)
-    return if (oneDecimal.endsWith(".0")) "${value.toInt()}$suffix" else "$oneDecimal$suffix"
+    val shown = oneDecimal.toDouble()
+    val text = if (oneDecimal.endsWith(".0")) {
+        "${shown.toInt()}$suffix"
+    } else {
+        "$oneDecimal$suffix"
+    }
+    return shown to text
 }
 
 /**
@@ -115,22 +158,39 @@ fun formatViews(
     urdu: Boolean = EffectiveAppLanguage.isUrdu(),
 ): String {
     val v = views.coerceAtLeast(0L)
-    if (urdu) {
-        return when {
-            v >= 10_000_000 ->
-                formatCompact(v / 10_000_000.0, " کروڑ")
-            v >= 100_000 ->
-                formatCompact(v / 100_000.0, " لاکھ")
-            v >= 1_000 ->
-                formatCompact(v / 1_000.0, " ہزار")
-            else -> "$v"
+    // Unit ladder with its promotion ratio (v4.53
+    // Enh5): English steps by 1000 (999999 views
+    // is 1M, never 999K or 1000K), Urdu by 100
+    // (99999 is 1 لاکھ, 999999 is 10 لاکھ, 9999999
+    // is 1 کروڑ). The top unit never promotes.
+    val ladder: List<Pair<Long, String>> = if (urdu) {
+        listOf(
+            10_000_000L to " کروڑ",
+            100_000L to " لاکھ",
+            1_000L to " ہزار",
+        )
+    } else {
+        listOf(
+            1_000_000_000L to "B",
+            1_000_000L to "M",
+            1_000L to "K",
+        )
+    }
+    val ratio = if (urdu) 100.0 else 1000.0
+    for ((index, unit) in ladder.withIndex()) {
+        val (divisor, suffix) = unit
+        if (v < divisor) continue
+        val (shown, text) =
+            formatCompact(v / divisor.toDouble(), suffix)
+        if (shown >= ratio && index > 0) {
+            val (nextDivisor, nextSuffix) = ladder[index - 1]
+            return formatCompact(
+                v / nextDivisor.toDouble(), nextSuffix,
+            ).second
         }
+        return text
     }
-    return when {
-        v >= 1_000_000 -> formatCompact(v / 1_000_000.0, "M")
-        v >= 1_000 -> formatCompact(v / 1_000.0, "K")
-        else -> "$v"
-    }
+    return "$v"
 }
 
 /**

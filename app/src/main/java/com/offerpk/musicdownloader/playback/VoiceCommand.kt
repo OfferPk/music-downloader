@@ -120,6 +120,20 @@ sealed interface VoiceCommand {
          * plays.
          */
         val negated: Boolean = false,
+        /**
+         * The command this utterance would have
+         * been before the exact-title check
+         * (v4.53 Core 10): "Next Level chalao"
+         * carries the Next it would have hijacked
+         * to, "Neend chalao" the sleep refusal.
+         * The handler resolves [query] exact-only;
+         * a unique exact title plays, an ambiguous
+         * exact title is a denial with NO fallback,
+         * and no exact title runs [fallback]
+         * unchanged. Null for an ordinary named
+         * play, whose denial stands as before.
+         */
+        val fallback: VoiceParseResult? = null,
     ) : VoiceCommand
 
     /**
@@ -185,6 +199,18 @@ object VoiceCommandParser {
     private val FAVOURITE_WORDS = listOf(
         "favourites", "favorites", "favourite", "favorite",
         "pasandeeda", "pasandida", "پسندیدہ",
+    )
+
+    // Bare favourite-command vocabulary (v4.53
+    // Core 10): the English list name and its
+    // framing words. Pasandeeda/پسندیدہ is
+    // deliberately absent — it is also a title
+    // word, so "Pasandeeda chalao" exact-checks
+    // first and only then opens the list, while
+    // "favourites chalao" stays the bare list.
+    private val FAVOURITE_COMMAND_VOCAB = setOf(
+        "favourites", "favorites", "favourite",
+        "favorite", "add", "to", "like",
     )
 
     // Marking the playing track. Checked before section and
@@ -507,62 +533,98 @@ object VoiceCommandParser {
         // word ("awaz band chalao") it is not a
         // mute order and reads as before.
         muteCommand(text)?.let { return it }
+        // Explicit-unit orders first (v4.53
+        // Core 10): a named second/minute seek or
+        // a volume noun + direction is an order
+        // with its unit spoken, never a title —
+        // "das second peeche chalao" seeks even
+        // though a play word rides along, and no
+        // exact-title candidate is built for it.
+        // Destructive and negation above still
+        // win over everything here.
+        seekCommand(text)?.let { return it }
+        volumeCommand(text)?.let { return it }
         val pauseIntent = PAUSE.any { hasPhrase(text, it) } &&
             PLAY.none { hasPhrase(text, it) }
         if (PODCAST_WORDS.any { hasPhrase(text, it) }) {
-            return command(
-                if (pauseIntent) {
-                    VoiceCommand.Pause
-                } else {
-                    VoiceCommand.OpenPodcast
-                },
+            return hijackCandidate(
+                text,
+                command(
+                    if (pauseIntent) {
+                        VoiceCommand.Pause
+                    } else {
+                        VoiceCommand.OpenPodcast
+                    },
+                ),
+                PODCAST_WORDS.toSet(),
             )
         }
         if (RADIO_WORDS.any { hasPhrase(text, it) }) {
-            return command(
-                if (pauseIntent) {
-                    VoiceCommand.Pause
-                } else {
-                    VoiceCommand.OpenRadio
-                },
+            return hijackCandidate(
+                text,
+                command(
+                    if (pauseIntent) {
+                        VoiceCommand.Pause
+                    } else {
+                        VoiceCommand.OpenRadio
+                    },
+                ),
+                // "Radio Ga Ga chalao" is a title
+                // first; bare "radio chalao" and
+                // "fm radio chalao" stay the radio.
+                RADIO_WORDS.flatMap { it.split(" ") }
+                    .toSet(),
             )
         }
         if (SHUFFLE_WORDS.any { hasPhrase(text, it) }) {
-            return command(
-                VoiceCommand.SetShuffle(
-                    when {
-                        SWITCH_OFF.any {
-                            hasPhrase(text, it)
-                        } -> false
-                        SWITCH_ON.any {
-                            hasPhrase(text, it)
-                        } -> true
-                        else -> null
-                    },
+            return hijackCandidate(
+                text,
+                command(
+                    VoiceCommand.SetShuffle(
+                        when {
+                            SWITCH_OFF.any {
+                                hasPhrase(text, it)
+                            } -> false
+                            SWITCH_ON.any {
+                                hasPhrase(text, it)
+                            } -> true
+                            else -> null
+                        },
+                    ),
                 ),
+                SHUFFLE_WORDS.toSet() + SWITCH_OFF +
+                    SWITCH_ON,
             )
         }
         if (REPEAT_WORDS.any { hasPhrase(text, it) }) {
-            return command(
-                VoiceCommand.SetRepeat(
-                    when {
-                        SWITCH_OFF.any {
-                            hasPhrase(text, it)
-                        } -> VoiceRepeatMode.OFF
-                        listOf(
-                            "one", "single", "ek", "ایک",
-                        ).any { hasPhrase(text, it) } ->
-                            VoiceRepeatMode.ONE
-                        listOf(
-                            "all", "sab", "saray", "تمام",
-                        ).any { hasPhrase(text, it) } ->
-                            VoiceRepeatMode.ALL
-                        SWITCH_ON.any {
-                            hasPhrase(text, it)
-                        } -> VoiceRepeatMode.ALL
-                        else -> null
-                    },
+            return hijackCandidate(
+                text,
+                command(
+                    VoiceCommand.SetRepeat(
+                        when {
+                            SWITCH_OFF.any {
+                                hasPhrase(text, it)
+                            } -> VoiceRepeatMode.OFF
+                            listOf(
+                                "one", "single", "ek", "ایک",
+                            ).any { hasPhrase(text, it) } ->
+                                VoiceRepeatMode.ONE
+                            listOf(
+                                "all", "sab", "saray", "تمام",
+                            ).any { hasPhrase(text, it) } ->
+                                VoiceRepeatMode.ALL
+                            SWITCH_ON.any {
+                                hasPhrase(text, it)
+                            } -> VoiceRepeatMode.ALL
+                            else -> null
+                        },
+                    ),
                 ),
+                REPEAT_WORDS.toSet() + SWITCH_OFF +
+                    SWITCH_ON + setOf(
+                        "one", "single", "all", "sab",
+                        "saray", "تمام",
+                    ),
             )
         }
         val sleepEndPhrase = SLEEP_END_PHRASES.any {
@@ -603,39 +665,76 @@ object VoiceCommandParser {
                     VoiceCommand.SleepTimer(cancel = true),
                 )
                 // No length named: refuse out loud
-                // rather than guess a timer.
-                else -> VoiceParseResult.Refused(
-                    VoiceRefusal.UNSUPPORTED,
+                // rather than guess a timer — unless
+                // a play word names a title first
+                // (v4.53 Core 10): "Neend chalao" is
+                // an exact-title candidate whose
+                // fallback is this very refusal, so
+                // no exact track still refuses and
+                // never guesses a timer. A named
+                // length / end / cancel above is an
+                // explicit order and never becomes
+                // a candidate. "sleep chalao" stays
+                // the bare refusal: sleep is the
+                // command noun, neend/نیند is also
+                // a title word.
+                else -> hijackCandidate(
+                    text,
+                    VoiceParseResult.Refused(
+                        VoiceRefusal.UNSUPPORTED,
+                    ),
+                    setOf("sleep", "timer"),
                 )
             }
         }
         if (FAVOURITE_CURRENT.any { hasPhrase(text, it) }) {
-            return command(VoiceCommand.FavouriteCurrent)
+            return hijackCandidate(
+                text,
+                command(VoiceCommand.FavouriteCurrent),
+                FAVOURITE_COMMAND_VOCAB,
+            )
         }
         // "add this naat to favourites": the words between add
         // and favourites vary, so match the pair, not a phrase.
         if (hasPhrase(text, "add") &&
             FAVOURITE_WORDS.any { hasPhrase(text, it) }
         ) {
-            return command(VoiceCommand.FavouriteCurrent)
+            return hijackCandidate(
+                text,
+                command(VoiceCommand.FavouriteCurrent),
+                FAVOURITE_COMMAND_VOCAB,
+            )
         }
-        // Seek / volume before transport (v4.51
-        // Core 9): "das second peeche" must seek, not
-        // step to the previous track, and "awaz tez
-        // karo" must never be read as anything else.
-        seekCommand(text)?.let { return it }
-        volumeCommand(text)?.let { return it }
         // Transport before section: "next naat" / "agla gana"
         // steps the queue, it does not open a list. The queue is
         // already one section only, so stepping it cannot mix.
         if (NEXT.any { hasPhrase(text, it) }) {
-            return command(VoiceCommand.Next)
+            // "Next Level chalao" exact-checks
+            // first (v4.53 Core 10); "agla gana
+            // chalao" names no title beyond the
+            // command word and stays Next.
+            return hijackCandidate(
+                text,
+                command(VoiceCommand.Next),
+                NEXT.toSet(),
+            )
         }
         if (PREVIOUS.any { hasPhrase(text, it) }) {
-            return command(VoiceCommand.Previous)
+            return hijackCandidate(
+                text,
+                command(VoiceCommand.Previous),
+                PREVIOUS.toSet(),
+            )
         }
         if (PAUSE.any { hasPhrase(text, it) }) {
-            return command(VoiceCommand.Pause)
+            // "Ruk Ja chalao" exact-checks first;
+            // a bare "ruk" / "band karo" has no
+            // play word and stays Pause.
+            return hijackCandidate(
+                text,
+                command(VoiceCommand.Pause),
+                PAUSE.toSet(),
+            )
         }
         val section = SECTION_WORDS.firstOrNull { (_, words) ->
             words.any { hasPhrase(text, it) }
@@ -644,21 +743,33 @@ object VoiceCommandParser {
             hasPhrase(text, it)
         }
         if (section != null && wantsFavourites) {
-            return command(
-                VoiceCommand.OpenSectionFavourites(section),
+            return hijackCandidate(
+                text,
+                command(
+                    VoiceCommand.OpenSectionFavourites(
+                        section,
+                    ),
+                ),
+                FAVOURITE_COMMAND_VOCAB,
             )
         }
         if (wantsFavourites) {
             // A bare singular "favourite" marks the playing
             // track; the plural / "pasandeeda" opens the list.
+            // With a play word, "Pasandeeda chalao"
+            // exact-checks first (v4.53 Core 10).
             val bareSingular = text == "favourite" ||
                 text == "favorite"
-            return command(
-                if (bareSingular) {
-                    VoiceCommand.FavouriteCurrent
-                } else {
-                    VoiceCommand.OpenFavourites
-                },
+            return hijackCandidate(
+                text,
+                command(
+                    if (bareSingular) {
+                        VoiceCommand.FavouriteCurrent
+                    } else {
+                        VoiceCommand.OpenFavourites
+                    },
+                ),
+                FAVOURITE_COMMAND_VOCAB,
             )
         }
         // Named play (v4.51 Core 7): a play word plus
@@ -708,6 +819,49 @@ object VoiceCommandParser {
 
     private fun command(command: VoiceCommand): VoiceParseResult =
         VoiceParseResult.Command(command)
+
+    /**
+     * Exact-title candidate over a hijacked
+     * command (v4.53 Core 10). A play word plus
+     * title tokens beyond the command's own
+     * vocabulary ("Next Level chalao", "Ruk Ja
+     * chalao", "Radio Ga Ga chalao", "Neend
+     * chalao", "Pasandeeda chalao") carries an
+     * exact-only [VoiceCommand.PlayNamed] with
+     * [original] as its fallback: unique exact
+     * plays, ambiguous exact denies with no
+     * fallback, no exact runs [original]
+     * unchanged. No play word, or nothing beyond
+     * the command vocabulary ("agla gana
+     * chalao", "podcast chalao", "shuffle
+     * chalao"), is the bare command exactly as
+     * before. Destructive, negation and the
+     * explicit-unit orders (seek / volume /
+     * mute / timed / named-length sleep) return
+     * before any branch that calls this, so they
+     * never become candidates.
+     */
+    private fun hijackCandidate(
+        text: String,
+        original: VoiceParseResult,
+        commandVocab: Set<String>,
+    ): VoiceParseResult {
+        if (!wantsPlay(text)) return original
+        val query = fullTitleQuery(text)
+        val stripped = strippedTitleTokens(query)
+        if (stripped.isEmpty() ||
+            stripped.all { it in commandVocab }
+        ) {
+            return original
+        }
+        return command(
+            VoiceCommand.PlayNamed(
+                query,
+                sectionOf(text),
+                fallback = original,
+            ),
+        )
+    }
 
     /**
      * Seek order in [text] (v4.51 Core 9), or null.
@@ -1089,6 +1243,40 @@ object VoicePlaybackPolicy {
             command != VoiceCommand.OpenPodcast &&
             command != VoiceCommand.OpenRadio &&
             !namedDenial
+    }
+
+    /**
+     * Ducked-resume truth after a named play
+     * actually resolved (v4.53 Core 10). The
+     * parse result alone cannot say whether the
+     * exact title was found, ambiguous, or
+     * absent with a fallback command behind it,
+     * so the handler reports the outcome:
+     * found starts its own track (no resume
+     * over it), an ambiguous denial never
+     * resumes the ducked track underneath, a
+     * no-exact fallback resumes exactly as the
+     * bare fallback command would have (Next
+     * resumes, Pause / Podcast / Radio do
+     * not), and a negated no-exact keeps the
+     * v4.52 resume. [wasPlayingBeforeListening]
+     * false never resumes, as above.
+     */
+    fun shouldResumeDuckedAfterNamed(
+        found: Boolean,
+        ambiguous: Boolean,
+        fallback: VoiceParseResult?,
+        negated: Boolean,
+        wasPlayingBeforeListening: Boolean,
+    ): Boolean = when {
+        !wasPlayingBeforeListening -> false
+        found -> false
+        ambiguous -> false
+        fallback != null -> shouldResumeDucked(
+            fallback, wasPlayingBeforeListening = true,
+        )
+        negated -> true
+        else -> false
     }
 }
 

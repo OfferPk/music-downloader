@@ -1300,15 +1300,18 @@ object RadioBrowser {
     }
 
     /**
-     * Heal fetch outcome (v4.51 Core 6): the directory
-     * ANSWERED and does not know the uuid
-     * ([AnsweredEmpty] — the one heal attempt is
-     * spent, persist it) is a different truth from no
-     * mirror answering at all ([TransportFailure] —
-     * offline/garbage/deadline, the heal stays
-     * available for a later play). Collapsing both
-     * into null re-healed the same dead URL on every
-     * cold start.
+     * Heal fetch outcome (v4.51 Core 6, all-mirrors
+     * v4.53 Core 8): the directory ANSWERED and does
+     * not know the uuid ([AnsweredEmpty] — the one
+     * heal attempt is spent, persist it) only when
+     * EVERY mirror answered empty. Any mirror failing
+     * (transport/garbage/deadline) with no station
+     * found is [TransportFailure] — that mirror might
+     * know the uuid, so the heal stays available for
+     * a later play and no attempt burns. Collapsing
+     * both into null re-healed the same dead URL on
+     * every cold start; calling one empty answer
+     * definitive burned the heal on a flaky mirror.
      */
     sealed interface HealFetchOutcome {
         data class Found(
@@ -1325,9 +1328,13 @@ object RadioBrowser {
      * favourite whose stream URL died can be refreshed
      * from the directory instead of failing forever.
      * Blocking; mirrors in order; only the exact uuid
-     * row counts. A mirror that parses but carries no
-     * exact row has answered empty; mirrors that throw
-     * or send garbage have not answered.
+     * row counts, and a Found returns at once even if
+     * an earlier mirror failed. A mirror that parses
+     * but carries no exact row has answered empty;
+     * mirrors that throw, send garbage or never get
+     * asked before the deadline have not answered —
+     * and one such failure makes the whole outcome
+     * TransportFailure unless a station was found.
      */
     fun fetchByUuidOutcome(
         uuid: String,
@@ -1348,24 +1355,36 @@ object RadioBrowser {
             // instead of looping on it forever.
             return HealFetchOutcome.AnsweredEmpty
         }
-        var answered = false
+        var answeredEmpty = 0
+        var failed = false
         for (mirror in MIRRORS) {
             // v4.40: heal deadline between mirrors
-            // AND inside each HTTP call.
-            if (nowMs() - startedAtMs >= deadlineMs) break
+            // AND inside each HTTP call. A mirror the
+            // deadline never reaches has not answered
+            // (v4.53 Core 8), so it counts as failed.
+            if (nowMs() - startedAtMs >= deadlineMs) {
+                failed = true
+                break
+            }
             val url = mirror.removeSuffix("/search") +
                 "/byuuid/" + enc(clean)
             val parsed = runCatching {
                 tryParse(fetch(url))
-            }.getOrNull() ?: continue
-            answered = true
+            }.getOrNull()
+            if (parsed == null) {
+                failed = true
+                continue
+            }
             val station = parsed.stations
                 .firstOrNull { it.uuid == clean }
             if (station != null) {
                 return HealFetchOutcome.Found(station)
             }
+            answeredEmpty++
         }
-        return if (answered) {
+        return if (!failed &&
+            answeredEmpty == MIRRORS.size
+        ) {
             HealFetchOutcome.AnsweredEmpty
         } else {
             HealFetchOutcome.TransportFailure

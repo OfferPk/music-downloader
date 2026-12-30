@@ -693,6 +693,18 @@ object PodcastDownloadManager {
         }
 
     /**
+     * True while an episode transfer is actually
+     * running (v4.53 Enh 1): the shared speed-cap
+     * count reads this beside the queue and the
+     * updater, so every denominator counts the
+     * podcast exactly once.
+     */
+    fun hasActiveTransfer(): Boolean =
+        _episodes.value.any {
+            it.status == PodcastDownloadStatus.DOWNLOADING
+        }
+
+    /**
      * True while an episode waits on the data budget
      * (v4.45): the budget-boundary wake arms for it
      * exactly like a BUDGET-stamp song job, scheduler

@@ -924,6 +924,25 @@ data class BackupSettings(
      * profile and tombstones still never travel.
      */
     val podcastBacklogPrefetchEnabled: Boolean? = null,
+    /**
+     * Facebook tab choice (v4.53 Core 4):
+     * FacebookDownloadOptions Mode / VideoQuality
+     * names, strict — an unknown name is ignored,
+     * never guessed. Absent in older backups =
+     * leave this phone's Facebook choice alone.
+     * The choice lives in the Facebook engine's
+     * own prefs, so it travels through the
+     * provider/restorer hook like podcast speed.
+     */
+    val facebookMode: String? = null,
+    val facebookVideoQuality: String? = null,
+    /**
+     * Sleep finish-track choice (v4.53 Core 4):
+     * the flag only. The armed deadline/total
+     * never travel, so restoring it can never arm
+     * a timer on this phone. Absent = leave as-is.
+     */
+    val sleepTimerFinishTrack: Boolean? = null,
 )
 
 /** A whole parsed backup document. */
@@ -2554,6 +2573,22 @@ internal fun canonicalBackupSettings(
             it in com.offerpk.musicdownloader.download
                 .SavedPodcast.SPEEDS
         },
+        // v4.53 Core 4: strict enum names only,
+        // exactly as parseSettings reads them.
+        facebookMode = string(settings.facebookMode)
+            ?.takeIf { value ->
+                com.offerpk.musicdownloader.download
+                    .FacebookDownloadOptions.Mode.entries
+                    .any { it.name == value }
+            },
+        facebookVideoQuality =
+            string(settings.facebookVideoQuality)
+                ?.takeIf { value ->
+                    com.offerpk.musicdownloader.download
+                        .FacebookDownloadOptions
+                        .VideoQuality.entries
+                        .any { it.name == value }
+                },
     )
 }
 
@@ -3272,6 +3307,16 @@ object BackupFormat {
         }
         settings.podcastSpeed?.let {
             obj.put("podcastSpeed", it.toDouble())
+        }
+        // v4.53 Core 4: absent stays absent.
+        settings.facebookMode?.let {
+            obj.put("facebookMode", it)
+        }
+        settings.facebookVideoQuality?.let {
+            obj.put("facebookVideoQuality", it)
+        }
+        settings.sleepTimerFinishTrack?.let {
+            obj.put("sleepTimerFinishTrack", it)
         }
         return obj
     }
@@ -4013,6 +4058,26 @@ object BackupFormat {
                     it in com.offerpk.musicdownloader.download
                         .SavedPodcast.SPEEDS
                 },
+            // v4.53 Core 4: strict enum names; an
+            // unknown/hand-edited value reads null
+            // and leaves this phone's choice alone.
+            facebookMode = string("facebookMode")
+                ?.takeIf { value ->
+                    com.offerpk.musicdownloader.download
+                        .FacebookDownloadOptions.Mode
+                        .entries.any { it.name == value }
+                },
+            facebookVideoQuality =
+                string("facebookVideoQuality")
+                    ?.takeIf { value ->
+                        com.offerpk.musicdownloader
+                            .download
+                            .FacebookDownloadOptions
+                            .VideoQuality.entries
+                            .any { it.name == value }
+                    },
+            sleepTimerFinishTrack =
+                bool("sleepTimerFinishTrack"),
         )
     }
 }
@@ -4100,6 +4165,23 @@ class BackupManager(
      */
     private val podcastSpeedProvider: (() -> Float?)? = null,
     private val podcastSpeedRestorer: ((Float) -> Unit)? = null,
+    /**
+     * Facebook tab choice (v4.53 Core 4), supplied
+     * by its owner (the Facebook engine's prefs)
+     * exactly like podcast speed: provider returns
+     * (mode name, quality name), either may be
+     * null; restorer applies one field at a time
+     * (the other argument null) and returns false
+     * when nothing was written. Absent provider =
+     * the choice does not travel; absent restorer
+     * = a carried choice is reported as not
+     * applied, never counted as restored.
+     */
+    private val facebookOptionsProvider:
+        (() -> Pair<String?, String?>)? = null,
+    private val facebookOptionsRestorer:
+        ((mode: String?, quality: String?) -> Boolean)? =
+        null,
 ) {
     companion object {
         /**
@@ -4345,8 +4427,14 @@ class BackupManager(
         )
     }
 
-    private fun snapshotSettings(store: SettingsStore): BackupSettings =
-        BackupSettings(
+    private fun snapshotSettings(store: SettingsStore): BackupSettings {
+        // One Facebook snapshot for both fields
+        // (v4.53): invoking the provider twice could
+        // pair a mode from before a tab change with
+        // a quality from after it.
+        val facebookOptions =
+            facebookOptionsProvider?.invoke()
+        return BackupSettings(
             bluetoothAutoplay = store.bluetoothAutoplay,
             carModeOpenOnBluetooth = store.carModeOpenOnBluetooth,
             autoResume = store.autoResume,
@@ -4506,7 +4594,29 @@ class BackupManager(
                     it in com.offerpk.musicdownloader.download
                         .SavedPodcast.SPEEDS
                 },
+            // v4.53 Core 4: Facebook choice through
+            // its owner, strict names only so a
+            // corrupt saved value can never block
+            // the whole export; sleep finish-track
+            // flag from the store (deadline/total
+            // never travel).
+            facebookMode = facebookOptions
+                ?.first?.takeIf { value ->
+                    com.offerpk.musicdownloader.download
+                        .FacebookDownloadOptions.Mode
+                        .entries.any { it.name == value }
+                },
+            facebookVideoQuality = facebookOptions
+                ?.second?.takeIf { value ->
+                    com.offerpk.musicdownloader.download
+                        .FacebookDownloadOptions
+                        .VideoQuality.entries
+                        .any { it.name == value }
+                },
+            sleepTimerFinishTrack =
+                store.sleepTimerFinishTrack,
         )
+    }
 
     /**
      * The same backup document as [exportJson], wrapped in the
@@ -4878,13 +4988,41 @@ class BackupManager(
                     countSettingsChanges(
                         effectiveBackupSettings(
                             current,
-                            if (podcastSpeedRestorer == null) {
-                                backupSettings.copy(
-                                    podcastSpeed = null,
-                                )
-                            } else {
-                                backupSettings
-                            },
+                            // A carried value whose owner
+                            // is not wired cannot land:
+                            // podcast speed (v4.36) and
+                            // the Facebook choice (v4.53)
+                            // never count as a promised
+                            // change without a restorer.
+                            backupSettings.copy(
+                                podcastSpeed =
+                                    if (podcastSpeedRestorer ==
+                                        null
+                                    ) {
+                                        null
+                                    } else {
+                                        backupSettings
+                                            .podcastSpeed
+                                    },
+                                facebookMode =
+                                    if (facebookOptionsRestorer ==
+                                        null
+                                    ) {
+                                        null
+                                    } else {
+                                        backupSettings
+                                            .facebookMode
+                                    },
+                                facebookVideoQuality =
+                                    if (facebookOptionsRestorer ==
+                                        null
+                                    ) {
+                                        null
+                                    } else {
+                                        backupSettings
+                                            .facebookVideoQuality
+                                    },
+                            ),
                         ),
                         current,
                     )
@@ -6559,6 +6697,44 @@ class BackupManager(
                 }
                 restorer(speed)
             }
+            // v4.53 Core 4: strict enum names through
+            // the Facebook owner; unknown name or an
+            // unwired restorer writes nothing and
+            // reports not-written, so restore/undo
+            // never count a change that did not land.
+            "facebookMode" -> {
+                val restorer = facebookOptionsRestorer
+                    ?: return false
+                val mode = value as? String
+                if (mode == null ||
+                    com.offerpk.musicdownloader.download
+                        .FacebookDownloadOptions.Mode
+                        .entries.none { it.name == mode }
+                ) {
+                    return false
+                }
+                if (!restorer(mode, null)) return false
+            }
+            "facebookVideoQuality" -> {
+                val restorer = facebookOptionsRestorer
+                    ?: return false
+                val quality = value as? String
+                if (quality == null ||
+                    com.offerpk.musicdownloader.download
+                        .FacebookDownloadOptions
+                        .VideoQuality.entries
+                        .none { it.name == quality }
+                ) {
+                    return false
+                }
+                if (!restorer(null, quality)) {
+                    return false
+                }
+            }
+            // Flag only: deadline/total untouched, so
+            // restore/undo can never arm a timer.
+            "sleepTimerFinishTrack" ->
+                store.saveSleepTimerFinishTrack(bool())
             else -> Unit
         }
         return true

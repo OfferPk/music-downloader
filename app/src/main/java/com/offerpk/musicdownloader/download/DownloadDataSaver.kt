@@ -149,6 +149,32 @@ object DownloadDataSaver {
         }
     }
 
+    /**
+     * Shared active-transfer count for the global
+     * speed cap (v4.53 Enh 1): queue jobs, the
+     * podcast episode and the updater transfer all
+     * draw from the one global cap, so every
+     * denominator must count all three. Before,
+     * the queue counted the podcast but not the
+     * updater, and the updater counted the queue
+     * but not the podcast — two transfers could
+     * each take a share computed as if the other
+     * did not exist and together exceed the cap
+     * Chief set. Callers pass their own transfer
+     * as active (the queue count already includes
+     * a queued job; a podcast/updater caller marks
+     * itself), so the result is at least 1 for a
+     * running transfer and the share math never
+     * divides by zero.
+     */
+    fun sharedActiveTransferCount(
+        queueActive: Int,
+        podcastActive: Boolean,
+        updaterActive: Boolean,
+    ): Int = queueActive.coerceAtLeast(0) +
+        (if (podcastActive) 1 else 0) +
+        (if (updaterActive) 1 else 0)
+
     /** yt-dlp `--limit-rate` value ("512K"), or null for unlimited. */
     fun ytDlpLimitRateArg(kbPerSec: Int): String? {
         val sanitized = sanitizeSpeedKbPerSec(kbPerSec)

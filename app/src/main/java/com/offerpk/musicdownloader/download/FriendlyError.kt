@@ -222,6 +222,13 @@ internal fun classifyDownloadError(raw: String): DownloadErrorKind {
         // still names storage, never the connection.
         isStrongStorageFailure(lower) ->
             DownloadErrorKind.STORAGE
+        // v4.53 Core 3: a proven-impossible storage
+        // estimate is a storage failure — every
+        // client writes to the same disk, so the
+        // client loop and plain/native fallbacks
+        // must not retry it.
+        SaveFolderPolicy.ESTIMATE_MARKER in lower ->
+            DownloadErrorKind.STORAGE
         // Engine-broken next: a broken bundle's wording
         // re-initialises the engine, the one recovery that
         // can fix it.

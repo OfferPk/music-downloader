@@ -135,6 +135,7 @@ import com.offerpk.musicdownloader.playback.QueueDuplicatePlanner
 import com.offerpk.musicdownloader.playback.QueuePlaylistPlanner
 import com.offerpk.musicdownloader.playback.SeekSkipPolicy
 import com.offerpk.musicdownloader.playback.QueueHistorySummary
+import com.offerpk.musicdownloader.playback.QueueDragHeightPolicy
 import com.offerpk.musicdownloader.playback.QueueDropTickPolicy
 import com.offerpk.musicdownloader.playback.QueueSearchPolicy
 import com.offerpk.musicdownloader.playback.QueueSyncPolicy
@@ -2301,6 +2302,14 @@ fun NowPlayingScreen(
             val queueListState = rememberLazyListState()
             var dragOffsetY by remember { mutableFloatStateOf(0f) }
             var queueRowHeightsPx by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
+            // Dragged row's height captured at drag
+            // start (v4.53 Extra): the index-keyed
+            // map above would hand back a
+            // neighbour's height after the first
+            // swap. Cleared with every drag end.
+            var capturedDragRowHeightPx by remember {
+                mutableStateOf<Int?>(null)
+            }
             val haptics = LocalHapticFeedback.current
             // Latest values for the drag gesture, whose pointerInput
             // must not restart (and cancel the drag) when the queue
@@ -2323,6 +2332,7 @@ fun NowPlayingScreen(
                     draggingQueueIndex = null
                     dragStartQueueIndex = null
                     lastQueueTickAtMs = null
+                    capturedDragRowHeightPx = null
                     dragOffsetY = 0f
                 }
             }
@@ -2411,11 +2421,23 @@ fun NowPlayingScreen(
                         draggingQueueIndex = null
                         dragStartQueueIndex = null
                         lastQueueTickAtMs = null
+                        capturedDragRowHeightPx = null
                         dragOffsetY = 0f
                         break
                     }
-                    val draggedRowHeightPx = queueRowHeightsPx[dragging] ?: 0
-                    if (draggedRowHeightPx <= 0) continue
+                    // Captured height (v4.53 Extra),
+                    // never the neighbour now sitting
+                    // at the dragged index.
+                    val draggedRowHeightPx =
+                        QueueDragHeightPolicy.heightFor(
+                            capturedDragRowHeightPx,
+                            queueRowHeightsPx[dragging],
+                        ) ?: continue
+                    capturedDragRowHeightPx =
+                        QueueDragHeightPolicy.capture(
+                            capturedDragRowHeightPx,
+                            draggedRowHeightPx,
+                        )
                     val layout = queueListState.layoutInfo
                     // Display position of the dragged row,
                     // found by its real queue index (v3.78)
@@ -2978,6 +3000,20 @@ fun NowPlayingScreen(
                                                 latestQueueIndex
                                             dragStartQueueIndex =
                                                 draggingQueueIndex
+                                            // Capture this
+                                            // row's height
+                                            // now (v4.53
+                                            // Extra); the
+                                            // whole drag
+                                            // runs on it.
+                                            capturedDragRowHeightPx =
+                                                QueueDragHeightPolicy
+                                                    .capture(
+                                                        null,
+                                                        queueRowHeightsPx[
+                                                            latestQueueIndex
+                                                        ],
+                                                    )
                                             dragOffsetY = 0f
                                             haptics.performHapticFeedback(
                                                 HapticFeedbackType.LongPress,
@@ -3016,6 +3052,7 @@ fun NowPlayingScreen(
                                             draggingQueueIndex = null
                                             dragStartQueueIndex = null
                                             lastQueueTickAtMs = null
+                                            capturedDragRowHeightPx = null
                                             dragOffsetY = 0f
                                         },
                                         onDragCancel = {
@@ -3023,16 +3060,37 @@ fun NowPlayingScreen(
                                             draggingQueueIndex = null
                                             dragStartQueueIndex = null
                                             lastQueueTickAtMs = null
+                                            capturedDragRowHeightPx = null
                                             dragOffsetY = 0f
                                         },
                                         onVerticalDrag = { change, dragAmount ->
                                             change.consume()
                                             val dragging = draggingQueueIndex
                                                 ?: return@detectVerticalDragGestures
+                                            // Captured height
+                                            // (v4.53 Extra):
+                                            // swaps change
+                                            // the index, not
+                                            // the row.
+                                            val rowHeightPx =
+                                                QueueDragHeightPolicy
+                                                    .heightFor(
+                                                        capturedDragRowHeightPx,
+                                                        queueRowHeightsPx[
+                                                            dragging
+                                                        ],
+                                                    )
+                                                    ?: return@detectVerticalDragGestures
+                                            capturedDragRowHeightPx =
+                                                QueueDragHeightPolicy
+                                                    .capture(
+                                                        capturedDragRowHeightPx,
+                                                        rowHeightPx,
+                                                    )
                                             val step = queueDragStep(
                                                 draggingIndex = dragging,
                                                 offsetPx = dragOffsetY + dragAmount,
-                                                rowHeightPx = queueRowHeightsPx[dragging] ?: return@detectVerticalDragGestures,
+                                                rowHeightPx = rowHeightPx,
                                                 firstMovableIndex =
                                                     latestCurrentIndex + 1,
                                                 lastMovableIndex =

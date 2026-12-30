@@ -214,16 +214,23 @@ fun SearchScreen(
     val offlineIndex = remember(downloadedSongs) {
         LibrarySearchText.indexSongs(downloadedSongs)
     }
+    // Library badge numbers over the full library
+    // (v4.53 Enh3), the same numbering Library rows
+    // wear, so a numeric offline query finds the
+    // badge row on top with its true section label.
+    val offlineNumbersBySongId = remember(downloadedSongs) {
+        LibraryListLogic.numbersBySongId(downloadedSongs)
+    }
     var offlineLimit by rememberSaveable(query) {
         mutableStateOf(20)
     }
     val offlinePage = remember(
         offlineIndex, debouncedQuery, offlineLimit,
-        filters.category,
+        filters.category, offlineNumbersBySongId,
     ) {
         SearchResultsPolicy.offlineDownloadedMatchesPage(
             offlineIndex, debouncedQuery, offlineLimit,
-            filters.category,
+            filters.category, offlineNumbersBySongId,
         )
     }
     val offlineMatches = offlinePage.first

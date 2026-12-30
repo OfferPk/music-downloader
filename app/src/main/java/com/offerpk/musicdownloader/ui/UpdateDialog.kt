@@ -17,6 +17,7 @@ import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.update.LatestRelease
 import com.offerpk.musicdownloader.update.UpdateCheckResult
 import com.offerpk.musicdownloader.update.UpdateLastCheck
+import com.offerpk.musicdownloader.update.UpdateLaterSnooze
 import com.offerpk.musicdownloader.update.UpdateLogic
 import com.offerpk.musicdownloader.update.UpdateManualAction
 import com.offerpk.musicdownloader.update.UpdateState
@@ -395,6 +396,31 @@ fun updateStatusText(state: UpdateState, installedVersionName: String): String {
         is UpdateState.NeedsPermission -> stringResource(R.string.settings_updates_permission)
         is UpdateState.Failed -> state.message
     }
+}
+
+/**
+ * Settings Later-snooze subline (v4.53 Core 2):
+ * while a snooze binds, the row names the paused
+ * version and when automatic starts may resume,
+ * instead of looking idle while a pending update
+ * silently waits. Null when no snooze binds.
+ */
+@Composable
+fun updateLaterSnoozeText(
+    snooze: UpdateLaterSnooze?,
+): String? {
+    if (snooze == null) return null
+    val whenText = java.text.DateFormat
+        .getDateTimeInstance(
+            java.text.DateFormat.SHORT,
+            java.text.DateFormat.SHORT,
+            EffectiveAppLanguage.locale(),
+        ).format(java.util.Date(snooze.untilMs))
+    return stringResource(
+        R.string.settings_updates_later_snoozed,
+        snooze.versionName,
+        whenText,
+    )
 }
 
 /**

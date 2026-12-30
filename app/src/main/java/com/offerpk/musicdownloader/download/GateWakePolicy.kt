@@ -209,27 +209,60 @@ object GateWakePolicy {
 
     /**
      * Why the updater transfer is gate-parked (v4.50
-     * Core 1). Persisted beside the park flag so the
-     * wake arming survives process death with the
-     * reason intact: a budget-only park must arm the
-     * daily/monthly boundary wake and must NOT arm the
-     * UNMETERED Wi-Fi wake — on validated Wi-Fi with
+     * Core 1; schedule added v4.53 Core 1). Persisted
+     * beside the park flag so the wake arming survives
+     * process death with the reason intact: a
+     * budget-only park must arm the daily/monthly
+     * boundary wake and must NOT arm the UNMETERED
+     * Wi-Fi wake — on validated Wi-Fi with
      * Wi-Fi-unlimited off, that wake's 60-second
      * backstop refired forever into a still-PAUSE
-     * budget (the v4.49 gap). [UNKNOWN] is a legacy
-     * park saved before the reason existed (or a park
-     * whose gate opened in the race): it arms like
-     * before, both wakes, and the first wake re-parks
-     * with the true reason if a gate still blocks.
+     * budget (the v4.49 gap). The same loop waited
+     * for a schedule park (window closed / quiet
+     * hours / waiting for the charger) on validated
+     * Wi-Fi, so every combination of the three gates
+     * now has its own reason and each wake arms only
+     * for a blocker it can actually release.
+     * [UNKNOWN] is a legacy park saved before the
+     * reason existed (or a park whose gate opened in
+     * the race): it arms like before, both wakes,
+     * and the first wake re-parks with the true
+     * reason if a gate still blocks. The old
+     * encodings ("wifi"/"budget"/"both"/"") decode
+     * exactly as before — a park saved by an older
+     * version keeps its meaning.
      */
     enum class UpdaterParkReason {
-        WIFI, BUDGET, BOTH, UNKNOWN;
+        WIFI, BUDGET, SCHEDULE, BOTH,
+        WIFI_SCHEDULE, BUDGET_SCHEDULE, ALL, UNKNOWN;
+
+        /** The Wi-Fi gate is one of the blockers. */
+        val hasWifi: Boolean
+            get() = this == WIFI || this == BOTH ||
+                this == WIFI_SCHEDULE || this == ALL ||
+                this == UNKNOWN
+
+        /** The budget gate is one of the blockers. */
+        val hasBudget: Boolean
+            get() = this == BUDGET || this == BOTH ||
+                this == BUDGET_SCHEDULE || this == ALL ||
+                this == UNKNOWN
+
+        /** The schedule gate is one of the blockers. */
+        val hasSchedule: Boolean
+            get() = this == SCHEDULE ||
+                this == WIFI_SCHEDULE ||
+                this == BUDGET_SCHEDULE || this == ALL
 
         /** Persisted form (device prefs only). */
         fun encode(): String = when (this) {
             WIFI -> "wifi"
             BUDGET -> "budget"
+            SCHEDULE -> "schedule"
             BOTH -> "both"
+            WIFI_SCHEDULE -> "wifi+schedule"
+            BUDGET_SCHEDULE -> "budget+schedule"
+            ALL -> "all"
             UNKNOWN -> ""
         }
 
@@ -239,48 +272,68 @@ object GateWakePolicy {
                 when (raw?.trim()?.lowercase()) {
                     "wifi" -> WIFI
                     "budget" -> BUDGET
+                    "schedule" -> SCHEDULE
                     "both" -> BOTH
+                    "wifi+schedule" -> WIFI_SCHEDULE
+                    "budget+schedule" -> BUDGET_SCHEDULE
+                    "all" -> ALL
                     else -> UNKNOWN
                 }
         }
     }
 
     /**
-     * The park reason from the two gate truths at park
-     * time (v4.50 Core 1). Neither blocking is the
-     * race where the gate opened between the pause
-     * decision and the park: [UpdaterParkReason.UNKNOWN]
-     * keeps the legacy both-wakes arming, and the wake
-     * simply resumes the auto transfer.
+     * The park reason from the gate truths at park
+     * time (v4.50 Core 1; schedule v4.53 Core 1).
+     * None blocking is the race where the gate
+     * opened between the pause decision and the
+     * park: [UpdaterParkReason.UNKNOWN] keeps the
+     * legacy both-wakes arming, and the wake simply
+     * resumes the auto transfer.
      */
     fun updaterParkReason(
         wifiBlocked: Boolean,
         budgetPaused: Boolean,
+        scheduleBlocked: Boolean = false,
     ): UpdaterParkReason = when {
+        wifiBlocked && budgetPaused && scheduleBlocked ->
+            UpdaterParkReason.ALL
         wifiBlocked && budgetPaused ->
             UpdaterParkReason.BOTH
+        wifiBlocked && scheduleBlocked ->
+            UpdaterParkReason.WIFI_SCHEDULE
+        budgetPaused && scheduleBlocked ->
+            UpdaterParkReason.BUDGET_SCHEDULE
         wifiBlocked -> UpdaterParkReason.WIFI
         budgetPaused -> UpdaterParkReason.BUDGET
+        scheduleBlocked -> UpdaterParkReason.SCHEDULE
         else -> UpdaterParkReason.UNKNOWN
     }
 
     /**
      * UNMETERED Wi-Fi wake for the parked updater
-     * (v4.50 Core 1): every reason except a proven
-     * budget-only park whose budget still pauses and
-     * whose Wi-Fi gate is open. That park on validated
-     * Wi-Fi would otherwise refire the 60-second
-     * backstop into a still-PAUSE budget forever; its
-     * release is the boundary wake below. Two live
-     * truths re-arm it for a budget park: the Wi-Fi
-     * gate has since closed ([wifiBlockedNow] — Wi-Fi
-     * arrival is now a real release step), or the
-     * budget no longer pauses ([budgetPausedNow]
-     * false — settings raised/removed it, so the gate
-     * is open and the bounded backstop resumes the
-     * transfer and clears the park; no loop, because
-     * a resumed transfer disarms). Defaults keep the
-     * parked-reason-only reading.
+     * (v4.50 Core 1; schedule v4.53 Core 1): armed
+     * when Wi-Fi arrival is a real release step —
+     * the park names Wi-Fi, or the Wi-Fi gate has
+     * since closed ([wifiBlockedNow]) — or when
+     * every blocker has cleared, so the bounded
+     * backstop resumes the transfer and clears the
+     * park (no loop: a resumed transfer disarms).
+     * Two suppressions keep the 60-second validated
+     * backstop from looping into a blocker Wi-Fi
+     * cannot release: the proven budget-only park
+     * whose budget still pauses (v4.50, unchanged),
+     * and any park on proven validated Wi-Fi
+     * ([validatedWifiNow]) whose schedule still
+     * waits ([scheduleBlockedNow]) while the Wi-Fi
+     * gate itself is open — the schedule wake
+     * carries that park instead. A schedule/budget
+     * park with no Wi-Fi blocker and a blocker
+     * still standing arms nothing here either; its
+     * own wake is the release. A Later snooze
+     * ([snoozed], v4.53 Core 2) arms nothing at
+     * all: the user's "not now" outranks every
+     * wake until it expires or they tap Download.
      */
     fun updaterWifiWakeNeeded(
         gateParked: Boolean,
@@ -288,29 +341,79 @@ object GateWakePolicy {
         reason: UpdaterParkReason,
         wifiBlockedNow: Boolean = false,
         budgetPausedNow: Boolean = true,
-    ): Boolean = updaterWakeNeeded(
-        gateParked, hasPendingRecord,
-    ) && (reason != UpdaterParkReason.BUDGET ||
-        wifiBlockedNow || !budgetPausedNow)
+        scheduleBlockedNow: Boolean = false,
+        validatedWifiNow: Boolean = false,
+        snoozed: Boolean = false,
+    ): Boolean {
+        if (snoozed ||
+            !updaterWakeNeeded(gateParked, hasPendingRecord)
+        ) {
+            return false
+        }
+        if (validatedWifiNow && scheduleBlockedNow &&
+            !wifiBlockedNow
+        ) {
+            return false
+        }
+        if (reason == UpdaterParkReason.BUDGET &&
+            !wifiBlockedNow && budgetPausedNow
+        ) {
+            return false
+        }
+        return reason.hasWifi || wifiBlockedNow ||
+            (!budgetPausedNow && !scheduleBlockedNow)
+    }
 
     /**
      * Budget-boundary wake for the parked updater
-     * (v4.50 Core 1): a budget/both/legacy park arms
-     * the daily-midnight or month-start boundary wake
-     * (the caller still requires a budget actually
-     * full, and [budgetBoundaryDelayMs] picks the
-     * releasing boundary). A proven Wi-Fi-only park
-     * does not: when Wi-Fi arrives its wake re-checks
-     * the budget and re-parks as budget/both if the
-     * budget has filled meanwhile.
+     * (v4.50 Core 1): a park naming the budget (or
+     * a legacy park) arms the daily-midnight or
+     * month-start boundary wake (the caller still
+     * requires a budget actually full, and
+     * [budgetBoundaryDelayMs] picks the releasing
+     * boundary). A proven Wi-Fi-only or
+     * schedule-only park does not: when its gate
+     * opens, that wake re-checks the budget and
+     * re-parks naming it if the budget has filled
+     * meanwhile. A Later snooze arms nothing.
      */
     fun updaterBudgetWakeNeeded(
         gateParked: Boolean,
         hasPendingRecord: Boolean,
         reason: UpdaterParkReason,
-    ): Boolean = updaterWakeNeeded(
+        snoozed: Boolean = false,
+    ): Boolean = !snoozed && updaterWakeNeeded(
         gateParked, hasPendingRecord,
-    ) && reason != UpdaterParkReason.WIFI
+    ) && reason.hasBudget
+
+    /**
+     * Schedule wake for the parked updater (v4.53
+     * Core 1): the window opening (or quiet hours
+     * ending, or the charger arriving — the
+     * WorkManager constraints carry those) is a
+     * real release step while the schedule blocks
+     * the transfer now ([scheduleBlockedNow]),
+     * whatever stamp the park was saved with — a
+     * Wi-Fi park saved before the window closed is
+     * schedule-held too. A park that names the
+     * schedule also arms it when the schedule has
+     * since opened, so a stranded schedule park
+     * still gets its one poke and re-parks with
+     * the true reason if another gate holds; the
+     * caller's wake-delay rule cancels the work
+     * when time and conditions already allow, so
+     * this cannot loop. A Later snooze arms
+     * nothing.
+     */
+    fun updaterScheduleWakeNeeded(
+        gateParked: Boolean,
+        hasPendingRecord: Boolean,
+        reason: UpdaterParkReason,
+        scheduleBlockedNow: Boolean,
+        snoozed: Boolean = false,
+    ): Boolean = !snoozed && updaterWakeNeeded(
+        gateParked, hasPendingRecord,
+    ) && (reason.hasSchedule || scheduleBlockedNow)
 
     /**
      * True while a podcast episode waits on the Wi-Fi

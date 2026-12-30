@@ -24,11 +24,16 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
+    <!-- Decorative artwork (v4.53 Enh4): the title,
+         artist and TalkBack summary already name
+         the track, so the picture carries no
+         separate description stop. -->
     <ImageView
         android:id="@+id/widget_artwork"
         android:layout_width="56dp"
         android:layout_height="56dp"
-        android:contentDescription="@string/widget_artwork"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
         android:scaleType="centerCrop"
         android:src="@mipmap/ic_launcher" />
 

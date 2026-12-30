@@ -141,18 +141,23 @@ object ContentCategoryClassifier {
     }
 
     /**
-     * Strong-evidence categories present in [title]
-     * (v4.44): Naat and/or Qawwali, both when both
-     * kinds of evidence appear. Batch hint routing
-     * uses this to refuse a guess on conflicting
-     * evidence (category null, real title classifies
-     * later) instead of classifyForAi's first-wins.
-     * Weak Naat words are not strong evidence here.
+     * Strong-evidence categories present in the text
+     * (v4.44, artist/tags v4.53 Core 5): Naat and/or
+     * Qawwali, both when both kinds of evidence
+     * appear. Batch hint routing uses this to refuse
+     * a guess on conflicting evidence (category null,
+     * real title classifies later) instead of
+     * classifyForAi's first-wins. Weak Naat words are
+     * not strong evidence here.
      */
     fun evidenceCategories(
         title: String,
+        artist: String = "",
+        tags: String = "",
     ): Set<ContentCategory> {
-        val haystack = foldScript(" $title ").lowercase()
+        val haystack = foldScript(
+            " $title $artist $tags ",
+        ).lowercase()
         val out = mutableSetOf<ContentCategory>()
         if (NAAT_KEYWORDS.any { matches(haystack, it) }) {
             out += ContentCategory.NAAT
@@ -162,6 +167,46 @@ object ContentCategoryClassifier {
         }
         return out
     }
+
+    /**
+     * Conflicting strong evidence (v4.53 Core 5):
+     * Naat AND Qawwali keywords both present, in any
+     * of title/artist/tags. Neither section may claim
+     * such a candidate automatically.
+     */
+    fun hasConflictingStrongEvidence(
+        title: String,
+        artist: String = "",
+        tags: String = "",
+    ): Boolean {
+        val evidence = evidenceCategories(title, artist, tags)
+        return ContentCategory.NAAT in evidence &&
+            ContentCategory.QAWWALI in evidence
+    }
+
+    /**
+     * Unambiguous AI classifier (v4.53 Core 5): like
+     * [classifyForAi], except conflicting Naat +
+     * Qawwali strong evidence reads as UNKNOWN (null)
+     * instead of Qawwali first-wins. AI download /
+     * ranking / Review paths use this, so a conflict
+     * is held for the user's own Review pick (when it
+     * matches taste) and never auto-files into either
+     * section. A single strong kind, explicit Songs
+     * evidence and weak Naat words behave exactly as
+     * [classifyForAi]; the legacy [classify] fallback
+     * is untouched.
+     */
+    fun classifyForAiUnambiguous(
+        title: String,
+        artist: String = "",
+        tags: String = "",
+    ): ContentCategory? =
+        if (hasConflictingStrongEvidence(title, artist, tags)) {
+            null
+        } else {
+            classifyForAi(title, artist, tags)
+        }
 
     fun classifyForAi(
         title: String,

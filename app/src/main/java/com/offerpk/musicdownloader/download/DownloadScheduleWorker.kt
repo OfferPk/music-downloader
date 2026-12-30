@@ -159,6 +159,15 @@ object DownloadScheduleWork {
             podcastScheduleBlocked =
                 podcastSchedule.decision ==
                     ScheduleDecision.WAIT,
+            // v4.53 Core 1: the updater obeys the
+            // maintenance schedule (either in-scope
+            // kind waiting), so its Wi-Fi wake
+            // suppression reads that same truth.
+            updaterScheduleBlocked =
+                songSchedule.decision ==
+                    ScheduleDecision.WAIT ||
+                    podcastSchedule.decision ==
+                    ScheduleDecision.WAIT,
         )
         syncBudgetWake(
             settings, workManager, savedJobs, nowMs,
@@ -246,7 +255,25 @@ object DownloadScheduleWork {
             wifiPresent = hasUnmeteredInternet(context),
             chargingPresent = isCharging(context),
             secondOfMinute = now.get(Calendar.SECOND),
-        )
+        ) ?: if (updaterScheduleReadyNow(
+                context, settings, nowMs,
+                songSchedule, podcastSchedule,
+            )
+        ) {
+            // v4.53 Core 1: time rules already allow
+            // a start, so no boundary wake is armed —
+            // but a schedule-parked updater transfer
+            // whose every gate is now clear still
+            // needs one poke (e.g. Chief just edited
+            // the schedule open in Settings). Five
+            // seconds, once: the worker pokes, the
+            // transfer starts and clears the park, or
+            // a remaining blocker re-stamps the park
+            // and this override no longer applies.
+            5L
+        } else {
+            null
+        }
         if (wakeDelay == null) {
             workManager.cancelUniqueWork(UNIQUE_WORK)
             return
@@ -299,6 +326,7 @@ object DownloadScheduleWork {
         budgetPausedNow: Boolean,
         songScheduleBlocked: Boolean,
         podcastScheduleBlocked: Boolean,
+        updaterScheduleBlocked: Boolean = false,
     ) {
         val meteredNow = isMetered(context)
         val wifiBlockedNow = settings.wifiOnlyDownloads &&
@@ -352,6 +380,17 @@ object DownloadScheduleWork {
             reason = settings.updateGateParkReason,
             wifiBlockedNow = wifiBlockedNow,
             budgetPausedNow = budgetPausedNow,
+            // v4.53 Core 1: on validated Wi-Fi with
+            // the schedule still waiting, Wi-Fi is
+            // not the blocker — suppress the
+            // 60-second backstop loop; the schedule
+            // wake carries the park. Core 2: a Later
+            // snooze arms nothing.
+            scheduleBlockedNow = updaterScheduleBlocked,
+            validatedWifiNow = validatedWifiNow,
+            snoozed = settings.updateLaterSnoozed(
+                settings.updateDownloadVersionCode, nowMs,
+            ),
         )
         if (!needed) {
             workManager.cancelUniqueWork(WIFI_WORK)
@@ -431,6 +470,11 @@ object DownloadScheduleWork {
                         settings.updateDownloadId != -1L &&
                             settings.updateDownloadId != 0L,
                     reason = settings.updateGateParkReason,
+                    // v4.53 Core 2: Later arms nothing.
+                    snoozed = settings.updateLaterSnoozed(
+                        settings.updateDownloadVersionCode,
+                        nowMs,
+                    ),
                 ))
         val delayMs = if (needed) {
             GateWakePolicy.budgetBoundaryDelayMs(
@@ -462,6 +506,40 @@ object DownloadScheduleWork {
      * episode store is read directly so this also works before
      * the podcast manager has initialised.
      */
+    /**
+     * A schedule-parked updater transfer that could
+     * start right now (v4.53 Core 1): park + pending
+     * record, schedule stamp, schedule no longer
+     * waiting, no Wi-Fi/budget blocker, no Later
+     * snooze, and no updater lane already running
+     * (an installing lane must not be poked in a
+     * loop). Pure settings truth; the wake only
+     * pokes and every gate rechecks there.
+     */
+    private fun updaterScheduleReadyNow(
+        context: Context,
+        settings: SettingsStore,
+        nowMs: Long,
+        songSchedule: ScheduleStatus,
+        podcastSchedule: ScheduleStatus,
+    ): Boolean =
+        settings.updateGateParked &&
+            settings.updateDownloadId != -1L &&
+            settings.updateDownloadId != 0L &&
+            settings.updateGateParkReason.hasSchedule &&
+            songSchedule.decision != ScheduleDecision.WAIT &&
+            podcastSchedule.decision !=
+                ScheduleDecision.WAIT &&
+            !settings.updateLaterSnoozed(
+                settings.updateDownloadVersionCode, nowMs,
+            ) &&
+            !(settings.wifiOnlyDownloads &&
+                isMetered(context)) &&
+            budgetStatus(context, settings).decision !=
+                BudgetDecision.PAUSE &&
+            com.offerpk.musicdownloader.update
+                .UpdateViewModel.laneStatus.value == null
+
     private fun hasHeldJobs(
         settings: SettingsStore,
         config: ScheduleConfig,
@@ -504,9 +582,36 @@ object DownloadScheduleWork {
                 ScheduleDecision.WAIT &&
                 podcastSchedule.reason !=
                 ScheduleWaitReason.WAITING_WIFI)
-        return DownloadScheduler.heldInScope(
-            config, songHeld, podcastHeld,
-        )
+        // v4.53 Core 1: a gate-parked updater
+        // transfer the schedule holds counts too —
+        // before, hasHeldJobs ignored it, so a
+        // schedule-parked update had no wake after
+        // process death and waited for a manual
+        // open. Maintenance serves the whole app
+        // (either in-scope kind), so the updater
+        // term is not narrowed by heldInScope. A
+        // Later snooze (Core 2) counts nothing.
+        val updaterHeld = GateWakePolicy
+            .updaterScheduleWakeNeeded(
+                gateParked = settings.updateGateParked,
+                hasPendingRecord =
+                    settings.updateDownloadId != -1L &&
+                        settings.updateDownloadId != 0L,
+                reason = settings.updateGateParkReason,
+                scheduleBlockedNow =
+                    songSchedule.decision ==
+                        ScheduleDecision.WAIT ||
+                        podcastSchedule.decision ==
+                        ScheduleDecision.WAIT,
+                snoozed = settings.updateLaterSnoozed(
+                    settings.updateDownloadVersionCode,
+                    nowMs,
+                ),
+            )
+        return updaterHeld ||
+            DownloadScheduler.heldInScope(
+                config, songHeld, podcastHeld,
+            )
     }
 
     private fun activeCaps(

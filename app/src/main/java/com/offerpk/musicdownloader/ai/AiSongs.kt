@@ -1304,21 +1304,24 @@ object AiSongsPolicy {
         fun wordMatch(result: SearchResult): Double =
             titleWordsIn(result.title)
                 .sumOf { wordWeights[it] ?: 0.0 }
-        fun score(result: SearchResult): Double {
-            var value = artistMatch(result) +
-                moodMatch(result) * 2.0 +
-                wordMatch(result)
-            // v4.25: token-boundary genre match on the
-            // canonical key — genre "pop" must not score
-            // on the word "popular".
+        // One genre helper for score AND the mood
+        // gate (v4.53 Extra): token-boundary match on
+        // the canonical key — genre "pop" must not
+        // score (or admit) on the word "popular".
+        fun genreMatch(result: SearchResult): Double =
             genreWeights.entries.firstOrNull {
                 AiGeminiIdeasPolicy.tokenBoundaryContains(
                     AiGeminiIdeasPolicy.normalizeKey(
                         result.title,
                     ),
-                    it.key,
+                    AiGeminiIdeasPolicy.normalizeKey(it.key),
                 )
-            }?.let { value += it.value }
+            }?.value ?: 0.0
+        fun score(result: SearchResult): Double {
+            var value = artistMatch(result) +
+                moodMatch(result) * 2.0 +
+                wordMatch(result) +
+                genreMatch(result)
             val minutes = result.durationSec / 60.0
             value += when {
                 minutes < 1.5 -> -10.0
@@ -1345,12 +1348,31 @@ object AiSongsPolicy {
                 // category-scoped taste evidence — a liked
                 // artist of THIS category. Mood-only unknown
                 // candidates go to Review instead.
+                // v4.53 Core 5: conflicting Naat +
+                // Qawwali evidence is unknown AND
+                // unrankable — no liked artist, mood,
+                // word or relaxed pass auto-files it
+                // into either section; Review (taste
+                // match) is its only door.
+                if (ContentCategoryClassifier
+                        .hasConflictingStrongEvidence(
+                            result.title, result.artist,
+                        )
+                ) {
+                    return@filter false
+                }
                 val detected = ContentCategoryClassifier
-                    .classifyForAi(result.title, result.artist)
+                    .classifyForAiUnambiguous(
+                        result.title, result.artist,
+                    )
                 // Relaxed second pass (v3.82, gate sakht
                 // zero nahi): unknown category may enter
                 // with mood/word evidence too; an explicit
                 // OTHER category still never mixes in.
+                // Genre alone never admits an unknown
+                // (v4.53 Extra) — it only satisfies the
+                // mood gate below for an explicit
+                // correct-category candidate.
                 if (detected != profile.category &&
                     !(detected == null &&
                         (artistMatch(result) > 0.0 ||
@@ -1434,11 +1456,18 @@ object AiSongsPolicy {
                 // Mood gate: with strong taste evidence, a
                 // candidate matching no liked artist, mood,
                 // genre or liked-title word is a guess — skip
-                // it, do not download it.
+                // it, do not download it. Genre counts
+                // here (v4.53 Extra, score already counted
+                // it) ONLY for an explicit correct-category
+                // candidate; an unknown admitted by artist
+                // evidence still needs artist/mood/word, and
+                // the disliked vetoes above stay first.
                 if (strongTaste && !relaxed &&
                     artistMatch(result) <= 0.0 &&
                     moodMatch(result) <= 0.0 &&
-                    wordMatch(result) <= 0.0
+                    wordMatch(result) <= 0.0 &&
+                    !(detected == profile.category &&
+                        genreMatch(result) > 0.0)
                 ) {
                     return@filter false
                 }

@@ -15,6 +15,42 @@ data class QueueDragStep(
 )
 
 /**
+ * Dragged-row height truth (v4.53 Extra): row
+ * heights are measured per queue index, but the
+ * dragged row's index changes with every swap —
+ * reading the height by the current index then
+ * reads a neighbour's height, and rows of
+ * different heights (section pill, long title)
+ * make the drag jump or swap early/late. The
+ * height is captured once at drag start and
+ * used for the whole drag, finger and
+ * auto-scroll alike. A capture that was not
+ * measured yet (null / non-positive) falls back
+ * to the current measurement, which the caller
+ * then keeps as the capture.
+ */
+object QueueDragHeightPolicy {
+
+    /** Height to run this drag step with, in px. */
+    fun heightFor(
+        capturedPx: Int?,
+        measuredAtCurrentIndexPx: Int?,
+    ): Int? = capturedPx?.takeIf { it > 0 }
+        ?: measuredAtCurrentIndexPx?.takeIf { it > 0 }
+
+    /**
+     * The capture to keep after a step: the first
+     * positive height wins and never changes
+     * mid-drag, whatever later indexes measure.
+     */
+    fun capture(
+        capturedPx: Int?,
+        measuredPx: Int?,
+    ): Int? = capturedPx?.takeIf { it > 0 }
+        ?: measuredPx?.takeIf { it > 0 }
+}
+
+/**
  * Pure drag-to-reorder maths for the Up Next list.
  *
  * [draggingIndex] is a queue index (not an Up Next position);

@@ -95,6 +95,11 @@ enum class WidgetPlayLabel { PLAY, RESUME }
 /** Next-button name truth (v4.48 Core 9). */
 enum class WidgetNextLabel { NEXT, NO_NEXT }
 
+/** Previous-button name truth (v4.53 Enh4). */
+enum class WidgetPreviousLabel {
+    PREVIOUS, RESTART, NO_PREVIOUS,
+}
+
 /**
  * One renderable widget face. Null state = the empty face.
  * [isPlaying] is play INTENT (PlayIntentPolicy.showsPause):
@@ -429,6 +434,26 @@ object NowPlayingWidgetPolicy {
      */
     fun previousIsRestart(hasPrevious: Boolean): Boolean =
         !hasPrevious
+
+    /**
+     * Previous-button name truth (v4.53 Enh4):
+     * with a track loaded, no previous means the
+     * tap restarts it (RESTART, as before); on
+     * the empty face there is no track to
+     * restart and no previous either, so the
+     * disabled button says No previous track —
+     * never "Previous track" for a button that
+     * cannot do it, and never Restart for a
+     * track that is not there.
+     */
+    fun previousLabel(
+        hasPrevious: Boolean,
+        hasTrack: Boolean,
+    ): WidgetPreviousLabel = when {
+        hasPrevious -> WidgetPreviousLabel.PREVIOUS
+        hasTrack -> WidgetPreviousLabel.RESTART
+        else -> WidgetPreviousLabel.NO_PREVIOUS
+    }
 
     /**
      * Play-face name truth (v4.48 Core 9, position
