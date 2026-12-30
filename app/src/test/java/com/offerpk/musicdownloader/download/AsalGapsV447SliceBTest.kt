@@ -118,7 +118,7 @@ class AsalGapsV447SliceBTest {
         assertFalse(encoded.lowercase().contains("interest"))
         assertEquals(
             ledger,
-            PodcastCategoryAiPolicy.decodeLedger(encoded),
+            PodcastCategoryAiPolicy.decodeLedger(encoded, now),
         )
     }
 
@@ -134,7 +134,7 @@ class AsalGapsV447SliceBTest {
             "garbage line",
             "",
         ).joinToString("\n")
-        val ledger = PodcastCategoryAiPolicy.decodeLedger(raw)
+        val ledger = PodcastCategoryAiPolicy.decodeLedger(raw, now)
         assertEquals(now, ledger.lastFailureAtMs)
         assertEquals(1, ledger.attempts.size)
         assertEquals(
@@ -196,7 +196,7 @@ class AsalGapsV447SliceBTest {
             // attempt and cooldown are still there, so
             // quota is not re-spent.
             val restored = PodcastClassifyAttemptStore(dir)
-                .read()
+                .read(now)
             assertEquals(ledger, restored)
             assertEquals(now, restored.lastFailureAtMs)
             val fileText = File(

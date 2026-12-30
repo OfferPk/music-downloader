@@ -187,9 +187,20 @@ class AsalGapsV438SliceBTest {
                 attempted, "uuid-$i|https://x/$i",
             )
         }
-        assertEquals(20, attempted.size)
-        assertFalse("uuid-0|https://x/0" in attempted)
-        assertTrue("uuid-29|https://x/29" in attempted)
+        // v4.52 Core 10: cap is 200 hashed keys now;
+        // old URL keys migrate, URL never stored.
+        assertEquals(30, attempted.size)
+        assertTrue(
+            "uuid-0|" + RadioBrowser.sha256Hex(
+                "https://x/0",
+            ) in attempted,
+        )
+        assertTrue(
+            "uuid-29|" + RadioBrowser.sha256Hex(
+                "https://x/29",
+            ) in attempted,
+        )
+        assertTrue(attempted.none { "https://" in it })
     }
 
     @Test

@@ -204,12 +204,37 @@ object AutoBackupPlan {
     fun isOwnBackupFile(name: String?): Boolean =
         name != null && ownFileRegex.matches(name)
 
-    /** One file seen in the chosen folder, for retention planning. */
+    /**
+     * One file seen in the chosen folder, for
+     * retention planning. [parseable] is false for a
+     * partial / unparseable own-pattern file (a torn
+     * write, a cancelled run): retention ignores it
+     * completely — it does not count toward the keep
+     * number, it is never deleted, and a good backup
+     * is never pruned because of it (v4.52 Core 5,
+     * zero deletion).
+     */
     data class FolderFile(
         val name: String,
         val lastModified: Long,
         val uri: String,
+        val parseable: Boolean = true,
     )
+
+    /**
+     * Is this text a backup [BackupFormat] can read
+     * (v4.52 Core 5)? A truncated/partial document,
+     * a corrupt integrity hash, or plain junk is
+     * not. A newer-format backup also reads false
+     * here — retention then keeps it untouched,
+     * which is the safe side for a file this version
+     * cannot judge. Content is judged, never logged.
+     */
+    fun isParseableBackupText(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        return runCatching { BackupFormat.parse(text) }
+            .isSuccess
+    }
 
     /**
      * Which files retention may delete: this feature's own backups
@@ -221,6 +246,11 @@ object AutoBackupPlan {
      * prune — a genuinely newer backup. The name stamp and SAF
      * suffix only break lastModified ties, deterministically.
      * The just-written backup is always kept.
+     * Partial/unparseable own files are invisible to
+     * this plan (v4.52 Core 5): they neither fill a
+     * keep slot nor appear in the deletions, so a
+     * torn write can never push a good backup out
+     * and is itself never deleted here.
      */
     fun retentionDeletions(
         files: List<FolderFile>,
@@ -234,7 +264,9 @@ object AutoBackupPlan {
         fun suffix(file: FolderFile): Int =
             Regex("""\((\d+)\)""").find(file.name)
                 ?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        val own = files.filter { isOwnBackupFile(it.name) }
+        val own = files.filter {
+            isOwnBackupFile(it.name) && it.parseable
+        }
         val sorted = own.sortedWith(
             compareByDescending<FolderFile> {
                 it.uri == justWrittenUri

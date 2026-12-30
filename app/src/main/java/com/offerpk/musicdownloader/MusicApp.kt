@@ -123,14 +123,17 @@ class MusicApp : Application(), ImageLoaderFactory {
         settings = SettingsStore(this)
         // v4.31: Gemini 429 backoff survives process
         // death (timestamp only, never key/taste).
-        com.offerpk.musicdownloader.ai.GeminiPodcastClient
-            .restoreRateLimit(
-                settings.geminiRateLimitedUntilMs,
-            )
+        // Hook first (v4.52 Enh 3): a future-stamped
+        // deadline clamps on restore and the clamped
+        // form is what persists.
         com.offerpk.musicdownloader.ai.GeminiPodcastClient
             .onRateLimitChanged = { until ->
                 settings.geminiRateLimitedUntilMs = until
             }
+        com.offerpk.musicdownloader.ai.GeminiPodcastClient
+            .restoreRateLimit(
+                settings.geminiRateLimitedUntilMs,
+            )
         loudnessAnalysis = LoudnessAnalysisManager(repository, settings)
         autoDjAnalysis = com.offerpk.musicdownloader.playback
             .AutoDjAnalysisManager(repository)

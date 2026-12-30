@@ -352,6 +352,133 @@ object GateWakePolicy {
         statuses: List<PodcastDownloadStatus>,
         budgetPausedNow: Boolean,
         meteredNow: Boolean,
+        scheduleBlockedNow: Boolean = false,
     ): Boolean = hasWifiWaitingEpisode(statuses) &&
-        !(budgetPausedNow && !meteredNow)
+        !(!meteredNow &&
+            (budgetPausedNow || scheduleBlockedNow))
+
+    /**
+     * Song Wi-Fi wake with the validated-Wi-Fi loop
+     * closed (v4.52 Core 1). A WIFI-stamp / Wi-Fi-only
+     * held job arms the UNMETERED wake exactly as
+     * before while Wi-Fi is absent or captive — its
+     * arrival is a real release step. But on proven
+     * validated Wi-Fi ([validatedWifiNow]) Wi-Fi is
+     * already here: if the budget still pauses or the
+     * schedule still waits, Wi-Fi is not the blocker
+     * and the 60-second validated backstop would
+     * refire into that same blocker forever (the song
+     * twin of the updater v4.50 / podcast v4.51
+     * budget loop). Suppress then: the budget
+     * boundary wake carries a budget-held job
+     * (anyUngrantedHeldJob) and the schedule wake
+     * carries a schedule-held one
+     * ([wifiHeldNeedsScheduleWake]). With neither
+     * blocker the bounded backstop still arms, so a
+     * transient hold (engine unpacking, storage)
+     * releases without a manual open. A live grant
+     * exempts its job throughout, as before.
+     */
+    fun songWifiWakeNeeded(
+        jobs: List<DownloadQueueUx.PendingJob>,
+        nowMs: Long,
+        wifiBlockedNow: Boolean,
+        validatedWifiNow: Boolean,
+        budgetPausedNow: Boolean,
+        scheduleBlockedNow: Boolean,
+    ): Boolean {
+        val wifiHeld = needsWifiWake(jobs, nowMs) ||
+            (wifiBlockedNow &&
+                anyUngrantedHeldJob(jobs, nowMs))
+        if (!wifiHeld) return false
+        return !(validatedWifiNow &&
+            (budgetPausedNow || scheduleBlockedNow))
+    }
+
+    /**
+     * Schedule wake for a WIFI-stamp held job (v4.52
+     * Core 1): the stamp names the first gate that
+     * held the job, not the only one. When the
+     * schedule also waits — outside the window, quiet
+     * hours, or waiting for the charger — the window
+     * opening is a real release step, so the schedule
+     * wake arms for it too; before, only a SCHEDULE
+     * stamp armed it and a WIFI-stamp job on validated
+     * Wi-Fi (Wi-Fi wake suppressed above) had no wake
+     * left at all after process death. A schedule
+     * wait for Wi-Fi itself does not arm here: the
+     * UNMETERED Wi-Fi wake already covers that
+     * arrival, and arming both only duplicated it.
+     * NEVER_ALLOWED still arms nothing the caller can
+     * use (wakeDelaySeconds returns null and the wake
+     * is cancelled), exactly as for a SCHEDULE stamp.
+     */
+    fun wifiHeldNeedsScheduleWake(
+        jobs: List<DownloadQueueUx.PendingJob>,
+        nowMs: Long,
+        scheduleStatus: ScheduleStatus,
+    ): Boolean =
+        needsWifiWake(jobs, nowMs) &&
+            scheduleStatus.decision ==
+            ScheduleDecision.WAIT &&
+            scheduleStatus.reason !=
+            ScheduleWaitReason.WAITING_WIFI
+
+    /**
+     * One episode as the wake arming sees it (v4.52
+     * Core 2): its queue status plus whether the
+     * Wi-Fi gate blocks it right now (global
+     * Wi-Fi-only, or its own auto/forced rule, on a
+     * metered connection — computed by the caller,
+     * which owns the live network reading).
+     */
+    data class PodcastWakeEpisode(
+        val status: PodcastDownloadStatus,
+        val wifiGated: Boolean,
+    )
+
+    /**
+     * Podcast Wi-Fi wake for a stranded stamp (v4.52
+     * Core 2): an episode stamped WAITING_SCHEDULE or
+     * WAITING_BUDGET (or plain QUEUED) that is ALSO
+     * Wi-Fi-blocked used to arm no Wi-Fi wake — only
+     * WAITING_WIFI did — so after process death the
+     * schedule/budget wake fired into metered data,
+     * the episode stayed held, and nothing woke it
+     * when Wi-Fi later arrived. Now any queued /
+     * gate-waiting episode the Wi-Fi gate blocks
+     * arms the UNMETERED wake; the poke re-checks
+     * every gate, so it can never bypass one. The
+     * v4.51 suppression is kept whole: on proven
+     * unmetered Wi-Fi whose budget still pauses (or
+     * whose schedule still waits) Wi-Fi is not the
+     * blocker, the 60-second backstop must not loop,
+     * and the boundary / schedule wake carries the
+     * episode instead. While metered, Wi-Fi arrival
+     * may release the budget too, so it arms even
+     * with the budget full.
+     */
+    fun podcastStrandedWifiWakeNeeded(
+        episodes: List<PodcastWakeEpisode>,
+        budgetPausedNow: Boolean,
+        meteredNow: Boolean,
+        scheduleBlockedNow: Boolean = false,
+    ): Boolean {
+        val wifiHeld = episodes.any { episode ->
+            (episode.status ==
+                PodcastDownloadStatus.QUEUED ||
+                episode.status ==
+                PodcastDownloadStatus.WAITING_WIFI ||
+                episode.status ==
+                PodcastDownloadStatus.WAITING_BUDGET ||
+                episode.status ==
+                PodcastDownloadStatus.WAITING_SCHEDULE) &&
+                (episode.status ==
+                    PodcastDownloadStatus.WAITING_WIFI ||
+                    episode.wifiGated)
+        }
+        if (!wifiHeld) return false
+        return !(!meteredNow &&
+            (budgetPausedNow || scheduleBlockedNow))
+    }
 }

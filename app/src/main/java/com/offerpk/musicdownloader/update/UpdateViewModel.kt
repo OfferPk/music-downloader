@@ -22,6 +22,7 @@ import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.LocalizedMessage
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.download.ChargingPolicy
 import com.offerpk.musicdownloader.download.DownloadScheduleWork
 import com.offerpk.musicdownloader.download.DownloadService
 import com.offerpk.musicdownloader.download.GateWakePolicy
@@ -1013,14 +1014,18 @@ class UpdateViewModel(
                     Intent.ACTION_BATTERY_CHANGED,
                 ),
             )
-            val status = intent?.getIntExtra(
-                android.os.BatteryManager.EXTRA_STATUS,
-                -1,
-            ) ?: -1
-            status == android.os.BatteryManager
-                .BATTERY_STATUS_CHARGING ||
-                status == android.os.BatteryManager
-                    .BATTERY_STATUS_FULL
+            // v4.52 Core 9: shared truth — FULL
+            // unplugged is not charging.
+            ChargingPolicy.isCharging(
+                plugged = intent?.getIntExtra(
+                    android.os.BatteryManager
+                        .EXTRA_PLUGGED, 0,
+                ) ?: 0,
+                status = intent?.getIntExtra(
+                    android.os.BatteryManager.EXTRA_STATUS,
+                    -1,
+                ) ?: -1,
+            )
         } catch (_: Exception) {
             false
         }
@@ -2947,6 +2952,14 @@ class UpdateViewModel(
     fun onAppPaused() {
         appForeground = false
         foregroundSinceMs = 0L
+        // v4.52 Enh 1: flush buffered updater usage on
+        // ON_PAUSE with the terminal commit, so a
+        // process kill while backgrounded cannot lose
+        // measured bytes behind the batching buffer.
+        // Exactly-once: the accumulator drains, a
+        // second flush (or the terminal one) writes
+        // nothing for the same bytes.
+        flushUpdateUsage()
         if (_state.value is UpdateState.Installing) {
             // Sticky per attempt (v3.57): an installer
             // has had the screen, so no second installer

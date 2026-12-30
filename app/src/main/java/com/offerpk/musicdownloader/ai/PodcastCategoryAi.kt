@@ -124,6 +124,22 @@ sealed interface PodcastCategoryClassifyStatus {
     data class Running(
         val done: Int,
         val total: Int,
+
+        /**
+         * This run is the user's own tap (v4.52
+         * Enh 4). An automatic run leaves the button
+         * usable so a manual tap can queue behind it;
+         * a manual run is already serving that tap.
+         */
+        val manualRun: Boolean = false,
+
+        /**
+         * A manual tap arrived during this automatic
+         * run and will run by itself when this run
+         * ends — gate-fail included (v4.52 Enh 4).
+         * Status sach: the tap is saved, not lost.
+         */
+        val pendingManual: Boolean = false,
     ) : PodcastCategoryClassifyStatus
     data class Done(
         val count: Int,
@@ -337,31 +353,142 @@ object PodcastCategoryAiPolicy {
     )
 
     /**
-     * Separator-joined digit sequences (v4.50 Core 6):
-     * "0300 123 4567", "35202 1234567 1", "+92 300
-     * 1234567" and the same shapes in Arabic-Indic
-     * (٠١٢٣) or Extended Arabic-Indic / Urdu digits
-     * (۰۱۲۳) slipped past the ASCII phone shapes. Any
-     * run of digit groups joined by one space, hyphen,
-     * dot or comma whose folded digit count reaches
-     * ten is a phone/CNIC/card shape and goes whole.
-     * Short numbers stay: a year, an episode number,
+     * Labelled secret value (v4.52 Core 3): a short
+     * value after "password:", "api key =", "token is",
+     * "secret …" is not token-shaped, so the shapes
+     * above never caught it and it rode to Gemini in
+     * the title. An explicit separator (colon, equals,
+     * "is", a quoted value) always scrubs the value;
+     * a bare space scrubs only a secret-looking value
+     * (letters+digits, a long key-shaped run, or a
+     * digit code after otp/pin), so ordinary titles —
+     * "Secret recipe", "Token economy", "Password
+     * safety", "API key safety talk" — stay whole.
+     * The label word itself is harmless and stays.
+     */
+    private val LABELLED_SECRET = Regex(
+        """(?i)(?<![\p{L}])(password|passwd|pwd|""" +
+            """api[\s\-_]?key|access[\s\-_]?token|""" +
+            """auth[\s\-_]?token|bearer|token|""" +
+            """client[\s\-_]?secret|""" +
+            """secret(?:[\s\-_]?key)?|otp|pin|""" +
+            """پاس\s?ورڈ|پاسورڈ|خفیہ\s?کوڈ)""" +
+            """(\s*(?::|=|-|–)\s*|\s+is\s+|\s+)""" +
+            """("[^"]*"|'[^']*'|[^\s,;|]+)""",
+    )
+
+    internal fun scrubLabelledSecrets(text: String): String =
+        LABELLED_SECRET.replace(text) { match ->
+            val label = match.groupValues[1]
+            val separator = match.groupValues[2]
+            val value = match.groupValues[3]
+            // A dash alone is ordinary title
+            // punctuation ("Secret - recipe talk"),
+            // so it is not explicit: a dash value
+            // scrubs only when it looks secret.
+            val explicit = separator.any {
+                it == ':' || it == '='
+            } || separator.trim().equals(
+                "is", ignoreCase = true,
+            ) || value.firstOrNull() in listOf('"', '\'')
+            val bare = value.trim('"', '\'', ')', ']')
+            val secretLooking =
+                (bare.any { it.isLetter() } &&
+                    bare.any { it.isDigit() }) ||
+                    (bare.length >= 10 &&
+                        bare.all {
+                            it.isLetterOrDigit() ||
+                                it == '_' || it == '-'
+                        }) ||
+                    (label.lowercase(Locale.ROOT) in
+                        setOf("otp", "pin") &&
+                        bare.length >= 4 &&
+                        bare.all { it.isDigit() })
+            if (explicit || secretLooking) {
+                "$label "
+            } else {
+                match.value
+            }
+        }
+
+    /**
+     * Coordinate pair (v4.52 Core 3): "33.7294,
+     * 73.0931", "-33.729, 73.093", "33.7294° N /
+     * 73.0931° E" and the space-joined form are a
+     * place, and a place never rides to Gemini in a
+     * title. Three-plus decimal places on both
+     * numbers plus a real latitude/longitude range
+     * check, so an ordinary decimal ("3.5 hours",
+     * "v4.46", a price) is never a coordinate.
+     */
+    private val COORDINATE_PAIR = Regex(
+        // Hemisphere letters are uppercase-only and
+        // never part of a word: a lowercase "e" is
+        // the start of "end", not east (v4.52).
+        """(?<![\d.+\-])([+-]?\d{1,3}\.\d{3,})""" +
+            """\s*°?\s*(?:[NSEW](?![A-Za-z]))?""" +
+            """(?:\s*[,;/]\s*|\s+)""" +
+            """([+-]?\d{1,3}\.\d{3,})""" +
+            """\s*°?\s*(?:[NSEW](?![A-Za-z]))?""" +
+            """(?![\d.])""",
+    )
+
+    internal fun scrubCoordinatePairs(text: String): String =
+        COORDINATE_PAIR.replace(text) { match ->
+            val first = match.groupValues[1]
+                .toDoubleOrNull()
+            val second = match.groupValues[2]
+                .toDoubleOrNull()
+            val isPair = first != null && second != null &&
+                ((kotlin.math.abs(first) <= 90.0 &&
+                    kotlin.math.abs(second) <= 180.0) ||
+                    (kotlin.math.abs(first) <= 180.0 &&
+                        kotlin.math.abs(second) <= 90.0))
+            if (isPair) " " else match.value
+        }
+
+    /**
+     * Separator-joined digit sequences (v4.50 Core 6,
+     * v4.52 Core 3): "0300 123 4567", "35202 1234567
+     * 1", "+92 300 1234567" and the same shapes in
+     * Arabic-Indic (٠١٢٣) or Extended Arabic-Indic /
+     * Urdu digits (۰۱۲۳) slipped past the ASCII phone
+     * shapes. v4.52 closes the kinare the audit found
+     * still leaking: "(0300)1234567", "0300/1234567",
+     * a double (or wider) space "0300  1234567" and
+     * "+92 (300) 1234567" — digit groups joined by a
+     * separator RUN of spaces, hyphens, dots, commas,
+     * slashes, brackets or underscores. Any joined
+     * run whose digit count reaches ten is a
+     * phone/CNIC/card shape and goes whole. Short
+     * numbers stay: a year, an episode number,
      * "100 Mbps" and a price never reach ten joined
-     * digits, and words between numbers break the run.
+     * digits, and words between numbers break the
+     * run, so an ordinary title is unchanged.
      */
     internal fun scrubDigitSequences(text: String): String {
         fun isDigit(ch: Char): Boolean =
             ch in '0'..'9' ||
                 ch.code in 0x0660..0x0669 ||
                 ch.code in 0x06F0..0x06F9
+        fun isSeparator(ch: Char): Boolean =
+            ch == ' ' || ch == '\t' || ch == '\n' ||
+                ch in "-.,/()_"
         val out = StringBuilder(text.length)
         var i = 0
         while (i < text.length) {
             val start = i
             var j = i
+            var openedParen = false
             if (text[j] == '+' && j + 1 < text.length &&
                 isDigit(text[j + 1])
             ) {
+                j++
+            } else if (text[j] == '(' &&
+                j + 1 < text.length &&
+                isDigit(text[j + 1])
+            ) {
+                openedParen = true
                 j++
             }
             if (j >= text.length || !isDigit(text[j])) {
@@ -371,26 +498,51 @@ object PodcastCategoryAiPolicy {
             }
             var digits = 0
             var end = j
+            var closedParen = false
             while (end < text.length) {
                 if (isDigit(text[end])) {
                     digits++
                     end++
-                } else if (text[end] in " -.," &&
-                    end + 1 < text.length &&
-                    isDigit(text[end + 1]) &&
-                    end > j && isDigit(text[end - 1])
-                ) {
-                    end++
+                } else if (isSeparator(text[end])) {
+                    // A separator run joins the next
+                    // digit group only when a digit
+                    // really follows it; trailing
+                    // punctuation stays outside.
+                    var k = end
+                    while (k < text.length &&
+                        isSeparator(text[k])
+                    ) {
+                        k++
+                    }
+                    if (k < text.length &&
+                        isDigit(text[k])
+                    ) {
+                        if (')' in text.substring(end, k)) {
+                            closedParen = true
+                        }
+                        end = k
+                    } else {
+                        break
+                    }
                 } else {
                     break
                 }
             }
+            var sliceEnd = end
+            if (openedParen && !closedParen &&
+                end < text.length && text[end] == ')'
+            ) {
+                // "(0300 1234567)": the closing bracket
+                // belongs to the scrubbed number, it
+                // does not stay behind as litter.
+                sliceEnd = end + 1
+            }
             if (digits >= 10) {
                 out.append(' ')
             } else {
-                out.append(text, start, end)
+                out.append(text, start, sliceEnd)
             }
-            i = end
+            i = sliceEnd
         }
         return out.toString()
     }
@@ -409,7 +561,13 @@ object PodcastCategoryAiPolicy {
         // scrub must never break a long token into a
         // shorter remainder that then slips past the
         // token shapes (v4.50 CI root-fix).
-        var text = raw
+        // Labelled secrets and coordinate pairs first
+        // (v4.52 Core 3): their values are short and
+        // ordinary-shaped, so no later shape would
+        // catch what is left of them.
+        var text = scrubCoordinatePairs(
+            scrubLabelledSecrets(raw),
+        )
             .replace(JWT_SHAPE, " ")
             .replace(EMAIL_SHAPE, " ")
             .replace(Regex("""https?://\S+"""), " ")
@@ -931,6 +1089,143 @@ object PodcastCategoryAiPolicy {
     }
 
     /**
+     * Config failure sach (v4.52 Core 4): an invalid
+     * key, a permission refusal, a missing model or
+     * a 429 says something about the KEY / quota /
+     * model — nothing about this episode. Such a
+     * failure must never burn the per-fingerprint
+     * automatic cap, or fixing the key would still
+     * leave every row auto-exhausted forever. It
+     * records the cooldown only. Network and
+     * invalid-response failures stay bounded by the
+     * cap exactly as before.
+     */
+    fun isConfigFailure(
+        reason: PodcastCategoryClassifyFailure?,
+    ): Boolean = reason in setOf(
+        PodcastCategoryClassifyFailure.INVALID_KEY,
+        PodcastCategoryClassifyFailure.PERMISSION_DENIED,
+        PodcastCategoryClassifyFailure.MODEL_NOT_FOUND,
+        PodcastCategoryClassifyFailure.RATE_LIMITED,
+    )
+
+    // ---- Clock clamp (v4.52 Enh 3) ----
+    // A failure stamped while the phone clock sat in
+    // the future (clock corrected backwards, corrupt
+    // persisted value) must not hold classify for
+    // days or years: the cooldown start clamps to
+    // now, the 429 backoff end clamps to
+    // now + MAX_BACKOFF, and the recheck delay is
+    // bounded by the same window. The clamped value
+    // is what gets persisted on the next write
+    // (decode / restore / ViewModel normalise), so
+    // the window really ends instead of re-clamping
+    // forever.
+
+    /** Cooldown start, never in the future. */
+    fun clampedCooldownStartMs(
+        lastFailureAtMs: Long,
+        nowMs: Long,
+    ): Long = if (lastFailureAtMs <= 0L) {
+        0L
+    } else {
+        minOf(lastFailureAtMs, nowMs)
+    }
+
+    /** 429 backoff end, at most one max window out. */
+    fun clampedBackoffUntilMs(
+        backoffUntilMs: Long,
+        nowMs: Long,
+    ): Long = GeminiGeneratePolicy
+        .clampedBackoffUntilMs(backoffUntilMs, nowMs)
+
+    /** Is the failure cooldown holding at [nowMs]? */
+    fun cooldownActive(
+        lastFailureAtMs: Long,
+        nowMs: Long,
+    ): Boolean {
+        val start = clampedCooldownStartMs(
+            lastFailureAtMs, nowMs,
+        )
+        return start > 0L &&
+            nowMs - start < FAILURE_COOLDOWN_MS
+    }
+
+    /**
+     * The ledger with every future stamp clamped to
+     * [nowMs] (v4.52 Enh 3): persist this form and
+     * the cooldown ends one window after the clamp,
+     * whatever the clock did before.
+     */
+    fun clampedLedger(
+        ledger: PodcastClassifyLedger,
+        nowMs: Long,
+    ): PodcastClassifyLedger {
+        if (nowMs <= 0L) return ledger
+        val lastFailure = clampedCooldownStartMs(
+            ledger.lastFailureAtMs, nowMs,
+        )
+        val attempts = ledger.attempts.mapValues {
+            (_, attempt) ->
+            if (attempt.attemptedAtMs > nowMs) {
+                attempt.copy(attemptedAtMs = nowMs)
+            } else {
+                attempt
+            }
+        }
+        return if (lastFailure == ledger.lastFailureAtMs &&
+            attempts == ledger.attempts
+        ) {
+            ledger
+        } else {
+            PodcastClassifyLedger(attempts, lastFailure)
+        }
+    }
+
+    // ---- Pending manual tap (v4.52 Enh 4) ----
+
+    /** What a manual tap does right now. */
+    enum class PendingManualTap {
+        /** Nothing running: run the manual classify. */
+        RUN_NOW,
+
+        /**
+         * An automatic run is in flight: save the tap
+         * and run it by itself when that run ends,
+         * gate-fail included.
+         */
+        QUEUE,
+
+        /**
+         * A manual run is already serving the tap;
+         * queueing another would only re-spend quota.
+         */
+        ALREADY_MANUAL,
+    }
+
+    fun pendingManualTap(
+        running: Boolean,
+        runningManual: Boolean,
+    ): PendingManualTap = when {
+        !running -> PendingManualTap.RUN_NOW
+        runningManual -> PendingManualTap.ALREADY_MANUAL
+        else -> PendingManualTap.QUEUE
+    }
+
+    /**
+     * May the saved manual tap run now that a run
+     * finished? Only after an AUTOMATIC run (a
+     * manual run already served it) and never after
+     * cancellation (the screen/scope is gone).
+     */
+    fun shouldRunPendingManual(
+        pendingManual: Boolean,
+        finishedManual: Boolean,
+        cancelled: Boolean,
+    ): Boolean = pendingManual && !finishedManual &&
+        !cancelled
+
+    /**
      * Bounded auto trigger (pure, v4.46 id-based form
      * kept for compatibility): run only when a key is
      * present, the network policy allows automatic
@@ -963,8 +1258,7 @@ object PodcastCategoryAiPolicy {
             PodcastCategoryAutoDecision.BACKOFF
         !networkAllowed ->
             PodcastCategoryAutoDecision.NETWORK_GATED
-        lastFailureAtMs > 0L &&
-            nowMs - lastFailureAtMs < FAILURE_COOLDOWN_MS ->
+        cooldownActive(lastFailureAtMs, nowMs) ->
             PodcastCategoryAutoDecision.COOLDOWN
         eligibleIds.all { it in attemptedIds } &&
             lastFailureAtMs == 0L ->
@@ -1002,9 +1296,7 @@ object PodcastCategoryAiPolicy {
             PodcastCategoryAutoDecision.BACKOFF
         !networkAllowed ->
             PodcastCategoryAutoDecision.NETWORK_GATED
-        ledger.lastFailureAtMs > 0L &&
-            nowMs - ledger.lastFailureAtMs <
-            FAILURE_COOLDOWN_MS ->
+        cooldownActive(ledger.lastFailureAtMs, nowMs) ->
             PodcastCategoryAutoDecision.COOLDOWN
         eligibleFingerprints.all { fingerprint ->
             ledger.attempts[fingerprint]?.autoExhausted ==
@@ -1125,18 +1417,29 @@ object PodcastCategoryAiPolicy {
      * key quota from an automatic retry storm right
      * behind a manual tap that just failed, and the
      * cooldown-end recheck (Core 2) retries after it.
+     *
+     * A CONFIG failure (v4.52 Core 4 — invalid key /
+     * permission / model / 429, see [isConfigFailure])
+     * burns no automatic cap either, manual or auto:
+     * counts stay, no row is minted, only the
+     * cooldown records. The key being fixed is what
+     * lets the same rows classify automatically
+     * again. Network / invalid-response failures
+     * keep the bounded cap exactly as before.
      */
     fun ledgerAfterFailed(
         ledger: PodcastClassifyLedger,
         fingerprints: Collection<String>,
         nowMs: Long,
         manual: Boolean = false,
+        reason: PodcastCategoryClassifyFailure? = null,
     ): PodcastClassifyLedger {
         if (fingerprints.isEmpty()) return ledger
+        val noBurn = manual || isConfigFailure(reason)
         val attempts = ledger.attempts.toMutableMap()
         for (fingerprint in fingerprints) {
             val old = attempts[fingerprint]
-            if (manual) {
+            if (noBurn) {
                 if (old != null) {
                     attempts[fingerprint] = old.copy(
                         attemptedAtMs = nowMs,
@@ -1173,12 +1476,21 @@ object PodcastCategoryAiPolicy {
         backoffUntilMs: Long,
         nowMs: Long,
     ): Long? {
-        val cooldownEndMs = if (ledger.lastFailureAtMs > 0L) {
-            ledger.lastFailureAtMs + FAILURE_COOLDOWN_MS
+        // Clock clamp (v4.52 Enh 3): a future
+        // cooldown stamp or 429 deadline can never
+        // push the recheck past one max window.
+        val cooldownStartMs = clampedCooldownStartMs(
+            ledger.lastFailureAtMs, nowMs,
+        )
+        val cooldownEndMs = if (cooldownStartMs > 0L) {
+            cooldownStartMs + FAILURE_COOLDOWN_MS
         } else {
             0L
         }
-        val gateEndMs = maxOf(cooldownEndMs, backoffUntilMs)
+        val gateEndMs = maxOf(
+            cooldownEndMs,
+            clampedBackoffUntilMs(backoffUntilMs, nowMs),
+        )
         if (gateEndMs <= nowMs) return null
         return gateEndMs - nowMs + RECHECK_BUFFER_MS
     }
@@ -1271,7 +1583,10 @@ object PodcastCategoryAiPolicy {
      * — a damaged file degrades to "ask again", never
      * to a crash or a guessed category.
      */
-    fun decodeLedger(raw: String?): PodcastClassifyLedger {
+    fun decodeLedger(
+        raw: String?,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PodcastClassifyLedger {
         if (raw.isNullOrBlank()) return PodcastClassifyLedger()
         var lastFailureAtMs = 0L
         val attempts = mutableMapOf<String, PodcastClassifyAttempt>()
@@ -1318,9 +1633,15 @@ object PodcastCategoryAiPolicy {
                 )
             }
         }
-        return PodcastClassifyLedger(
-            attempts = pruneAttempts(attempts),
-            lastFailureAtMs = lastFailureAtMs,
+        // Clock clamp on the way in (v4.52 Enh 3):
+        // a future-stamped file loads clamped, and
+        // the next persist writes the clamped form.
+        return clampedLedger(
+            PodcastClassifyLedger(
+                attempts = pruneAttempts(attempts),
+                lastFailureAtMs = lastFailureAtMs,
+            ),
+            nowMs,
         )
     }
 
@@ -1384,13 +1705,15 @@ class PodcastClassifyAttemptStore(private val dir: File) {
      * the visible record, and the next write rebuilds.
      */
     @Synchronized
-    fun read(): PodcastClassifyLedger =
+    fun read(
+        nowMs: Long = System.currentTimeMillis(),
+    ): PodcastClassifyLedger =
         when (val outcome = AiVault.readOutcome(file) {
             PodcastCategoryAiPolicy.isValidLedgerText(it)
         }) {
             is AiVault.ReadOutcome.Text ->
                 PodcastCategoryAiPolicy
-                    .decodeLedger(outcome.text)
+                    .decodeLedger(outcome.text, nowMs)
             AiVault.ReadOutcome.Absent,
             AiVault.ReadOutcome.Unreadable,
             -> PodcastClassifyLedger()

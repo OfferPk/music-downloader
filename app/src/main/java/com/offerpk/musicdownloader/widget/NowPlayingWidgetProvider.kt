@@ -497,7 +497,15 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             views.setViewVisibility(
                 R.id.widget_favourite,
                 if (NowPlayingWidgetPolicy
-                        .showFavouriteBar(state, minHeightDp)
+                        .showFavouriteBar(
+                            state, minHeightDp,
+                            // Large-font truth (v4.52
+                            // Extra): the bar needs a
+                            // taller widget as its
+                            // text grows.
+                            localized.resources
+                                .configuration.fontScale,
+                        )
                 ) {
                     View.VISIBLE
                 } else {

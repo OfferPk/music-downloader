@@ -125,6 +125,7 @@ import com.offerpk.musicdownloader.ui.DownloadAnchors
 import com.offerpk.musicdownloader.ui.ToolsDestination
 import com.offerpk.musicdownloader.ui.ToolsStudioScreen
 import com.offerpk.musicdownloader.ui.VoiceFeedback
+import com.offerpk.musicdownloader.ui.namedPlayDenialFeedback
 import com.offerpk.musicdownloader.playback.VoiceCommand
 import com.offerpk.musicdownloader.playback.VoiceParseResult
 import com.offerpk.musicdownloader.playback.VoicePlaybackPolicy
@@ -1163,6 +1164,18 @@ private fun MainScreen(
     var libraryFavouritesRequest by rememberSaveable {
         mutableStateOf(false)
     }
+    // Section the Library is showing right now
+    // (v4.52 Core 7), reported by the Library
+    // itself: a library voice named play scopes
+    // named > shown > playing.
+    var libraryShownSection by remember {
+        mutableStateOf<ContentCategory?>(null)
+    }
+    // Level "awaz band" muted from (v4.52 Core 8),
+    // restored by "awaz kholo". -1 = none saved.
+    var voiceMutedVolume by rememberSaveable {
+        mutableStateOf(-1)
+    }
     // A cold start from a shortcut must not auto-resume the last
     // track: the shortcut only navigates, and resuming could play
     // a different section than the one just opened.
@@ -1504,6 +1517,16 @@ private fun MainScreen(
             if (event == Lifecycle.Event.ON_PAUSE) {
                 com.offerpk.musicdownloader.download
                     .AppForeground.isForeground = false
+                // v4.52 Enh 1: flush buffered measured
+                // usage from BOTH engines on ON_PAUSE
+                // (download engine here, updater inside
+                // onAppPaused), each with its terminal
+                // commit — a background process kill
+                // must not lose bytes behind the
+                // batching buffer. Exactly-once: the
+                // accumulators drain, so the later
+                // terminal flush writes nothing twice.
+                app.downloadEngine.flushUsageAccumulator()
                 updateViewModel.onAppPaused()
             }
         }
@@ -1598,6 +1621,7 @@ private fun MainScreen(
     var voiceWasPlaying by remember { mutableStateOf(false) }
     fun handleVoiceResult(
         result: VoiceParseResult,
+        shownSection: ContentCategory? = null,
     ): VoiceFeedback = when (result) {
         is VoiceParseResult.Refused -> VoiceFeedback(
             when (result.reason) {
@@ -1818,26 +1842,33 @@ private fun MainScreen(
                 }
             }
             is VoiceCommand.PlayNamed -> {
-                // Named play (v4.51 Core 7): exact
-                // unique match inside the named
-                // section, else the playing track's
-                // strict section, else every section
-                // searched separately with ambiguity
-                // refused. No match is a spoken
-                // denial — the loaded track is never
-                // resumed as if it were the named one
-                // (the ducked pause stays, by
-                // VoicePlaybackPolicy).
-                val scope = command.category
-                    ?: com.offerpk.musicdownloader.data
-                        .ContentCategory.parseStrict(
+                // Named play (v4.51 Core 7, v4.52
+                // Core 6/7): exact-full first, then
+                // stripped, then cross-script alias,
+                // inside one section only — named >
+                // shown (Library) > playing strict.
+                // A negated candidate may play an
+                // exact-full title only; no exact
+                // title keeps the negation refusal.
+                // Any denial names the section
+                // searched, and the loaded track is
+                // never resumed as if it were the
+                // named one.
+                val scope = com.offerpk.musicdownloader
+                    .playback.VoiceNamedPlayPolicy.scopeFor(
+                        named = command.category,
+                        shown = shownSection,
+                        playingCategory =
                             currentSong?.category,
-                        )
+                    )
                 when (
                     val found = com.offerpk
                         .musicdownloader.playback
                         .VoiceNamedPlayPolicy.resolve(
-                            songs, command.query, scope,
+                            songs,
+                            command.query,
+                            scope,
+                            exactOnly = command.negated,
                         )
                 ) {
                     is com.offerpk.musicdownloader.playback
@@ -1853,18 +1884,22 @@ private fun MainScreen(
                     }
                     is com.offerpk.musicdownloader.playback
                         .VoiceNamedPlayPolicy.Result
-                        .Ambiguous -> VoiceFeedback(
-                        R.string
-                            .v451c_voice_named_ambiguous,
-                        command.query,
+                        .Ambiguous -> namedPlayDenialFeedback(
+                        command.query, scope,
+                        ambiguous = true,
                     )
                     com.offerpk.musicdownloader.playback
                         .VoiceNamedPlayPolicy.Result
-                        .NotFound -> VoiceFeedback(
-                        R.string
-                            .v451c_voice_named_not_found,
-                        command.query,
-                    )
+                        .NotFound -> if (command.negated) {
+                        VoiceFeedback(
+                            R.string.voice_refused_negated,
+                        )
+                    } else {
+                        namedPlayDenialFeedback(
+                            command.query, scope,
+                            ambiguous = false,
+                        )
+                    }
                 }
             }
             is VoiceCommand.SeekBy -> {
@@ -1968,6 +2003,77 @@ private fun MainScreen(
                             )
                         }
                     }
+                }
+            }
+            is VoiceCommand.Mute -> {
+                // Mute / restore (v4.52 Core 8):
+                // "awaz band karo" remembers the
+                // level and mutes; "awaz kholo"
+                // restores exactly that level.
+                // Playback itself is untouched.
+                val audio = app.getSystemService(
+                    Context.AUDIO_SERVICE,
+                ) as? AudioManager
+                if (audio == null) {
+                    VoiceFeedback(
+                        R.string.v451c_voice_volume_at_min,
+                    )
+                } else {
+                    val decision = com.offerpk
+                        .musicdownloader.playback
+                        .MutePolicy.decide(
+                            current = audio.getStreamVolume(
+                                AudioManager.STREAM_MUSIC,
+                            ),
+                            max = audio
+                                .getStreamMaxVolume(
+                                    AudioManager
+                                        .STREAM_MUSIC,
+                                ),
+                            saved = voiceMutedVolume
+                                .takeIf { it >= 0 },
+                            muted = command.muted,
+                        )
+                    decision.saveVolume?.let {
+                        voiceMutedVolume = it
+                    }
+                    if (decision.clearSaved) {
+                        voiceMutedVolume = -1
+                    }
+                    decision.targetVolume?.let { target ->
+                        audio.setStreamVolume(
+                            AudioManager.STREAM_MUSIC,
+                            target,
+                            0,
+                        )
+                    }
+                    VoiceFeedback(
+                        when (decision.outcome) {
+                            com.offerpk.musicdownloader
+                                .playback.MutePolicy
+                                .Outcome.MUTED ->
+                                R.string.v452c_voice_muted
+                            com.offerpk.musicdownloader
+                                .playback.MutePolicy
+                                .Outcome.ALREADY_MUTED ->
+                                R.string
+                                    .v452c_voice_already_muted
+                            com.offerpk.musicdownloader
+                                .playback.MutePolicy
+                                .Outcome.RESTORED ->
+                                R.string.v452c_voice_unmuted
+                            com.offerpk.musicdownloader
+                                .playback.MutePolicy
+                                .Outcome.ALREADY_ON ->
+                                R.string
+                                    .v452c_voice_already_unmuted
+                            com.offerpk.musicdownloader
+                                .playback.MutePolicy
+                                .Outcome.UNAVAILABLE ->
+                                R.string
+                                    .v451c_voice_volume_at_min
+                        },
+                    )
                 }
             }
             VoiceCommand.FavouriteCurrent -> {
@@ -2133,6 +2239,26 @@ private fun MainScreen(
                 shuffleEnabled = shuffleEnabled,
                 onAutoDj = { pool ->
                     playerViewModel.startAutoDjFromPool(pool)
+                },
+                // Car set-only favourite (v4.52
+                // Extra): fresh row truth, set only,
+                // never an unfavourite.
+                isCurrentFavourite = currentSong?.let {
+                    playing ->
+                    songs.firstOrNull {
+                        it.id == playing.id
+                    }?.isFavourite ?: playing.isFavourite
+                } ?: false,
+                onFavouriteCurrent = {
+                    currentSong?.let { playing ->
+                        val fresh = songs.firstOrNull {
+                            it.id == playing.id
+                        } ?: playing
+                        if (!fresh.isFavourite) {
+                            libraryViewModel
+                                .toggleFavourite(fresh)
+                        }
+                    }
                 },
                 onVoiceResult = { handleVoiceResult(it) },
                 onVoiceListeningStart = onVoiceListeningStart,
@@ -3720,9 +3846,16 @@ private fun MainScreen(
                 onLandingRequestConsumed = {
                     libraryLandingRequest = null
                 },
-                onVoiceResult = { handleVoiceResult(it) },
+                onVoiceResult = {
+                    handleVoiceResult(
+                        it, libraryShownSection,
+                    )
+                },
                 onVoiceListeningStart = onVoiceListeningStart,
                 onVoiceListeningEnd = onVoiceListeningEnd,
+                onShownSectionChange = {
+                    libraryShownSection = it
+                },
                 onDefault100Preview = { entry ->
                     default100Preview(entry)
                 },

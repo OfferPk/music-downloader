@@ -1560,7 +1560,7 @@
     <string name="storage_analyzer_cache_done">Cache cleared: %1$s freed.</string>
     <string name="voice_button">Voice control</string>
     <string name="voice_listening">Listening… speak now</string>
-    <string name="voice_hint">Say: play, pause, next, a track name with chalao, das second peeche, awaz tez karo. Voice never deletes anything.</string>
+    <string name="voice_hint">Say: play, pause, next, a track name with chalao, das second peeche, ek minute peeche, 10 minute baad band, awaz band / awaz kholo. Voice never deletes anything.</string>
     <string name="voice_unavailable">Voice control is not available on this phone.</string>
     <string name="voice_permission_denied">Microphone permission is off, so voice control cannot listen. You can allow it in system Settings.</string>
     <string name="voice_error_no_match">I did not catch that. Tap the microphone and try again.</string>
@@ -2698,4 +2698,14 @@
     <string name="v451c_widget_favourite_add_a11y">Add this track to Favourites</string>
     <string name="v451c_widget_favourite_already_a11y">This track is already a favourite</string>
     <string name="v451c_widget_summary_favourite">This track is a favourite.</string>
+    <string name="v452b_classify_pending_manual">Your tap is saved. Classifying will run by itself as soon as the current try ends.</string>
+    <string name="v452c_voice_named_not_found_section">\"%1$s\" was not found in the %2$s section, so nothing was played. Please check the name, or open that section and tap the track.</string>
+    <string name="v452c_voice_named_ambiguous_section">More than one track in the %2$s section matches \"%1$s\", so nothing was played. Please say the full name, or tap the track in the list.</string>
+    <string name="v452c_voice_muted">Sound is muted. Say "awaz kholo" to bring it back.</string>
+    <string name="v452c_voice_unmuted">Sound is back on.</string>
+    <string name="v452c_voice_already_muted">Sound is already muted. Say "awaz kholo" to bring it back.</string>
+    <string name="v452c_voice_already_unmuted">Sound is already on.</string>
+    <string name="v452c_car_volume_down">Volume −</string>
+    <string name="v452c_car_volume_up">Volume +</string>
+    <string name="v452c_car_favourite_already">♥ Already a favourite</string>
 </resources>

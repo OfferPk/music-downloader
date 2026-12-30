@@ -238,6 +238,33 @@ object PodcastSubscriptionManager {
             scheduleFailedRetry()
             return
         }
+        // Background check defers on budget/schedule
+        // (v4.52 Enh 2): a feed listing nobody tapped
+        // for must not spend against a paused budget
+        // or outside the download window. Deferred,
+        // never recorded: no last-check stamp, no
+        // failure streak, no backoff change — the
+        // next periodic/retry run inside the gates
+        // checks the same due shows. Manual Check now
+        // / per-show check never come through here and
+        // stay exempt, exactly like the Wi-Fi rule
+        // below. budgetStatus (not the warn path) so
+        // no toast fires from the background.
+        val gateEngine = downloadEngine
+        if (gateEngine != null &&
+            PodcastSubscriptionPlanner
+                .backgroundFeedCheckDeferred(
+                    budgetPaused = gateEngine
+                        .budgetStatus().decision ==
+                        BudgetDecision.PAUSE,
+                    scheduleBlocked = gateEngine
+                        .scheduleStatus(ScheduleKind.PODCAST)
+                        .decision == ScheduleDecision.WAIT,
+                )
+        ) {
+            scheduleFailedRetry()
+            return
+        }
         // Background check honours Wi-Fi-only (v3.81): a
         // metered listing is deferred, never recorded as a
         // failure, so backoff streak does not grow. Manual
@@ -499,15 +526,22 @@ object PodcastSubscriptionManager {
                 as? PowerManager)?.isPowerSaveMode
         }.getOrNull() ?: false
         if (!saverOn) return true
-        val status = runCatching {
+        val intent = runCatching {
             context.registerReceiver(
                 null,
                 IntentFilter(Intent.ACTION_BATTERY_CHANGED),
-            )?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        }.getOrNull() ?: -1
-        val charging =
-            status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                status == BatteryManager.BATTERY_STATUS_FULL
+            )
+        }.getOrNull()
+        // v4.52 Core 9: shared truth — FULL unplugged
+        // is not charging (ChargingPolicy).
+        val charging = ChargingPolicy.isCharging(
+            plugged = intent?.getIntExtra(
+                BatteryManager.EXTRA_PLUGGED, 0,
+            ) ?: 0,
+            status = intent?.getIntExtra(
+                BatteryManager.EXTRA_STATUS, -1,
+            ) ?: -1,
+        )
         return PodcastPrefetchBatteryPolicy.mayQueuePrefetch(
             batterySaverOn = true, charging = charging,
         )

@@ -1560,7 +1560,7 @@
     <string name="storage_analyzer_cache_done">ذخیرہ صاف ہو گیا: %1$s خالی ہوا۔</string>
     <string name="voice_button">آواز کا حکم</string>
     <string name="voice_listening">سن رہا ہوں… اب بولیں</string>
-    <string name="voice_hint">کہیں: چلائیں، روکیں، اگلا، ٹریک کا نام چلائیں کے ساتھ، دس سیکنڈ پیچھے، آواز تیز کریں۔ آواز سے کچھ حذف نہیں ہوتا۔</string>
+    <string name="voice_hint">کہیں: چلائیں، روکیں، اگلا، ٹریک کا نام چلائیں کے ساتھ، دس سیکنڈ پیچھے، ایک منٹ پیچھے، دس منٹ بعد بند، آواز بند / آواز کھولیں۔ آواز سے کچھ حذف نہیں ہوتا۔</string>
     <string name="voice_unavailable">اس فون پر آواز کا حکم دستیاب نہیں۔</string>
     <string name="voice_permission_denied">مائیک کی اجازت بند ہے، اس لیے آواز کا حکم نہیں سن سکتا۔ سسٹم سیٹنگز سے اجازت دیں۔</string>
     <string name="voice_error_no_match">بات سمجھ نہیں آئی۔ مائیک دبا کر دوبارہ کوشش کریں۔</string>
@@ -2698,4 +2698,14 @@
     <string name="v451c_widget_favourite_add_a11y">اس ٹریک کو پسندیدہ میں شامل کریں</string>
     <string name="v451c_widget_favourite_already_a11y">یہ ٹریک پہلے ہی پسندیدہ ہے</string>
     <string name="v451c_widget_summary_favourite">یہ ٹریک پسندیدہ ہے۔</string>
+    <string name="v452b_classify_pending_manual">آپ کا بٹن دبانا محفوظ ہو گیا ہے۔ موجودہ کوشش ختم ہوتے ہی قسم معلوم کرنے کا کام خود چل جائے گا۔</string>
+    <string name="v452c_voice_named_not_found_section">\"%1$s\" آپ کے %2$s والے حصے میں نہیں ملا، اس لیے کچھ نہیں چلایا گیا۔ آپ براہ کرم نام دیکھ لیں، یا وہ حصہ کھول کر ٹریک دبا دیں۔</string>
+    <string name="v452c_voice_named_ambiguous_section">\"%1$s\" سے آپ کے %2$s والے حصے میں ایک سے زیادہ ٹریک ملتے ہیں، اس لیے کچھ نہیں چلایا گیا۔ آپ براہ کرم پورا نام کہیں، یا فہرست میں ٹریک دبا دیں۔</string>
+    <string name="v452c_voice_muted">آواز بند کر دی گئی ہے۔ واپس لانے کے لیے آپ "آواز کھولو" کہیں۔</string>
+    <string name="v452c_voice_unmuted">آواز واپس کھول دی گئی ہے۔</string>
+    <string name="v452c_voice_already_muted">آواز پہلے ہی بند ہے۔ واپس لانے کے لیے آپ "آواز کھولو" کہیں۔</string>
+    <string name="v452c_voice_already_unmuted">آواز پہلے ہی کھلی ہوئی ہے۔</string>
+    <string name="v452c_car_volume_down">آواز کم</string>
+    <string name="v452c_car_volume_up">آواز تیز</string>
+    <string name="v452c_car_favourite_already">♥ پہلے ہی پسندیدہ ہے</string>
 </resources>

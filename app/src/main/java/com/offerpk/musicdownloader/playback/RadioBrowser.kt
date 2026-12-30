@@ -11,6 +11,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 
 /**
  * One station from the free public Radio-Browser directory
@@ -1382,32 +1383,106 @@ object RadioBrowser {
             uuid, deadlineMs, nowMs, transport,
         ) as? HealFetchOutcome.Found)?.station
 
-    /** Heal-attempt keys to their phone-only text form. */
+    /**
+     * Heal-attempt key sach (v4.52 Core 10):
+     * `uuid|sha256(streamUrl)` — fixed length, and
+     * the stream URL itself is never stored. The
+     * old key carried the whole dead URL, so a long
+     * URL (signed/query-heavy) passed the 600-char
+     * store bound, was dropped on encode/decode,
+     * and its spent heal was forgotten and re-tried
+     * on every cold start; the 20-key cap forgot
+     * the rest just as fast. Now the cap is 200
+     * short keys and a spent heal stays spent.
+     */
+    fun healAttemptKey(station: RadioStation): String? {
+        val uuid = station.uuid.trim()
+        if (uuid.isEmpty()) return null
+        return uuid + "|" + sha256Hex(station.streamUrl)
+    }
+
+    /** SHA-256 of [value] as lowercase hex. */
+    fun sha256Hex(value: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private val HEAL_HASH_SHAPE = Regex("[0-9a-f]{64}")
+
+    /** New-form key: `uuid|sha256hex`, no URL in it. */
+    fun isHashedHealAttemptKey(key: String): Boolean {
+        val uuid = key.substringBefore('|', "")
+        val hash = key.substringAfter('|', "")
+        return uuid.isNotBlank() &&
+            uuid.none { it.code <= 32 || it == '|' } &&
+            HEAL_HASH_SHAPE.matches(hash)
+    }
+
+    /**
+     * One stored key in new form, or null for junk.
+     * An old `uuid|deadStreamUrl` key migrates to
+     * `uuid|sha256(deadStreamUrl)` (v4.52 Core 10),
+     * so a heal spent before this version stays
+     * spent and the URL leaves the store on the
+     * next write.
+     */
+    fun migrateHealAttemptKey(key: String): String? {
+        val clean = key.trim()
+        if (isHashedHealAttemptKey(clean)) return clean
+        val uuid = clean.substringBefore('|', "").trim()
+        val url = clean.substringAfter('|', "")
+        if (uuid.isEmpty() || url.isBlank() ||
+            uuid.any { it.code <= 32 } ||
+            clean.any { it.code <= 32 }
+        ) {
+            return null
+        }
+        return uuid + "|" + sha256Hex(url)
+    }
+
+    /**
+     * Heal-attempt keys to their phone-only text
+     * form: migrated to hashed keys first, so the
+     * URL is never written back (v4.52 Core 10).
+     */
     fun encodeHealAttemptKeys(keys: Set<String>): String =
-        keys.filter { isHealAttemptKey(it) }
+        keys.mapNotNull { migrateHealAttemptKey(it) }
+            .distinct()
+            .takeLast(HEAL_ATTEMPT_CAP)
             .joinToString("\n")
 
-    /** Parse persisted heal-attempt keys; junk dropped. */
+    /**
+     * Parse persisted heal-attempt keys; junk
+     * dropped, old URL keys migrated to hashed keys
+     * on decode (v4.52 Core 10), duplicates folded,
+     * newest [HEAL_ATTEMPT_CAP] kept.
+     */
     fun decodeHealAttemptKeys(raw: String?): Set<String> =
         raw.orEmpty().lineSequence()
-            .map { it.trim() }
-            .filter { isHealAttemptKey(it) }
+            .mapNotNull { migrateHealAttemptKey(it) }
             .toList()
+            .distinct()
             .takeLast(HEAL_ATTEMPT_CAP)
             .toSet()
 
-    /** Strict text check for the atomic store. */
+    /**
+     * Strict text check for the atomic store. Old
+     * URL keys are valid here on purpose: rejecting
+     * them would quarantine the whole store as torn
+     * and forget every spent heal instead of
+     * migrating it (v4.52 Core 10).
+     */
     fun isValidHealAttemptText(raw: String): Boolean =
         raw.lineSequence()
             .filter { it.isNotBlank() }
-            .all { isHealAttemptKey(it.trim()) }
+            .all { migrateHealAttemptKey(it) != null }
 
-    private fun isHealAttemptKey(key: String): Boolean =
-        key.length in 3..600 && '|' in key &&
-            key.none { it.code <= 32 }
-
-    /** Persisted heal-attempt bound (oldest evicted). */
-    const val HEAL_ATTEMPT_CAP = 20
+    /**
+     * Persisted heal-attempt bound (oldest evicted):
+     * 200 short hashed keys (v4.52 Core 10), up from
+     * 20 whole-URL keys that forgot spent heals.
+     */
+    const val HEAL_ATTEMPT_CAP = 200
 
     /**
      * Whether a favourite heal may run (v4.30): only for
@@ -1415,10 +1490,6 @@ object RadioBrowser {
      * dead URL (the caller remembers the attempt key),
      * so a still-broken healed URL cannot loop.
      */
-    fun healAttemptKey(station: RadioStation): String? =
-        station.uuid.takeIf { it.isNotBlank() }
-            ?.let { it + "|" + station.streamUrl }
-
     fun shouldHealFavourite(
         station: RadioStation?,
         isFavourite: Boolean,
@@ -1434,7 +1505,7 @@ object RadioBrowser {
         // Legacy shape: no error code meant no code check.
         if (errorCode == null) {
             val key = healAttemptKey(station) ?: return false
-            return key !in attemptedKeys
+            return !healAttemptSpent(key, attemptedKeys)
         }
         return shouldHealStation(
             station, attemptedKeys, errorCode,
@@ -1471,8 +1542,23 @@ object RadioBrowser {
             return false
         }
         val key = healAttemptKey(station) ?: return false
-        return key !in attemptedKeys
+        return !healAttemptSpent(key, attemptedKeys)
     }
+
+    /**
+     * Is this heal already spent? The set normally
+     * holds hashed keys (decode migrates), but an
+     * unmigrated old URL key in the set still counts
+     * as spent (v4.52 Core 10) — migration must
+     * never resurrect a heal.
+     */
+    fun healAttemptSpent(
+        key: String,
+        attemptedKeys: Set<String>,
+    ): Boolean = key in attemptedKeys ||
+        attemptedKeys.any {
+            migrateHealAttemptKey(it) == key
+        }
 
     val HEALABLE_ERROR_CODES: Set<Int> =
         setOf(2003, 2004, 2005)
@@ -1489,7 +1575,14 @@ object RadioBrowser {
         cap: Int = HEAL_ATTEMPT_CAP,
     ): Set<String> {
         if (cap <= 0) return emptySet()
-        return (attemptedKeys + key).toList()
+        // Migrated + folded (v4.52 Core 10): the set
+        // the caller persists holds hashed keys only.
+        val migrated = attemptedKeys
+            .mapNotNull { migrateHealAttemptKey(it) }
+        val cleanKey = migrateHealAttemptKey(key)
+            ?: return migrated.distinct()
+                .takeLast(cap).toSet()
+        return (migrated + cleanKey).distinct()
             .takeLast(cap).toSet()
     }
 
@@ -1886,7 +1979,9 @@ object RadioBufferingWatchdogPolicy {
  * The caller passes a noBackupFilesDir directory, so
  * spent keys are outside Android cloud backup, device
  * transfer and the app's own JSON backup. Keys are
- * `uuid|deadStreamUrl` only — no listening history.
+ * `uuid|sha256(streamUrl)` only (v4.52 Core 10) —
+ * the URL itself is never stored, no listening
+ * history either.
  * Atomic fsynced write via [AiVault]; a torn write
  * falls back to the last-good copy instead of
  * forgetting every spent attempt and re-healing the

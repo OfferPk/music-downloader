@@ -124,7 +124,11 @@ class AsalGapsV451SliceATest {
         // Worker ORs the podcast term into the Wi-Fi
         // wake and the boundary wake.
         val worker = source("download/DownloadScheduleWorker.kt")
-        assertTrue(worker.contains("podcastWifiWakeNeeded("))
+        // v4.52: worker ORs the stranded-stamp
+        // superset of this rule.
+        assertTrue(
+            worker.contains("podcastStrandedWifiWakeNeeded("),
+        )
         assertTrue(worker.contains("hasWifiWaitingEpisode()"))
         // Wake pokes the queue, which re-checks gates
         // (nextToDownload), never bypasses them.

@@ -50,7 +50,45 @@ data class VoiceFeedback(
     val argument: String? = null,
     /** v4.05: localized argument (category label). */
     @StringRes val argumentRes: Int? = null,
+    /** v4.52: second argument (named-play denial). */
+    val secondArgument: String? = null,
+    @StringRes val secondArgumentRes: Int? = null,
 )
+
+/**
+ * Named-play denial feedback (v4.52 Core 7):
+ * when a section scoped the search, the denial
+ * names that section — "not found in the Naat
+ * section" — in both languages, so the driver
+ * knows where was searched and that Songs /
+ * Naat / Qawwali were never mixed to find it.
+ * Unscoped keeps the plain denial of before.
+ */
+internal fun namedPlayDenialFeedback(
+    query: String,
+    scope: com.offerpk.musicdownloader.data
+        .ContentCategory?,
+    ambiguous: Boolean,
+): VoiceFeedback = if (scope != null) {
+    VoiceFeedback(
+        if (ambiguous) {
+            R.string.v452c_voice_named_ambiguous_section
+        } else {
+            R.string.v452c_voice_named_not_found_section
+        },
+        argument = query,
+        secondArgumentRes = scope.labelRes,
+    )
+} else {
+    VoiceFeedback(
+        if (ambiguous) {
+            R.string.v451c_voice_named_ambiguous
+        } else {
+            R.string.v451c_voice_named_not_found
+        },
+        argument = query,
+    )
+}
 
 /**
  * Exactly-once listening session (v4.44). [begin] succeeds
@@ -140,10 +178,19 @@ fun VoiceCommandButton(
         status = feedback
         val argument = feedback.argument
             ?: feedback.argumentRes?.let { context.getString(it) }
-        val text = if (argument != null) {
-            context.getString(feedback.messageRes, argument)
-        } else {
-            context.getString(feedback.messageRes)
+        val second = feedback.secondArgument
+            ?: feedback.secondArgumentRes?.let {
+                context.getString(it)
+            }
+        val text = when {
+            argument != null && second != null ->
+                context.getString(
+                    feedback.messageRes, argument, second,
+                )
+            argument != null -> context.getString(
+                feedback.messageRes, argument,
+            )
+            else -> context.getString(feedback.messageRes)
         }
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
@@ -318,14 +365,25 @@ fun VoiceCommandButton(
                 ?: feedback.argumentRes?.let {
                     stringResource(it)
                 }
+            val second = feedback.secondArgument
+                ?: feedback.secondArgumentRes?.let {
+                    stringResource(it)
+                }
             Text(
-                text = if (argument != null) {
-                    stringResource(
+                text = when {
+                    argument != null && second != null ->
+                        stringResource(
+                            feedback.messageRes,
+                            argument,
+                            second,
+                        )
+                    argument != null -> stringResource(
                         feedback.messageRes,
                         argument,
                     )
-                } else {
-                    stringResource(feedback.messageRes)
+                    else -> stringResource(
+                        feedback.messageRes,
+                    )
                 },
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier

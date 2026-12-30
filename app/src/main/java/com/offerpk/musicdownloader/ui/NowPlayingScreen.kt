@@ -841,10 +841,13 @@ fun NowPlayingScreen(
                 formatSpokenDurationMillis(remainingMs),
             )
         } else {
+            // Unknown duration (v4.52 Enh5): say so
+            // plainly for TalkBack, exactly like
+            // Preview / Podcast, instead of
+            // "0:10 of 0:00".
             stringResource(
-                R.string.slider_time_state,
-                formatSpokenDurationMillis(effectivePositionMs),
-                formatSpokenDurationMillis(durationMs),
+                R.string.v445c_seek_unknown_duration_state,
+                formatSpokenDurationMillis(positionMs),
             )
         }
         MediaLtr {
@@ -921,11 +924,12 @@ fun NowPlayingScreen(
             )
             Spacer(modifier = Modifier.weight(1f))
             Text(
-                // Remaining time once known ("-2:34"); plain
-                // duration while unknown, never made up.
-                text = remainingMs
-                    ?.let { "-" + formatDurationMillis(it) }
-                    ?: formatDurationMillis(durationMs),
+                // Remaining time once known ("-2:34");
+                // "--:--" while unknown (v4.52 Enh5),
+                // never a made-up "0:00".
+                text = SeekBarPolicy.endTimeLabel(
+                    effectivePositionMs, durationMs,
+                ) { formatDurationMillis(it) },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

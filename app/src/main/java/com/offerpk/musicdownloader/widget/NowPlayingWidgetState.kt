@@ -279,14 +279,42 @@ object NowPlayingWidgetPolicy {
      */
     const val FAVOURITE_BAR_MIN_HEIGHT_DP = 104
 
+    /** Favourite bar touch height, both layouts. */
+    const val FAVOURITE_BAR_HEIGHT_DP = 48
+
+    /**
+     * Height the bar needs at [fontScale] (v4.52
+     * Extra): the bar text grows with the system
+     * font, so a large-font widget needs a taller
+     * home before the bar may show — otherwise it
+     * crushes the title it sits under. At or
+     * below the default font the v4.51 floor
+     * stands exactly.
+     */
+    fun favouriteBarMinHeightDp(
+        fontScale: Float,
+    ): Int {
+        val extra = if (fontScale > 1f) {
+            kotlin.math.ceil(
+                FAVOURITE_BAR_HEIGHT_DP *
+                    (fontScale - 1f),
+            ).toInt()
+        } else {
+            0
+        }
+        return FAVOURITE_BAR_MIN_HEIGHT_DP + extra
+    }
+
     fun showFavouriteBar(
         state: NowPlayingWidgetState?,
         minHeightDp: Int,
+        fontScale: Float = 1f,
     ): Boolean =
         favouriteFace(state) !=
             WidgetFavouriteFace.HIDDEN &&
             (minHeightDp == 0 ||
-                minHeightDp >= FAVOURITE_BAR_MIN_HEIGHT_DP)
+                minHeightDp >=
+                favouriteBarMinHeightDp(fontScale))
 
     fun aiDownloadFor(
         category: WidgetCategory,

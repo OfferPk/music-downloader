@@ -1633,20 +1633,36 @@ object GeminiGeneratePolicy {
         )
     }
 
+    /**
+     * Clock clamp (v4.52 Enh 3): a 429 deadline
+     * stamped while the clock sat in the future
+     * clamps to one max window from now, so a
+     * corrected clock can never pause Gemini for
+     * days. A deadline inside the window is exact.
+     */
+    fun clampedBackoffUntilMs(
+        untilMs: Long,
+        nowMs: Long,
+    ): Long = minOf(untilMs, nowMs + MAX_BACKOFF_MS)
+
     fun inBackoff(untilMs: Long, nowMs: Long): Boolean =
-        untilMs > nowMs
+        clampedBackoffUntilMs(untilMs, nowMs) > nowMs
 
     /**
      * Whole minutes left in the window (v4.31), for an
      * honest "paused, about N minutes" label — never a
      * precise countdown the header cannot prove.
      */
-    fun backoffMinutesLeft(untilMs: Long, nowMs: Long): Long =
-        if (untilMs <= nowMs) {
+    fun backoffMinutesLeft(untilMs: Long, nowMs: Long): Long {
+        // Clamped (v4.52 Enh 3): the label can never
+        // promise more than one max window.
+        val clamped = clampedBackoffUntilMs(untilMs, nowMs)
+        return if (clamped <= nowMs) {
             0L
         } else {
-            (untilMs - nowMs + 59_999L) / 60_000L
+            (clamped - nowMs + 59_999L) / 60_000L
         }
+    }
 
     /**
      * Test-key gate (v4.37): inside the 429 backoff a
@@ -1773,13 +1789,42 @@ object GeminiPodcastClient {
     @Volatile
     var onRateLimitChanged: ((Long) -> Unit)? = null
 
-    /** Current backoff deadline, 0 when none (v4.31). */
-    fun rateLimitedUntilMs(): Long = rateLimitedUntilMs
+    /**
+     * Current backoff deadline, 0 when none (v4.31),
+     * clock-clamped (v4.52 Enh 3): a deadline more
+     * than one max window out is pulled back to
+     * now + MAX_BACKOFF and persisted in that form,
+     * so the window really ends.
+     */
+    fun rateLimitedUntilMs(
+        nowMs: Long = System.currentTimeMillis(),
+    ): Long {
+        val clamped = GeminiGeneratePolicy
+            .clampedBackoffUntilMs(rateLimitedUntilMs, nowMs)
+        if (clamped != rateLimitedUntilMs) {
+            rateLimitedUntilMs = clamped
+            onRateLimitChanged?.invoke(clamped)
+        }
+        return rateLimitedUntilMs
+    }
 
     /** Restore a persisted deadline at process start. */
-    fun restoreRateLimit(untilMs: Long) {
-        if (untilMs > rateLimitedUntilMs) {
-            rateLimitedUntilMs = untilMs
+    fun restoreRateLimit(
+        untilMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        // Clamp on the way in (v4.52 Enh 3) and
+        // persist the clamped form when the hook is
+        // already set, so the stored stamp heals.
+        val clamped = GeminiGeneratePolicy
+            .clampedBackoffUntilMs(untilMs, nowMs)
+        if (clamped > rateLimitedUntilMs) {
+            rateLimitedUntilMs = clamped
+        }
+        if (clamped != untilMs) {
+            onRateLimitChanged?.invoke(
+                rateLimitedUntilMs,
+            )
         }
     }
 

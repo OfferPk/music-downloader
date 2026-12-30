@@ -47,6 +47,24 @@ object SeekBarPolicy {
             .coerceAtLeast(0L)
     }
 
+    /** Right-hand label while the length is unknown. */
+    const val UNKNOWN_DURATION_LABEL = "--:--"
+
+    /**
+     * Right-hand time label (v4.52 Enh5): the
+     * remaining time ("-2:34") once the duration
+     * is known, "--:--" while it is not — never a
+     * made-up "0:00" that reads as a real length.
+     * Shared by Now Playing and the Car card.
+     */
+    fun endTimeLabel(
+        positionMs: Long,
+        durationMs: Long,
+        format: (Long) -> String,
+    ): String = remainingMs(positionMs, durationMs)
+        ?.let { "-" + format(it) }
+        ?: UNKNOWN_DURATION_LABEL
+
     /** Drag target clamped to the track, for the drag label. */
     fun dragTargetMs(dragPositionMs: Float, durationMs: Long): Long {
         if (durationMs <= 0L) return 0L

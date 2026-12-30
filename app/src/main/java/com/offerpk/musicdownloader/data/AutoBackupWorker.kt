@@ -26,7 +26,33 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/**
+ * One auto-backup run at a time (v4.52 Core 5):
+ * the periodic schedule and "Back up now" are
+ * separate WorkManager unique works, so without
+ * this lock they could write the same folder at
+ * once — two files racing, retention pruning
+ * against a half-written sibling, status stamps
+ * overwriting each other. Both runs take this
+ * single lock; the second waits, then runs its
+ * own backup against the settled folder. Work
+ * Manager runs this worker in the app process,
+ * so one process-wide lock is the whole gate.
+ */
+object AutoBackupRunLock {
+    private val mutex = Mutex()
+
+    /** True while a backup run holds the lock. */
+    val isRunning: Boolean get() = mutex.isLocked
+
+    suspend fun <T> withLock(
+        block: suspend () -> T,
+    ): T = mutex.withLock { block() }
+}
 
 /**
  * Scheduled auto-backup (v2.59): writes the normal backup JSON into
@@ -48,7 +74,11 @@ class AutoBackupWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result =
+        // Periodic + run-now, one lock (v4.52 Core 5).
+        AutoBackupRunLock.withLock { doWorkLocked() }
+
+    private suspend fun doWorkLocked(): Result {
         val settings = SettingsStore(applicationContext)
         if (
             AutoBackupPlan.parseFrequency(settings.autoBackupFrequency) ==
@@ -159,8 +189,12 @@ class AutoBackupWorker(
             }
             BackupFormat.parse(written)
         } catch (e: Exception) {
-            // Remove only the partial file this run just created.
-            runCatching { file.delete() }
+            // The partial file this run just created is
+            // NOT deleted (v4.52 Core 5, zero
+            // deletion): retention recognises it as
+            // unparseable, ignores it for the keep
+            // count, never prunes a good backup
+            // because of it, and never deletes it.
             throw e
         }
         settings.autoBackupLastSuccessAt = now
@@ -190,14 +224,40 @@ class AutoBackupWorker(
         var failures = 0
         val listed = runCatching {
             val children = tree.listFiles().toList()
+            // Parseability sach (v4.52 Core 5): an own
+            // file retention cannot parse (partial /
+            // torn / newer format) is marked
+            // unparseable, so the plan ignores it for
+            // the keep count and never deletes it —
+            // and never prunes a good backup because
+            // of it. The just-written file was already
+            // read back and parsed above. Validation
+            // is bounded to the newest own files; any
+            // older unvalidated file is ignored too
+            // (kept, never deleted on a guess).
+            val validateUris = children
+                .filter { child ->
+                    child.isFile &&
+                        AutoBackupPlan.isOwnBackupFile(
+                            child.name,
+                        )
+                }
+                .sortedByDescending { it.lastModified() }
+                .take(MAX_RETENTION_VALIDATE)
+                .map { it.uri.toString() }
+                .toSet()
             val plan = AutoBackupPlan.retentionDeletions(
                 children.mapNotNull { child ->
                     val name = child.name ?: return@mapNotNull null
                     if (!child.isFile) return@mapNotNull null
+                    val uri = child.uri.toString()
                     AutoBackupPlan.FolderFile(
                         name = name,
                         lastModified = child.lastModified(),
-                        uri = child.uri.toString(),
+                        uri = uri,
+                        parseable = uri == justWrittenUri ||
+                            (uri in validateUris &&
+                                isParseableBackupFile(child)),
                     )
                 },
                 keep,
@@ -207,7 +267,11 @@ class AutoBackupWorker(
             plan.forEach { entry ->
                 val target = byUri[entry.uri]
                 if (target == null ||
-                    !AutoBackupPlan.isOwnBackupFile(target.name)
+                    !AutoBackupPlan.isOwnBackupFile(target.name) ||
+                    // Re-judged right before deletion
+                    // (v4.52 Core 5): a file that no
+                    // longer parses is kept, not pruned.
+                    !isParseableBackupFile(target)
                 ) {
                     // Planned but not deletable as our own
                     // file: counted, never forced.
@@ -331,8 +395,35 @@ class AutoBackupWorker(
         }
     }
 
+    /**
+     * Can [BackupFormat] read this folder file
+     * (v4.52 Core 5)? Bounded read, parse only —
+     * the content never leaves this check. Any IO
+     * failure reads unparseable: kept, never pruned
+     * on a guess.
+     */
+    private fun isParseableBackupFile(
+        file: DocumentFile,
+    ): Boolean = runCatching {
+        val text = applicationContext.contentResolver
+            .openInputStream(file.uri)?.use { input ->
+                BoundedTextReader.read(
+                    input,
+                    BackupImportPolicy.MAX_FILE_BYTES,
+                )
+            } ?: return false
+        AutoBackupPlan.isParseableBackupText(text)
+    }.getOrDefault(false)
+
     companion object {
         const val MAX_RETRIES = 3
+
+        /**
+         * Own files retention will parse-judge in one
+         * run (v4.52 Core 5); older ones are ignored
+         * (kept) rather than judged on a guess.
+         */
+        const val MAX_RETENTION_VALIDATE = 64
         private const val CHANNEL_ID = "auto_backup"
         private const val NOTIFICATION_ID = 2871
     }
@@ -401,9 +492,15 @@ object AutoBackupScheduler {
                 BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES,
             )
             .build()
+        // KEEP, never REPLACE (v4.52 Core 5): a
+        // second tap must not cancel a run already
+        // writing (that is how partial files are
+        // born). The running/queued run is the
+        // backup the tap asked for, and the single
+        // run lock serialises it against periodic.
         WorkManager.getInstance(context).enqueueUniqueWork(
             UNIQUE_NOW,
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.KEEP,
             request,
         )
     }

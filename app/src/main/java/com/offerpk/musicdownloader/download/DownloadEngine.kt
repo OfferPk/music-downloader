@@ -963,11 +963,16 @@ class DownloadEngine(
                 android.content.Intent.ACTION_BATTERY_CHANGED,
             ),
         )
-        val status = intent?.getIntExtra(
-            android.os.BatteryManager.EXTRA_STATUS, -1,
-        ) ?: -1
-        status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == android.os.BatteryManager.BATTERY_STATUS_FULL
+        // v4.52 Core 9: shared truth — FULL unplugged
+        // is not charging (ChargingPolicy).
+        ChargingPolicy.isCharging(
+            plugged = intent?.getIntExtra(
+                android.os.BatteryManager.EXTRA_PLUGGED, 0,
+            ) ?: 0,
+            status = intent?.getIntExtra(
+                android.os.BatteryManager.EXTRA_STATUS, -1,
+            ) ?: -1,
+        )
     } catch (_: Exception) {
         false
     }

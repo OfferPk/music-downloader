@@ -194,10 +194,17 @@ class AsalGapsV451SliceBTest {
                     ),
                 ),
             )
+            // v4.52 Core 10: stored keys are hashed;
+            // the spent heal is the same, the URL
+            // itself is never stored.
             assertEquals(
                 setOf(
-                    "abc|https://x/dead",
-                    "xyz|https://y/dead",
+                    "abc|" + RadioBrowser.sha256Hex(
+                        "https://x/dead",
+                    ),
+                    "xyz|" + RadioBrowser.sha256Hex(
+                        "https://y/dead",
+                    ),
                 ),
                 RadioHealAttemptStore(dir).read(),
             )
@@ -207,12 +214,21 @@ class AsalGapsV451SliceBTest {
                 dir, RadioHealAttemptStore.FILE_NAME,
             ).writeText("torn-row-without-pipe")
             assertEquals(
-                setOf("abc|https://x/dead"),
+                setOf(
+                    "abc|" + RadioBrowser.sha256Hex(
+                        "https://x/dead",
+                    ),
+                ),
                 RadioHealAttemptStore(dir).read(),
             )
-            // Codec junk never becomes a key.
+            // Codec junk never becomes a key; an old
+            // URL key migrates on decode.
             assertEquals(
-                setOf("abc|https://x/dead"),
+                setOf(
+                    "abc|" + RadioBrowser.sha256Hex(
+                        "https://x/dead",
+                    ),
+                ),
                 RadioBrowser.decodeHealAttemptKeys(
                     "junk\nabc|https://x/dead\n",
                 ),
