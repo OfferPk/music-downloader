@@ -21,16 +21,22 @@ class AsalGapsV417Test {
 
     @Test fun cancelSweepKeepsParallelPart() {
         val now = 1_000_000L
+        // v4.50 Core 3: exact output identity required.
+        val mine = setOf(
+            DownloadIntegrity.OutputIdentity.prefix("mine"),
+        )
         assertFalse(
             DownloadIntegrity.shouldSweepOnCancel(
                 "other.mp3.part", now - 1_000L, now,
                 now - 60_000L, otherActive = true,
+                identities = mine,
             ),
         )
         assertTrue(
             DownloadIntegrity.shouldSweepOnCancel(
                 "mine.mp3.part", now - 1_000L, now,
                 now - 60_000L, otherActive = false,
+                identities = mine,
             ),
         )
     }

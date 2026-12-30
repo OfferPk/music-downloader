@@ -391,6 +391,9 @@ object AiGeminiIdeasPolicy {
         // v4.22: qualifier variants of a deleted song.
         "piano", "guitar", "female", "male", "duet",
         "remastered", "remaster", "extended",
+        // v4.50 Core 7: "(Extended Mix)" must
+        // canonicalise to the deleted plain title.
+        "mix",
     )
 
     // Tempo-shifting variant marks only (v4.11): these earn
@@ -550,11 +553,21 @@ object AiGeminiIdeasPolicy {
         // title (slowed/sped/live...) earns the wider
         // window its tempo shift explains.
         if (!exactTitleArtist || !variantNoise) return diff <= 3L
+        val longer = maxOf(durationA, durationB)
+        val shorter = minOf(durationA, durationB)
         val wider = maxOf(
             15L,
-            (maxOf(durationA, durationB) * 0.25).toLong(),
+            (longer * 0.25).toLong(),
         )
-        return diff <= wider
+        // v4.50 Core 7: a real tempo shift outruns the
+        // 25% window — a deleted 240s song returns as a
+        // 369s slowed or 480s extended cut and slipped
+        // past. Exact canonical title + artist + variant
+        // mark may stretch to twice the length (half
+        // speed / extended mix, plus a small tail); past
+        // that it is a different recording (compilation,
+        // loop) and stays allowed.
+        return diff <= wider || longer <= shorter * 2L + 15L
     }
 
     /** Title carries a slowed/sped/live-style variant mark. */

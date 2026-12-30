@@ -2860,6 +2860,9 @@ private fun PodcastCategoryInterestCard(
 internal enum class ClassifyFailureKind {
     NO_KEY,
     INVALID_KEY,
+
+    /** Permission refused (v4.50 Enh 3), its own line. */
+    PERMISSION_DENIED,
     RATE_LIMITED,
     WAITING_WIFI,
     AUTO_OFF,
@@ -2877,6 +2880,8 @@ internal fun classifyFailureKind(
 ) {
     "NO_KEY" -> ClassifyFailureKind.NO_KEY
     "INVALID_KEY" -> ClassifyFailureKind.INVALID_KEY
+    "PERMISSION_DENIED", "PERMISSION" ->
+        ClassifyFailureKind.PERMISSION_DENIED
     "RATE_LIMITED", "RATE_LIMIT", "QUOTA",
     "QUOTA_EXCEEDED",
     -> ClassifyFailureKind.RATE_LIMITED
@@ -2906,6 +2911,8 @@ internal fun classifyFailureMessageRes(
         R.string.v446c_classify_no_key
     ClassifyFailureKind.INVALID_KEY ->
         R.string.v446b_classify_failed_invalid_key
+    ClassifyFailureKind.PERMISSION_DENIED ->
+        R.string.v450b_classify_failed_permission_denied
     ClassifyFailureKind.RATE_LIMITED ->
         R.string.v446b_classify_failed_rate_limited
     ClassifyFailureKind.WAITING_WIFI ->
@@ -2928,7 +2935,10 @@ internal fun classifyFailureMessageRes(
 internal fun classifyFailureNeedsSettings(
     kind: ClassifyFailureKind,
 ): Boolean = kind == ClassifyFailureKind.NO_KEY ||
-    kind == ClassifyFailureKind.INVALID_KEY
+    kind == ClassifyFailureKind.INVALID_KEY ||
+    // A permission refusal is fixed at the key too
+    // (v4.50 Enh 3): offer the same settings path.
+    kind == ClassifyFailureKind.PERMISSION_DENIED
 
 /**
  * Pauses and "nothing left" are information, not

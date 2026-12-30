@@ -146,7 +146,8 @@ class PodcastCategoryV446SliceATest {
             ),
         )
         val fields = encoded.split("\t").toMutableList()
-        assertEquals(19, fields.size)
+        // v4.50 Core 5: field 20 is userDeleted.
+        assertEquals(20, fields.size)
         fields[17] = "SONGS"
         val decoded = PodcastEpisodeStoreCodec
             .decode(fields.joinToString("\t")).single()

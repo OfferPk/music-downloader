@@ -55,6 +55,7 @@ import androidx.compose.material3.AlertDialog
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadQueueUx
 import com.offerpk.musicdownloader.download.HeldStoreNotices
+import com.offerpk.musicdownloader.download.PendingPublish
 import com.offerpk.musicdownloader.download.NetworkBadge
 import com.offerpk.musicdownloader.download.NetworkBadgeStore
 import com.offerpk.musicdownloader.download.DownloadRepair
@@ -127,6 +128,11 @@ fun DownloadsQueueScreen(
         .corruptLineCount.collectAsState()
     val heldRefusedCount by HeldStoreNotices
         .heldRefusedCount.collectAsState()
+    // Pending-publish overflow (v4.50 Enh 4): failed
+    // public copies retained past one retry batch,
+    // counted visibly instead of silently evicted.
+    val pendingPublishOverflow by PendingPublish
+        .overflowCount.collectAsState()
     // v4.34 truthful network badge for the summary card.
     val networkBadge by NetworkBadgeStore.badge.collectAsState()
     // v4.34: podcast auto-download low-storage banner,
@@ -549,7 +555,8 @@ fun DownloadsQueueScreen(
         if (snapshots.isEmpty() && waitingJobs.isEmpty() &&
             heldJobs.isEmpty() && podcastJobs.isEmpty() &&
             subscriptionSummary.total == 0 &&
-            corruptLineCount == 0 && heldRefusedCount == 0
+            corruptLineCount == 0 && heldRefusedCount == 0 &&
+            pendingPublishOverflow == 0
         ) {
             item { Text(stringResource(R.string.downloads_empty)) }
         }
@@ -2392,6 +2399,31 @@ fun DownloadsQueueScreen(
                                 ),
                             )
                         }
+                    }
+                }
+            }
+        }
+        // Pending-publish overflow (v4.50 Enh 4): the
+        // retained count is the notice — no dismiss,
+        // because the entries are still waiting and
+        // the card clears itself as retries land.
+        if (pendingPublishOverflow > 0) {
+            item(key = "pending-publish-overflow-notice") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .downloads_pending_publish_overflow_notice,
+                                pendingPublishOverflow,
+                            ),
+                            style = MaterialTheme
+                                .typography.bodyMedium,
+                        )
                     }
                 }
             }

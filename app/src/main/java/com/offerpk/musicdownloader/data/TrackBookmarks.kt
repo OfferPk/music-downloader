@@ -329,16 +329,64 @@ object BookmarkPolicy {
     fun previousChapterTarget(
         bookmarks: List<TrackBookmark>,
         positionMs: Long,
-    ): Long {
+    ): Long = previousChapterTargetOrNull(
+        bookmarks, positionMs,
+    ) ?: 0L
+
+    /**
+     * Previous-chapter target only when it is a real
+     * chapter (v4.50 Enh5): before the first chapter,
+     * or just into the first chapter, there is no
+     * previous chapter — null, so the chip disables
+     * and no seek to a guessed track start happens.
+     * A chapter that really starts at 0 still counts.
+     */
+    fun previousChapterTargetOrNull(
+        bookmarks: List<TrackBookmark>,
+        positionMs: Long,
+    ): Long? {
         val list = chapters(bookmarks)
-        val current = list.lastOrNull { it.positionMs <= positionMs }
-            ?: return 0L
-        if (positionMs > current.positionMs + CHAPTER_RESTART_GRACE_MS) {
+        val current = list.lastOrNull {
+            it.positionMs <= positionMs
+        } ?: return null
+        if (positionMs >
+            current.positionMs + CHAPTER_RESTART_GRACE_MS
+        ) {
             return current.positionMs
         }
-        return list.lastOrNull { it.positionMs < current.positionMs }
-            ?.positionMs ?: 0L
+        return list.lastOrNull {
+            it.positionMs < current.positionMs
+        }?.positionMs
     }
+
+    /**
+     * Chapter-chip truth (v4.50 Enh5): which chapter
+     * buttons can really do something at this
+     * position. No chapters at all disables both
+     * with a reason; a real previous/next target
+     * enables its own chip only.
+     */
+    data class ChapterNavState(
+        val hasChapters: Boolean,
+        val previousTargetMs: Long?,
+        val nextChapter: TrackBookmark?,
+    ) {
+        val previousEnabled: Boolean
+            get() = previousTargetMs != null
+        val nextEnabled: Boolean
+            get() = nextChapter != null
+    }
+
+    fun chapterNavState(
+        bookmarks: List<TrackBookmark>,
+        positionMs: Long,
+    ): ChapterNavState = ChapterNavState(
+        hasChapters = chapters(bookmarks).isNotEmpty(),
+        previousTargetMs = previousChapterTargetOrNull(
+            bookmarks, positionMs,
+        ),
+        nextChapter = nextChapter(bookmarks, positionMs),
+    )
 
     /**
      * End of the segment a bookmark spans: its own end point when set,

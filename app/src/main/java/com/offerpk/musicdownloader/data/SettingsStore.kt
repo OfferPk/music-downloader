@@ -11,6 +11,7 @@ import com.offerpk.musicdownloader.playback.EqOutputPolicy
 import com.offerpk.musicdownloader.playback.EqOutputRoute
 import com.offerpk.musicdownloader.download.DownloadDataSaver
 import com.offerpk.musicdownloader.download.DownloadScheduler
+import com.offerpk.musicdownloader.download.GateWakePolicy
 import com.offerpk.musicdownloader.download.ScheduleConfig
 import com.offerpk.musicdownloader.download.UsageLedger
 import java.io.File
@@ -1205,16 +1206,44 @@ class SettingsStore(context: Context) {
 
     /**
      * v4.45: the updater transfer is parked at the
-     * Wi-Fi/budget gate (not Later-dismissed), so an
-     * UNMETERED WorkManager wake may resume it after
-     * process death. Set only by the gate park,
-     * cleared by Later, cancel and download start.
-     * Device-local only, never in backup export.
+     * Wi-Fi/budget gate (not Later-dismissed), so a
+     * WorkManager wake may resume it after process
+     * death. Set only by the gate park, cleared by
+     * Later, cancel and download start — clearing the
+     * park clears its reason in the same write, so a
+     * stale reason can never arm a wake for a later
+     * park. Device-local only, never in backup export.
      */
     var updateGateParked: Boolean
         get() = prefs.getBoolean(KEY_UPDATE_GATE_PARKED, false)
+        set(value) {
+            val edit = prefs.edit()
+                .putBoolean(KEY_UPDATE_GATE_PARKED, value)
+            if (!value) {
+                edit.remove(KEY_UPDATE_GATE_PARK_REASON)
+            }
+            edit.apply()
+        }
+
+    /**
+     * v4.50: why the updater is gate-parked (Wi-Fi,
+     * budget, or both), persisted additively beside
+     * [updateGateParked] so a budget-only park arms
+     * the daily/monthly boundary wake after process
+     * death instead of looping the UNMETERED 60-second
+     * backstop into a still-PAUSE budget. A park saved
+     * before this key existed reads UNKNOWN (legacy
+     * both-wakes arming). Device-local only, never in
+     * backup export.
+     */
+    var updateGateParkReason: GateWakePolicy.UpdaterParkReason
+        get() = GateWakePolicy.UpdaterParkReason.decode(
+            prefs.getString(KEY_UPDATE_GATE_PARK_REASON, null),
+        )
         set(value) = prefs.edit()
-            .putBoolean(KEY_UPDATE_GATE_PARKED, value).apply()
+            .putString(
+                KEY_UPDATE_GATE_PARK_REASON, value.encode(),
+            ).apply()
 
     /**
      * In-flight install attempt (v3.49): which verified APK was
@@ -1775,6 +1804,8 @@ class SettingsStore(context: Context) {
         const val KEY_UPDATE_DOWNLOAD_SHA256 = "update_download_sha256"
         const val KEY_UPDATE_DOWNLOAD_SIZE = "update_download_size_bytes"
         const val KEY_UPDATE_GATE_PARKED = "update_gate_parked"
+        const val KEY_UPDATE_GATE_PARK_REASON =
+            "update_gate_park_reason"
         const val KEY_INSTALL_ATTEMPT_CODE = "install_attempt_version_code"
         const val KEY_INSTALL_ATTEMPT_NAME = "install_attempt_version_name"
         const val KEY_INSTALL_ATTEMPT_URL = "install_attempt_url"

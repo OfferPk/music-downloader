@@ -2499,6 +2499,7 @@
     <string name="playlist_summary_held_refused">"، %1$d محفوظ نہیں ہو سکے (محفوظ فہرست بھری ہوئی ہے)"</string>
     <string name="downloads_corrupt_notice">%1$d محفوظ ڈاؤن لوڈ سطریں خراب تھیں اور پڑھی نہیں جا سکیں، اس لیے وہ محفوظ فہرست سے ہٹا دی گئیں۔ آپ کی باقی محفوظ ڈاؤن لوڈز محفوظ ہیں۔</string>
     <string name="downloads_held_refused_notice">%1$d لنک محفوظ نہیں ہو سکے کیونکہ محفوظ فہرست بھر گئی ہے (%2$d لنک)۔ پہلے سے محفوظ کوئی لنک نہیں ہٹایا گیا — نیچے کچھ محفوظ لنک منسوخ کر کے وہ لنک دوبارہ شامل کریں۔</string>
+    <string name="downloads_pending_publish_overflow_notice">مزید %1$d ڈاؤن لوڈ شدہ فائلیں ابھی عوامی فولڈر میں نقل ہونے کی منتظر ہیں۔ کچھ بھی نہیں ہٹایا گیا — آپ کی فائلیں ایپ میں محفوظ ہیں، اور ایپ شروع ہونے پر ہر بار نقل کی کوشش دوبارہ ہوتی ہے۔</string>
     <string name="downloads_cancel_all_held">تمام محفوظ لنک منسوخ کریں (%1$d)</string>
     <string name="downloads_cancel_all_held_title">تمام محفوظ لنک منسوخ کریں؟</string>
     <string name="downloads_cancel_all_held_body">دوسرے کام کے پیچھے انتظار کرتے %1$d محفوظ لنک ہٹا دیے جائیں گے۔ جو ڈاؤن لوڈ اب چل رہی ہے، قطار والی اور انتظار والی ڈاؤن لوڈز چلتی رہیں گی، اور کوئی فائل حذف نہیں ہوگی۔</string>
@@ -2650,4 +2651,29 @@
     <string name="v449c_widget_tap_podcast">پوڈکاسٹ کھولنے کے لیے دبائیں۔</string>
     <string name="v449c_widget_tap_radio">لائیو ریڈیو کھولنے کے لیے دبائیں۔</string>
     <string name="v449c_widget_tap_preview">جھلک کھولنے کے لیے دبائیں۔</string>
+    <string name="v450b_ai_key_permission_denied">جیمنی نے آپ کی چابی کو اجازت نہیں دی — آپ اپنے گوگل اکاؤنٹ میں چابی کی پابندیاں دیکھ لیں۔ چابی کو غلط نہیں کہا گیا۔</string>
+    <string name="v450b_ai_key_unknown">جیمنی نے جانچ کسی اور وجہ سے روک دی — آپ کی چابی کو غلط نہیں کہا گیا۔ آپ بعد میں دوبارہ کوشش کریں۔</string>
+    <string name="v450b_classify_failed_permission_denied">جیمنی نے آپ کی چابی کو اجازت نہیں دی، اس لیے اقسام جانچی نہیں جا سکیں۔ آپ اپنے گوگل اکاؤنٹ میں چابی کی پابندیاں دیکھ لیں۔ مقامی اقسام ویسے ہی رہیں گی۔</string>
+    <string name="v450c_voice_open_podcast">پوڈکاسٹ کھل گئے ہیں۔ کچھ چلایا یا بدلا نہیں گیا۔</string>
+    <string name="v450c_voice_open_radio">لائیو ریڈیو کھل گیا ہے۔ کچھ چلایا یا بدلا نہیں گیا۔</string>
+    <string name="v450c_voice_shuffle_on">شفل آن ہو گیا ہے۔</string>
+    <string name="v450c_voice_shuffle_off">شفل بند ہو گیا ہے۔</string>
+    <string name="v450c_voice_repeat_off">دہراؤ بند ہو گیا ہے۔</string>
+    <string name="v450c_voice_repeat_all">تمام ٹریک دہرائے جائیں گے۔</string>
+    <string name="v450c_voice_repeat_one">یہی ٹریک دہرایا جائے گا۔</string>
+    <string name="v450c_voice_repeat_stream_refused">پوڈکاسٹ، ریڈیو اور جھلک کے لیے دہراؤ بند رہتا ہے۔</string>
+    <string name="v450c_voice_sleep_minutes">%1$s منٹ کا نیند ٹائمر لگ گیا ہے۔</string>
+    <string name="v450c_voice_sleep_end_of_track">یہ ٹریک ختم ہونے پر چلنا رک جائے گا۔</string>
+    <string name="v450c_voice_sleep_off">نیند ٹائمر بند ہو گیا ہے۔</string>
+    <string name="v450c_voice_unsupported">آپ کی بات سمجھ آ گئی ہے، مگر آواز سے یہ کام محفوظ طریقے سے نہیں ہو سکتا۔ کچھ چلایا یا بدلا نہیں گیا۔ آپ براہ کرم اسکرین کے بٹن استعمال کریں۔</string>
+    <string name="v450c_ai_section_label">%1$s • AI</string>
+    <string name="v450c_playlist_play_shuffle_on">لائبریری چلائیں، شفل آن ہے</string>
+    <string name="v450c_playlist_play_shuffle_off">لائبریری چلائیں، شفل بند ہے</string>
+    <string name="v450c_playlist_play_shuffle_on_filtered">لائبریری چلائیں، شفل آن ہے، %2$d میں سے %1$d نظر آ رہے ہیں</string>
+    <string name="v450c_playlist_play_shuffle_off_filtered">لائبریری چلائیں، شفل بند ہے، %2$d میں سے %1$d نظر آ رہے ہیں</string>
+    <string name="v450c_sleep_end_of_track_label">گانا ختم ہونے پر بند ہو جائے گا</string>
+    <string name="v450c_bookmarks_no_chapters_reason">ابھی کوئی باب نہیں ہے۔ آپ پہلے ایک باب شامل کریں، پھر یہ بٹن کام کریں گے۔</string>
+    <string name="v450c_bookmarks_jump_failed">وہ نشان نہیں کھل سکا۔ کچھ بدلا نہیں گیا۔</string>
+    <string name="v450c_bookmarks_loop_failed">وہ لوپ شروع نہیں ہو سکا۔ آپ A اور B خود طے کریں، یا ٹریک کی لمبائی دیکھیں۔</string>
+    <string name="v450c_bookmarks_chapter_failed">وہاں کوئی باب نہیں ملا۔ کچھ بدلا نہیں گیا۔</string>
 </resources>

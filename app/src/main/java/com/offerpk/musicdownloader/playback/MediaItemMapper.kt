@@ -21,6 +21,58 @@ import java.io.File
  * an intentional playlist queue from a section queue when a car
  * controller sends items back. Null for in-app queues.
  */
+/**
+ * AI-tag subtitle truth (v4.50 Core 9), pure so it is
+ * unit-tested: the subtitle parts in order — section
+ * (when the caller labels it), the AI mark (only for
+ * a proven AI download), then the artist. No section
+ * and no AI mark means no subtitle, exactly as
+ * before; a non-AI track never gains the mark, and
+ * the mark never invents a section (unknown stays
+ * whatever label the caller passed, never Songs).
+ */
+object AiMediaLabelPolicy {
+
+    const val AI_MARK = "AI"
+
+    fun isAiDownload(
+        song: Song,
+        aiTaggedKeys: Set<Pair<String, String>>,
+    ): Boolean =
+        // The one shared answer (AiTagPolicy): the
+        // durable row column, or the exact
+        // (videoId, category) entry key — a tag can
+        // never cross Songs/Naat/Qawwali.
+        com.offerpk.musicdownloader.ai.AiTagPolicy
+            .isAiDownload(song, aiTaggedKeys)
+
+    fun subtitleParts(
+        sectionLabel: String?,
+        isAiDownload: Boolean,
+        artist: String,
+    ): List<String> {
+        val section = sectionLabel
+            ?.takeIf { it.isNotBlank() }
+        if (section == null && !isAiDownload) {
+            return emptyList()
+        }
+        return listOfNotNull(
+            section,
+            AI_MARK.takeIf { isAiDownload },
+            artist.takeIf { it.isNotBlank() },
+        )
+    }
+
+    fun subtitle(
+        sectionLabel: String?,
+        isAiDownload: Boolean,
+        artist: String,
+    ): String? = subtitleParts(
+        sectionLabel, isAiDownload, artist,
+    ).takeIf { it.isNotEmpty() }
+        ?.joinToString(" • ")
+}
+
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 fun Song.toMediaItem(
     queueSource: String? = null,
@@ -30,7 +82,17 @@ fun Song.toMediaItem(
     // the driver has to guess at. Null elsewhere: the
     // subtitle stays absent and artist/album are as before.
     sectionLabel: String? = null,
+    // v4.50 Core 9: AI entry keys, the shared
+    // AiTagPolicy answer beside the durable column,
+    // so the AI mark reaches the subtitle, the
+    // extras stamp, the widget and Android Auto —
+    // not only the in-app lists. Empty keeps the
+    // column as the only signal, as before.
+    aiTaggedKeys: Set<Pair<String, String>> = emptySet(),
 ): MediaItem {
+    val aiDownload = AiMediaLabelPolicy.isAiDownload(
+        this, aiTaggedKeys,
+    )
     // Custom cover first, original thumbnail fallback. This is
     // the artwork Android Auto, the media notification and the
     // home-screen Now Playing widget show (the widget reads it
@@ -55,13 +117,19 @@ fun Song.toMediaItem(
                 .setTitle(BidiTitle.wrap(title))
                 .setArtist(BidiTitle.wrap(uploader))
                 .setSubtitle(
-                    sectionLabel?.takeIf { it.isNotBlank() }?.let { label ->
-                        if (uploader.isBlank()) {
-                            label
+                    // "Naat • AI • Artist" (v4.50 Core 9):
+                    // section, AI mark, artist — each
+                    // only when proven; artist bidi-wrapped
+                    // as before.
+                    AiMediaLabelPolicy.subtitle(
+                        sectionLabel = sectionLabel,
+                        isAiDownload = aiDownload,
+                        artist = if (uploader.isBlank()) {
+                            ""
                         } else {
-                            label + " • " + BidiTitle.wrap(uploader)
-                        }
-                    },
+                            BidiTitle.wrap(uploader)
+                        },
+                    ),
                 )
                 // v4.12: real album, never artist repeated;
                 // absent album stays absent.
@@ -86,6 +154,14 @@ fun Song.toMediaItem(
                     if (queueSource != null) {
                         putString(EXTRA_QUEUE_SOURCE, queueSource)
                     }
+                    // AI stamp (v4.50 Core 9): present
+                    // only on a proven AI download, so
+                    // the widget pill/summary and any
+                    // controller can mark it; absent
+                    // reads as not AI, never a guess.
+                    if (aiDownload) {
+                        putBoolean(EXTRA_AI_DOWNLOAD, true)
+                    }
                 })
                 .build(),
         )
@@ -102,6 +178,17 @@ const val EXTRA_QUEUE_SOURCE = "queue_source"
  * label; it never changes which queue a track belongs to.
  */
 const val EXTRA_CATEGORY = "category"
+
+/**
+ * MediaMetadata extras key carrying the AI-download
+ * stamp (v4.50 Core 9): true only on a proven AI
+ * download (durable column or exact entry key),
+ * absent otherwise. Read by the home-screen widget
+ * for its "section • AI" pill/summary; it never
+ * changes which queue a track belongs to, and
+ * streams (podcast/radio/preview) never carry it.
+ */
+const val EXTRA_AI_DOWNLOAD = "ai_download"
 
 /**
  * A preview as a Media3 item. The uri is a REMOTE stream URL — this is

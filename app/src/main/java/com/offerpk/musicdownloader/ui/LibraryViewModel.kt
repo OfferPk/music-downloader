@@ -1139,18 +1139,40 @@ class LibraryViewModel(
                 ?: ContentCategory.entries.firstOrNull {
                     it.name == song.category
                 } ?: return@runCatching true
-            com.offerpk.musicdownloader.ai.AiGeminiIdeasStore(
-                context,
-            ).addTombstone(
+            val written =
                 com.offerpk.musicdownloader.ai
-                    .AiGeminiIdeasPolicy.tombstoneFor(
-                        entry?.title ?: song.title,
-                        entry?.artist ?: song.uploader,
-                        entry?.durationSec
-                            ?: song.durationSec,
-                        category,
-                    ),
-            ).ok
+                    .AiGeminiIdeasStore(
+                        context,
+                    ).addTombstone(
+                        com.offerpk.musicdownloader.ai
+                            .AiGeminiIdeasPolicy.tombstoneFor(
+                                entry?.title ?: song.title,
+                                entry?.artist ?: song.uploader,
+                                entry?.durationSec
+                                    ?: song.durationSec,
+                                category,
+                            ),
+                    ).ok
+            if (written) {
+                // v4.50 Core 4: every tombstone write
+                // cancels the exact (videoId,
+                // category) AI job — queued, held,
+                // waiting or running — so the deleted
+                // song cannot land again behind the
+                // trash move. A manual copy (manual
+                // ask) stays untouched.
+                val origin = com.offerpk.musicdownloader
+                    .download.AiJobOrigin.of(
+                        song.videoId, category,
+                    )
+                if (origin != null) {
+                    (context.applicationContext as?
+                        com.offerpk.musicdownloader.MusicApp)
+                        ?.downloadEngine
+                        ?.cancelAiQueued(origin)
+                }
+            }
+            written
         }.getOrDefault(false)
     }
 

@@ -222,6 +222,22 @@ object AiTagPolicy {
         // still tags rows not yet backfilled.
         song.isAiDownload ||
             (song.videoId to song.category) in taggedKeys
+
+    /**
+     * Exact (videoId, category) pairs proven AI in
+     * [songs] (v4.50 Core 9), for surfaces that hold
+     * a result rather than the song row (Search):
+     * the badge shows only when the downloaded copy
+     * in that exact section is the AI one — an AI
+     * Naat never badges the Songs copy.
+     */
+    fun aiPairs(
+        songs: List<Song>,
+        taggedKeys: Set<Pair<String, String>>,
+    ): Set<Pair<String, String>> =
+        songs.filter { isAiDownload(it, taggedKeys) }
+            .map { it.videoId to it.category }
+            .toSet()
 }
 
 data class AiCategoryProfile(
@@ -1667,6 +1683,85 @@ object AiSongsPolicy {
             }
         }
     }
+
+    /**
+     * Publish gate (v4.50 Core 4): may this finished
+     * AI download land in the library / public
+     * folder? The caller re-reads [entries] and
+     * [tombstones] fresh at publish time, so a
+     * Remove/delete that landed while the song was
+     * downloading still wins the race: a REMOVED
+     * verdict for the exact (videoId, category)
+     * pair, or a fresh tombstone matching the
+     * downloaded title/artist or the entry's own
+     * title/artist, blocks the publish — a deleted
+     * song never lands or returns. A manual copy
+     * ([manualAsk], or no AI origin at all) is the
+     * user's own job and is never blocked here.
+     */
+    fun aiPublishBlocked(
+        origin: AiJobOrigin?,
+        manualAsk: Boolean,
+        entries: List<AiSongEntry>,
+        tombstones: List<AiTombstone>,
+        title: String,
+        artist: String,
+        durationSec: Long,
+    ): Boolean {
+        if (origin == null || manualAsk) return false
+        val entry = dedupeEntries(entries).firstOrNull {
+            it.videoId == origin.videoId &&
+                it.category == origin.category
+        }
+        if (entry?.status == AiSongStatus.REMOVED) {
+            return true
+        }
+        if (AiGeminiIdeasPolicy.isTombstoned(
+                title, artist, durationSec,
+                tombstones, origin.category,
+            )
+        ) {
+            return true
+        }
+        return entry != null &&
+            AiGeminiIdeasPolicy.isTombstoned(
+                entry.title, entry.artist,
+                entry.durationSec, tombstones,
+                origin.category,
+            )
+    }
+
+    /**
+     * Exact origins a tombstone write must cancel
+     * (v4.50 Core 4): QUEUED entries in [category]
+     * (every category when null) whose own
+     * title/artist/duration a fresh tombstone now
+     * blocks. Index delete and orphan backfill
+     * write tombstones without a videoId; this is
+     * how their exact queued/held/waiting/running
+     * AI jobs are still found and cancelled.
+     * REMOVED/FAILED/DOWNLOADED entries queue no
+     * job and are never named here.
+     */
+    fun originsBlockedByTombstones(
+        entries: List<AiSongEntry>,
+        tombstones: List<AiTombstone>,
+        category: ContentCategory? = null,
+    ): Set<AiJobOrigin> = dedupeEntries(entries)
+        .filter { entry ->
+            entry.status == AiSongStatus.QUEUED &&
+                (category == null ||
+                    entry.category == category) &&
+                AiGeminiIdeasPolicy.isTombstoned(
+                    entry.title, entry.artist,
+                    entry.durationSec, tombstones,
+                    entry.category,
+                )
+        }
+        .mapNotNull {
+            AiJobOrigin.of(it.videoId, it.category)
+        }
+        .toSet()
 
     /**
      * Bounded fill (v3.70 Boundary): a batch that wants

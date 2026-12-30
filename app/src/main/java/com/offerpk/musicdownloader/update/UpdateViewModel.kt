@@ -24,6 +24,7 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.DownloadScheduleWork
 import com.offerpk.musicdownloader.download.DownloadService
+import com.offerpk.musicdownloader.download.GateWakePolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -524,10 +525,23 @@ class UpdateViewModel(
 
     private fun registerGateWake(release: LatestRelease) {
         unregisterGateWake()
-        // v4.45: persist the park + arm the UNMETERED
-        // WorkManager wake, so Wi-Fi arriving after
-        // process death resumes this exact transfer
-        // (every gate re-checked on the wake).
+        // v4.45: persist the park + arm the WorkManager
+        // wake, so the gate opening after process death
+        // resumes this exact transfer (every gate
+        // re-checked on the wake). v4.50: persist WHY
+        // it parked too — a budget-only park arms the
+        // daily/monthly boundary wake and not the
+        // UNMETERED 60-second backstop, which looped
+        // into a still-PAUSE budget on validated Wi-Fi.
+        // Reason first, then the flag, so a sync racing
+        // between the two writes never arms from a
+        // stale reason.
+        settings.updateGateParkReason =
+            GateWakePolicy.updaterParkReason(
+                wifiBlocked = settings.wifiOnlyDownloads &&
+                    isMetered(getApplication()),
+                budgetPaused = budgetPaused(),
+            )
         settings.updateGateParked = true
         runCatching {
             DownloadScheduleWork.sync(
@@ -557,6 +571,32 @@ class UpdateViewModel(
         }
     }
 
+    /**
+     * Re-derive the persisted park reason from the
+     * live gate truths (v4.50) and re-arm the wakes
+     * only when it actually changed, so repeated
+     * network callbacks never churn WorkManager.
+     * No park (Later/Cancel/start cleared it) = no
+     * write, no wake: the user's choice stands.
+     */
+    private fun refreshGateParkReason() {
+        if (!settings.updateGateParked) return
+        val reason = GateWakePolicy.updaterParkReason(
+            wifiBlocked = settings.wifiOnlyDownloads &&
+                isMetered(getApplication()),
+            budgetPaused = budgetPaused(),
+        )
+        if (reason == settings.updateGateParkReason) {
+            return
+        }
+        settings.updateGateParkReason = reason
+        runCatching {
+            DownloadScheduleWork.sync(
+                getApplication<Application>(),
+            )
+        }
+    }
+
     private fun recheckGateWake(generation: Int) {
         val release = gateWakeRelease ?: return
         viewModelScope.launch {
@@ -580,6 +620,15 @@ class UpdateViewModel(
             if (gate !=
                 UpdateDownloadPolicy.LaunchResumeGate.RESUME
             ) {
+                // v4.50: still parked, but WHY may have
+                // changed since the park (Wi-Fi arrived,
+                // budget filled meanwhile — or the
+                // reverse). Refresh the persisted reason
+                // so the armed wake matches the real
+                // blocker: a park that is budget-only
+                // now must drop the UNMETERED backstop
+                // loop and arm the boundary wake.
+                refreshGateParkReason()
                 return@launch
             }
             unregisterGateWake()
@@ -1201,7 +1250,13 @@ class UpdateViewModel(
      */
     private fun parkCancelledTransfer(dialogHidden: Boolean) {
         flushUpdateUsage()
-        unregisterGateWake()
+        // v4.50: Cancel disarms BOTH wakes at once
+        // (Wi-Fi and budget boundary), exactly like
+        // Later — clearing the park also clears its
+        // reason, and the sync cancels both unique
+        // works. clearPendingDownload below repeats
+        // it harmlessly.
+        unregisterGateWake(clearPark = true)
         foregroundParkedRelease = null
         downloadGeneration.incrementAndGet()
         downloadStarting.set(false)

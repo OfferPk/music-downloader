@@ -307,17 +307,22 @@ class DownloadIntegrityTest {
         // song's kept resume bytes.
         val now = 1_000_000_000_000L
         val taskStart = now - 60_000L
+        // v4.50 Core 3: exact output identity required.
+        val mine = setOf(
+            DownloadIntegrity.OutputIdentity.prefix("song"),
+        )
         // This task's own partial: goes.
         assertTrue(
             DownloadIntegrity.shouldSweepOnCancel(
                 "song.mp3.part", now - 1_000L, now, taskStart,
+                identities = mine,
             ),
         )
         // Another song's kept partial from before: survives.
         assertFalse(
             DownloadIntegrity.shouldSweepOnCancel(
                 "other.mp3.part", taskStart - 1_000L, now,
-                taskStart,
+                taskStart, identities = mine,
             ),
         )
         // Finished user audio: never, whenever touched.

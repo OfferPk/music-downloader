@@ -206,4 +206,109 @@ object GateWakePolicy {
         gateParked: Boolean,
         hasPendingRecord: Boolean,
     ): Boolean = gateParked && hasPendingRecord
+
+    /**
+     * Why the updater transfer is gate-parked (v4.50
+     * Core 1). Persisted beside the park flag so the
+     * wake arming survives process death with the
+     * reason intact: a budget-only park must arm the
+     * daily/monthly boundary wake and must NOT arm the
+     * UNMETERED Wi-Fi wake — on validated Wi-Fi with
+     * Wi-Fi-unlimited off, that wake's 60-second
+     * backstop refired forever into a still-PAUSE
+     * budget (the v4.49 gap). [UNKNOWN] is a legacy
+     * park saved before the reason existed (or a park
+     * whose gate opened in the race): it arms like
+     * before, both wakes, and the first wake re-parks
+     * with the true reason if a gate still blocks.
+     */
+    enum class UpdaterParkReason {
+        WIFI, BUDGET, BOTH, UNKNOWN;
+
+        /** Persisted form (device prefs only). */
+        fun encode(): String = when (this) {
+            WIFI -> "wifi"
+            BUDGET -> "budget"
+            BOTH -> "both"
+            UNKNOWN -> ""
+        }
+
+        companion object {
+            /** Legacy/blank/garbage reads as [UNKNOWN]. */
+            fun decode(raw: String?): UpdaterParkReason =
+                when (raw?.trim()?.lowercase()) {
+                    "wifi" -> WIFI
+                    "budget" -> BUDGET
+                    "both" -> BOTH
+                    else -> UNKNOWN
+                }
+        }
+    }
+
+    /**
+     * The park reason from the two gate truths at park
+     * time (v4.50 Core 1). Neither blocking is the
+     * race where the gate opened between the pause
+     * decision and the park: [UpdaterParkReason.UNKNOWN]
+     * keeps the legacy both-wakes arming, and the wake
+     * simply resumes the auto transfer.
+     */
+    fun updaterParkReason(
+        wifiBlocked: Boolean,
+        budgetPaused: Boolean,
+    ): UpdaterParkReason = when {
+        wifiBlocked && budgetPaused ->
+            UpdaterParkReason.BOTH
+        wifiBlocked -> UpdaterParkReason.WIFI
+        budgetPaused -> UpdaterParkReason.BUDGET
+        else -> UpdaterParkReason.UNKNOWN
+    }
+
+    /**
+     * UNMETERED Wi-Fi wake for the parked updater
+     * (v4.50 Core 1): every reason except a proven
+     * budget-only park whose budget still pauses and
+     * whose Wi-Fi gate is open. That park on validated
+     * Wi-Fi would otherwise refire the 60-second
+     * backstop into a still-PAUSE budget forever; its
+     * release is the boundary wake below. Two live
+     * truths re-arm it for a budget park: the Wi-Fi
+     * gate has since closed ([wifiBlockedNow] — Wi-Fi
+     * arrival is now a real release step), or the
+     * budget no longer pauses ([budgetPausedNow]
+     * false — settings raised/removed it, so the gate
+     * is open and the bounded backstop resumes the
+     * transfer and clears the park; no loop, because
+     * a resumed transfer disarms). Defaults keep the
+     * parked-reason-only reading.
+     */
+    fun updaterWifiWakeNeeded(
+        gateParked: Boolean,
+        hasPendingRecord: Boolean,
+        reason: UpdaterParkReason,
+        wifiBlockedNow: Boolean = false,
+        budgetPausedNow: Boolean = true,
+    ): Boolean = updaterWakeNeeded(
+        gateParked, hasPendingRecord,
+    ) && (reason != UpdaterParkReason.BUDGET ||
+        wifiBlockedNow || !budgetPausedNow)
+
+    /**
+     * Budget-boundary wake for the parked updater
+     * (v4.50 Core 1): a budget/both/legacy park arms
+     * the daily-midnight or month-start boundary wake
+     * (the caller still requires a budget actually
+     * full, and [budgetBoundaryDelayMs] picks the
+     * releasing boundary). A proven Wi-Fi-only park
+     * does not: when Wi-Fi arrives its wake re-checks
+     * the budget and re-parks as budget/both if the
+     * budget has filled meanwhile.
+     */
+    fun updaterBudgetWakeNeeded(
+        gateParked: Boolean,
+        hasPendingRecord: Boolean,
+        reason: UpdaterParkReason,
+    ): Boolean = updaterWakeNeeded(
+        gateParked, hasPendingRecord,
+    ) && reason != UpdaterParkReason.WIFI
 }

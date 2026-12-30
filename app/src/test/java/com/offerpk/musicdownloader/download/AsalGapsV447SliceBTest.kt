@@ -691,12 +691,14 @@ class AsalGapsV447SliceBTest {
     @Test
     fun `every failure keeps its own ui value`() {
         val values = PodcastCategoryClassifyUiFailure.entries
-        assertEquals(9, values.size)
+        // v4.50 Enh 3: PERMISSION_DENIED is the tenth.
+        assertEquals(10, values.size)
         assertEquals(values.size, values.toSet().size)
         // The eight named causes plus no-key are all
         // distinct values slice C can word separately.
         for (name in listOf(
-            "NO_KEY", "INVALID_KEY", "RATE_LIMITED",
+            "NO_KEY", "INVALID_KEY", "PERMISSION_DENIED",
+            "RATE_LIMITED",
             "WAITING_WIFI", "AUTO_OFF", "MODEL_NOT_FOUND",
             "BAD_ANSWER", "NETWORK", "UNKNOWN",
         )) {
@@ -705,7 +707,7 @@ class AsalGapsV447SliceBTest {
             )
         }
         assertEquals(
-            9, PodcastCategoryClassifyFailure.entries.size,
+            10, PodcastCategoryClassifyFailure.entries.size,
         )
     }
 

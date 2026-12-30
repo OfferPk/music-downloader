@@ -832,6 +832,10 @@ object PodcastSubscriptionManager {
         return candidates.count { episode ->
             PodcastDownloadManager.deleteDownloadedEpisode(
                 episode.id, confirmed = true,
+                // Played-cleanup is its own path
+                // (v4.50 Core 5): no user-deleted
+                // marker is set here.
+                userDeleted = false,
             )
         }
     }

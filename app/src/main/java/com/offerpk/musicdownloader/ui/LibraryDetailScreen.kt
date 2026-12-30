@@ -116,6 +116,12 @@ fun LibraryDetailScreen(
      * it passes its artist landing.
      */
     onGoToArtist: ((Song) -> Unit)? = null,
+    /**
+     * Standing shuffle switch (v4.50 Enh1): Play
+     * queues through it, so the button label names
+     * it instead of always claiming shuffle.
+     */
+    shuffleEnabled: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var showAddPicker by rememberSaveable { mutableStateOf(false) }
@@ -599,12 +605,53 @@ fun LibraryDetailScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // Play label truth (v4.50 Enh1):
+                // shuffle on/off and, while searching,
+                // the filtered count — seen on the
+                // button and spoken as its name.
+                val playLabel = PlaylistPlayLabelPolicy.label(
+                    shuffleEnabled = shuffleEnabled,
+                    searchActive = searchQuery.isNotBlank(),
+                    shownCount = filteredSongs.size,
+                    totalCount = songs.size,
+                )
+                val playLabelText = when (playLabel.kind) {
+                    PlaylistPlayLabelPolicy.Kind.SHUFFLE_ON ->
+                        stringResource(
+                            R.string
+                                .v450c_playlist_play_shuffle_on,
+                        )
+                    PlaylistPlayLabelPolicy.Kind.SHUFFLE_OFF ->
+                        stringResource(
+                            R.string
+                                .v450c_playlist_play_shuffle_off,
+                        )
+                    PlaylistPlayLabelPolicy.Kind
+                        .SHUFFLE_ON_FILTERED ->
+                        stringResource(
+                            R.string
+                                .v450c_playlist_play_shuffle_on_filtered,
+                            playLabel.shownCount,
+                            playLabel.totalCount,
+                        )
+                    PlaylistPlayLabelPolicy.Kind
+                        .SHUFFLE_OFF_FILTERED ->
+                        stringResource(
+                            R.string
+                                .v450c_playlist_play_shuffle_off_filtered,
+                            playLabel.shownCount,
+                            playLabel.totalCount,
+                        )
+                }
                 Button(
                     // v4.35: Play queues exactly what the
                     // search shows, nothing hidden.
                     onClick = { onPlay(filteredSongs) },
                     enabled = filteredSongs.isNotEmpty(),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f)
+                        .semantics {
+                            contentDescription = playLabelText
+                        },
                 ) {
                     Icon(
                         imageVector = Icons.Filled.PlayArrow,
@@ -612,7 +659,9 @@ fun LibraryDetailScreen(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = stringResource(R.string.library_detail_play),
+                        text = playLabelText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }
@@ -802,6 +851,17 @@ fun LibraryDetailScreen(
                             onCustomArtwork = { songForArtwork = it },
                             isAiDownload = AiTagPolicy
                                 .isAiDownload(song, aiTaggedKeys),
+                            // Mixed identity (v4.50
+                            // Core 10): pill + spoken
+                            // section only when this
+                            // playlist really mixes.
+                            showSectionPill =
+                                MixedSectionLabelPolicy
+                                    .showSectionPill(
+                                        filteredSongs.map {
+                                            it.category
+                                        },
+                                    ),
                             onGoToArtist = onGoToArtist,
                         )
                     }

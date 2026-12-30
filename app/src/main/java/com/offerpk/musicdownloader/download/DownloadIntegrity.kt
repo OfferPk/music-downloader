@@ -299,6 +299,157 @@ object DownloadIntegrity {
         Regex(""".*\.temp\.(mp4|m4a|mp3|webm|mkv)$""")
 
     /**
+     * Exact output identity of one download job
+     * (v4.50 Core 3): the deterministic name its
+     * engine writes, known before the transfer starts.
+     * [PREFIX] jobs write "<token>.<ext>" (YouTube
+     * "<videoId>.mp3", shared "web-<id>.mp3", podcast
+     * "podcast-<id>.mp3"); [SUFFIX_ID] jobs write
+     * "<title>-<token>.<ext>" (Facebook/TikTok). The
+     * cancel sweep and the usage seed match partials
+     * by this identity only — time-window alone used
+     * to delete another failed job's kept .part whose
+     * mtime fell inside the cancelled task's window.
+     * A token too short or carrying a path separator
+     * or whitespace proves nothing and never matches
+     * (zero-deletion bias).
+     */
+    data class OutputIdentity(
+        val kind: Kind,
+        val token: String,
+    ) {
+        enum class Kind { PREFIX, SUFFIX_ID }
+
+        /** True when [name] is this job's own partial. */
+        fun matchesPartial(name: String): Boolean {
+            if (!isPartFile(name) || !tokenUsable()) {
+                return false
+            }
+            val base = partialBaseName(name)
+            return when (kind) {
+                Kind.PREFIX ->
+                    base == token ||
+                        base.startsWith("$token.")
+                Kind.SUFFIX_ID -> {
+                    // "<title>-<id>.<ext>", plus the
+                    // format-segment form merged streams
+                    // leave ("<title>-<id>.f137.mp4").
+                    // Dash/dot boundaries keep a longer
+                    // id that merely contains this one
+                    // from matching.
+                    val stem = base.substringBeforeLast(
+                        '.', base,
+                    )
+                    stem.endsWith("-$token") ||
+                        stem.contains("-$token.")
+                }
+            }
+        }
+
+        private fun tokenUsable(): Boolean =
+            token.length >= MIN_TOKEN_LENGTH &&
+                token.none {
+                    it == '/' || it == '\\' ||
+                        it.isWhitespace()
+                }
+
+        companion object {
+            /** Shorter tokens cannot prove identity. */
+            const val MIN_TOKEN_LENGTH = 4
+
+            fun prefix(token: String): OutputIdentity =
+                OutputIdentity(Kind.PREFIX, token.trim())
+
+            fun suffixId(token: String): OutputIdentity =
+                OutputIdentity(Kind.SUFFIX_ID, token.trim())
+        }
+    }
+
+    /**
+     * The output name under a partial suffix:
+     * "song.mp3.part" -> "song.mp3",
+     * "song.mp3.part-Frag0" -> "song.mp3",
+     * "song.temp.mp4" -> "song", "song.mp3.ytdl" ->
+     * "song.mp3". Non-partials return unchanged.
+     */
+    fun partialBaseName(name: String): String {
+        val lower = name.lowercase()
+        return when {
+            lower.endsWith(".part") ->
+                name.dropLast(".part".length)
+            PART_FRAGMENT.matches(lower) ->
+                name.replace(
+                    Regex(
+                        """\.part-frag\d+$""",
+                        RegexOption.IGNORE_CASE,
+                    ),
+                    "",
+                )
+            lower.endsWith(".ytdl") ->
+                name.dropLast(".ytdl".length)
+            lower.endsWith(".aria2") ->
+                name.dropLast(".aria2".length)
+            MERGE_TEMP.matches(lower) ->
+                name.replace(
+                    Regex(
+                        """\.temp\.(mp4|m4a|mp3|webm|mkv)$""",
+                        RegexOption.IGNORE_CASE,
+                    ),
+                    "",
+                )
+            else -> name
+        }
+    }
+
+    /**
+     * Kept resume bytes to seed the usage tracker
+     * with (v4.50 Core 2), from (name, size) pairs in
+     * the job's folders. Only this identity's own
+     * ".part" files count — ".ytdl"/".aria2" control
+     * files and merge temps are not downloaded bytes,
+     * and another job's kept partial never seeds this
+     * job. Several stream partials (merged video +
+     * audio) seed by the LARGEST single file, because
+     * yt-dlp progress is cumulative per stream file
+     * and the first tick belongs to one stream;
+     * fragment files of one stream sum instead, since
+     * the cumulative tick includes every fragment
+     * already on disk. No identity / no kept partial
+     * = 0 (fresh download, first tick counts whole).
+     */
+    fun keptPartialSeedBytes(
+        files: List<Pair<String, Long>>,
+        identity: OutputIdentity?,
+    ): Long {
+        if (identity == null) return 0L
+        var largestPart = 0L
+        var fragmentSum = 0L
+        for ((name, size) in files) {
+            if (size <= 0L ||
+                !identity.matchesPartial(name)
+            ) {
+                continue
+            }
+            val lower = name.lowercase()
+            when {
+                lower.endsWith(".part") ->
+                    largestPart = maxOf(largestPart, size)
+                PART_FRAGMENT.matches(lower) ->
+                    fragmentSum =
+                        if (fragmentSum >
+                            Long.MAX_VALUE - size
+                        ) {
+                            Long.MAX_VALUE
+                        } else {
+                            fragmentSum + size
+                        }
+                else -> Unit
+            }
+        }
+        return maxOf(largestPart, fragmentSum)
+    }
+
+    /**
      * A file [quarantine] renamed aside: "<name>.corrupt-<ts>" or
      * "<name>.corrupt-<ts>-<n>", nothing after the stamp. A finished
      * song whose title merely contains ".corrupt-" (e.g.
@@ -357,6 +508,21 @@ object DownloadIntegrity {
      * zero. A partial last modified before [taskStartMs]
      * belongs to another (kept) download and survives;
      * quarantined/orphan rules are unchanged.
+     *
+     * v4.50 Core 3: time-window alone still was not
+     * identity — another failed job's kept .part whose
+     * mtime fell inside this task's window (touched by
+     * a retry, a parallel engine, clock granularity)
+     * was deleted. A partial now goes only when its
+     * name matches one of this task's registered
+     * [OutputIdentity] values AND it was touched in
+     * the window. No registered identity (cancelled
+     * before the output id was known) or no match =
+     * the file stays: identity unproven, zero
+     * deletion, and a kept .part simply resumes on a
+     * later retry. The cancelled job's own partial,
+     * identity registered before its transfer, is
+     * cleaned exactly as before.
      */
     fun shouldSweepOnCancel(
         name: String,
@@ -364,6 +530,7 @@ object DownloadIntegrity {
         nowMs: Long,
         taskStartMs: Long,
         otherActive: Boolean = false,
+        identities: Set<OutputIdentity> = emptySet(),
     ): Boolean = when {
         // v4.17: a parallel engine may still be writing
         // its .part inside this task's time window in the
@@ -374,8 +541,11 @@ object DownloadIntegrity {
         // v4.16: upper bound too — a parallel engine's
         // fresh .part (modified after this task ended,
         // i.e. after nowMs snapshot) is never swept.
+        // v4.50: and the name must prove it is THIS
+        // task's output, not another job's kept bytes.
         isPartFile(name) ->
-            lastModifiedMs in taskStartMs..nowMs
+            lastModifiedMs in taskStartMs..nowMs &&
+                identities.any { it.matchesPartial(name) }
         isQuarantineFile(name) ->
             nowMs - lastModifiedMs > QUARANTINE_MAX_AGE_MS
         isOrphanTempFile(name) ->
