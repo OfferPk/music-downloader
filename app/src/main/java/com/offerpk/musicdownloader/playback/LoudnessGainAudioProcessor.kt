@@ -39,9 +39,14 @@ class LoudnessGainAudioProcessor : BaseAudioProcessor() {
 
     /** Gain actually being applied right now (ramps to target). */
     private var currentGain: Float = 1f
+
+    /** Ramp coefficient in force; slow glide overrides briefly. */
+    @Volatile
+    private var activeRampCoefficient: Float = 0f
     private var encoding: Int = C.ENCODING_PCM_16BIT
     private var channels: Int = 2
     private var rampCoefficient: Float = 0f
+    private var slowRampCoefficient: Float = 0f
 
     /**
      * Set the gain for the track this player is about to play (or
@@ -49,13 +54,27 @@ class LoudnessGainAudioProcessor : BaseAudioProcessor() {
      * before a crossfade overlap starts, while it is still
      * silent, so its first sample already carries the right gain.
      */
-    fun setTargetGain(gain: Float, immediate: Boolean = false) {
+    fun setTargetGain(
+        gain: Float,
+        immediate: Boolean = false,
+        slowGlide: Boolean = false,
+    ) {
         val safe = if (gain.isFinite() && gain >= 0f) {
             gain.coerceAtMost(MAX_LINEAR_GAIN)
         } else {
             1f
         }
         targetGain = safe
+        // A gain that lands mid-song (background loudness
+        // measurement finishing) glides over ~2 s instead of
+        // jumping in 30 ms, so the volume never steps by
+        // itself (v4.54 hotfix, Chief bug 2026-12-31).
+        // Track/route/settings changes keep the fast ramp.
+        activeRampCoefficient = if (slowGlide && !immediate) {
+            slowRampCoefficient
+        } else {
+            rampCoefficient
+        }
         if (immediate) currentGain = safe
     }
 
@@ -75,6 +94,12 @@ class LoudnessGainAudioProcessor : BaseAudioProcessor() {
         // One-pole ramp, ~30 ms time constant at any sample rate.
         rampCoefficient =
             (1.0 - exp(-1.0 / (sampleRate * RAMP_SECONDS))).toFloat()
+        slowRampCoefficient =
+            (1.0 - exp(-1.0 / (sampleRate * SLOW_RAMP_SECONDS)))
+                .toFloat()
+        if (activeRampCoefficient == 0f) {
+            activeRampCoefficient = rampCoefficient
+        }
         return inputAudioFormat
     }
 
@@ -133,7 +158,12 @@ class LoudnessGainAudioProcessor : BaseAudioProcessor() {
     private fun advanceRamp() {
         val target = targetGain
         if (currentGain == target) return
-        currentGain += (target - currentGain) * rampCoefficient
+        val coefficient = if (activeRampCoefficient > 0f) {
+            activeRampCoefficient
+        } else {
+            rampCoefficient
+        }
+        currentGain += (target - currentGain) * coefficient
         // Snap the last inaudible step so the bit-exact
         // pass-through above can engage again at gain 1.
         if (kotlin.math.abs(target - currentGain) < SNAP_EPSILON) {
@@ -145,6 +175,7 @@ class LoudnessGainAudioProcessor : BaseAudioProcessor() {
         private const val SHORT_BYTES: Int = 2
         private const val FLOAT_BYTES: Int = 4
         private const val RAMP_SECONDS: Double = 0.03
+        private const val SLOW_RAMP_SECONDS: Double = 2.0
         private const val SNAP_EPSILON: Float = 0.0001f
 
         /** +10 dB boost cap in linear terms; soft limiter guards peaks. */
@@ -177,6 +208,10 @@ class LoudnessRenderersFactory(
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink =
         DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(
+                enableAudioTrackPlaybackParams,
+            )
             .setAudioProcessors(
                 listOfNotNull<AudioProcessor>(
                     processor,

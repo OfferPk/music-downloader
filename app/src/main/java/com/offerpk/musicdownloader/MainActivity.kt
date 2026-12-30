@@ -2603,6 +2603,27 @@ private fun MainScreen(
                 onSetSurround8d = {
                     playerViewModel.setSurround8d(it)
                 },
+                onResetOriginalSound = {
+                    // v4.54 hotfix: neutral sound in one tap —
+                    // 8D off, this section back to 1x live and
+                    // saved; other sections untouched.
+                    playerViewModel.setSurround8d(false)
+                    val category = currentSong?.let { song ->
+                        com.offerpk.musicdownloader.data
+                            .ContentCategory.entries
+                            .firstOrNull {
+                                it.name == song.category
+                            }
+                    }
+                    if (category != null) {
+                        categorySpeeds =
+                            categorySpeeds + (category to 1f)
+                        app.settings.setSpeedForCategory(
+                            category, 1f,
+                        )
+                    }
+                    playerViewModel.setSpeed(1f)
+                },
                 onBack = {
                     showNowPlaying = false
                     returnToHubIfNeeded()

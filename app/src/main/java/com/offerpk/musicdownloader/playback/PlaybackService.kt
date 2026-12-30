@@ -221,6 +221,10 @@ class PlaybackService : MediaLibraryService() {
     private var eqRampJob: Job? = null
     private var bassRampJob: Job? = null
 
+    /** Route-change debounce (v4.54 hotfix): device flaps
+     *  must not glide EQ/bass/gain back and forth. */
+    private var routeRefreshJob: Job? = null
+
     /** Output plugged/unplugged (car, earbuds, wired): re-resolve EQ. */
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>) {
@@ -958,7 +962,8 @@ class PlaybackService : MediaLibraryService() {
                 browseSongFingerprint = fingerprint
                 // Keep the loudness cache current; if the playing
                 // track was just measured (or its file/category
-                // changed), its gain follows at once.
+                // changed), its gain follows as a slow glide —
+                // never a mid-song volume step (v4.54 hotfix).
                 loudnessBySongId = songs.associateBy { it.id }
                 val favourites = songs.associate { it.id to it.isFavourite }
                 if (favourites != favouriteBySongId) {
@@ -970,7 +975,7 @@ class PlaybackService : MediaLibraryService() {
                     // the set-only button at once.
                     publishWidgetState()
                 }
-                applyLoudnessGainForCurrent()
+                applyLoudnessGainForCurrent(slowGlide = true)
                 val songId = currentSongId() ?: return@collect
                 val song = songs.firstOrNull { it.id == songId }
                     ?: return@collect
@@ -1530,16 +1535,28 @@ class PlaybackService : MediaLibraryService() {
         )
     }.getOrDefault(EqOutputRoute.SPEAKER)
 
-    /** Route changed: glide to the new output's curve. */
+    /**
+     * Route changed: glide to the new output's curve.
+     * Debounced 750 ms (v4.54 hotfix): a Bluetooth device
+     * flapping connect/disconnect used to re-glide the EQ
+     * curve, 8D bass and loudness boost on every flap —
+     * volume and tone stepping by themselves mid-song.
+     * Only a route that stays put is applied, once.
+     */
     private fun refreshRouteAndApply() {
-        val route = detectRoute()
-        if (route == currentRoute) return
-        currentRoute = route
-        applyEqualizer(smooth = true)
-        // 8D bass cap follows the output too (speaker gentler
-        // than headphones), ramped so the change never thumps.
-        applySurround8d()
-        applyLoudnessGainForCurrent()
+        routeRefreshJob?.cancel()
+        routeRefreshJob = serviceScope.launch {
+            delay(ROUTE_DEBOUNCE_MS)
+            val route = detectRoute()
+            if (route == currentRoute) return@launch
+            currentRoute = route
+            applyEqualizer(smooth = true)
+            // 8D bass cap + pan depth follow the output too
+            // (speaker gentler than headphones), ramped so
+            // the change never thumps.
+            applySurround8d()
+            applyLoudnessGainForCurrent()
+        }
     }
 
     /**
@@ -1551,9 +1568,12 @@ class PlaybackService : MediaLibraryService() {
     private fun applySurround8d(immediate: Boolean = false) {
         val enabled = app.settings.surround8dEnabled
         val bass = Surround8dPolicy.bassAmount(currentRoute)
-        surroundProcessor.setSurround(enabled, bass, immediate)
+        val depth = Surround8dPolicy.panDepth(currentRoute)
+        surroundProcessor.setSurround(
+            enabled, bass, immediate, panDepth = depth,
+        )
         crossfadeSurroundProcessor?.setSurround(
-            enabled, bass, immediate,
+            enabled, bass, immediate, panDepth = depth,
         )
     }
 
@@ -1896,6 +1916,7 @@ class PlaybackService : MediaLibraryService() {
                 bassAmount = Surround8dPolicy.bassAmount(currentRoute),
                 immediate = true,
                 initialPanPhase = surroundProcessor.currentPanPhase(),
+                panDepth = Surround8dPolicy.panDepth(currentRoute),
             )
         }
         crossfadeSurroundProcessor = secondarySurround
@@ -2191,7 +2212,18 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun applyCategorySettings(songId: Long) {
         serviceScope.launch {
-            val song = app.repository.getSongById(songId) ?: return@launch
+            val song = app.repository.getSongById(songId)
+            if (song == null) {
+                // Lookup failed for a library track: neutral
+                // 1x, never a stale slow speed left stuck on
+                // from an earlier queue (v4.54 hotfix).
+                if (currentSongId() == songId &&
+                    player.playbackParameters.speed != 1f
+                ) {
+                    player.setPlaybackSpeed(1f)
+                }
+                return@launch
+            }
             // Playback may have moved on while the lookup ran.
             if (currentSongId() != songId) return@launch
             // Strict (v3.78): an unknown stored category is not
@@ -2454,7 +2486,9 @@ class PlaybackService : MediaLibraryService() {
      * podcast/preview or empty player resets to exactly 1, so a
      * library track's gain can never leak into a stream.
      */
-    private fun applyLoudnessGainForCurrent() {
+    private fun applyLoudnessGainForCurrent(
+        slowGlide: Boolean = false,
+    ) {
         if (!::player.isInitialized) return
         val songId = currentSongId()
         if (songId == null) {
@@ -2465,6 +2499,7 @@ class PlaybackService : MediaLibraryService() {
         if (cached != null) {
             loudnessProcessor.setTargetGain(
                 loudnessGainForSong(cached),
+                slowGlide = slowGlide,
             )
             return
         }
@@ -2474,6 +2509,7 @@ class PlaybackService : MediaLibraryService() {
             if (currentSongId() == songId) {
                 loudnessProcessor.setTargetGain(
                     loudnessGainForSong(song),
+                    slowGlide = slowGlide,
                 )
             }
         }
@@ -5746,12 +5782,17 @@ class PlaybackService : MediaLibraryService() {
         /** Delay between EQ ramp steps on a route/category change. */
         private const val EQ_RAMP_STEP_MS = 40L
 
+        /** Route must stay put this long before it applies. */
+        private const val ROUTE_DEBOUNCE_MS = 750L
+
         // Output device types counted as Bluetooth/car and wired
         // for automatic EQ. BLE/hearing-aid constants are inlined
         // ints, so naming them is safe on older Android too.
+        // SCO is the call/voice profile, never the music
+        // route (v4.54 hotfix): a headset's SCO endpoint
+        // appearing must not flip the music EQ/gain curve.
         private val BLUETOOTH_OUTPUT_TYPES = setOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
             AudioDeviceInfo.TYPE_BLE_HEADSET,
             AudioDeviceInfo.TYPE_BLE_SPEAKER,
             AudioDeviceInfo.TYPE_HEARING_AID,

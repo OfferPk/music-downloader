@@ -427,6 +427,10 @@ fun NowPlayingScreen(
     // v4.32 per-category speed chip.
     categorySpeed: Float = 1f,
     onCycleCategorySpeed: () -> Unit = {},
+    // v4.54 hotfix: one-tap back to neutral sound (8D off
+    // + this section 1x) whenever either is non-neutral, so
+    // a saved effect can never hide as a "bug" again.
+    onResetOriginalSound: () -> Unit = {},
     // v4.33 Go-To-Artist: artist name tap / Info sheet land
     // on the artist group in the song's own section.
     onGoToArtist: (Song) -> Unit = {},
@@ -1347,6 +1351,9 @@ fun NowPlayingScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            val resetA11y = stringResource(
+                R.string.audio_original_reset_a11y,
+            )
             FilterChip(
                 selected = surround8dEnabled,
                 onClick = { onSetSurround8d(!surround8dEnabled) },
@@ -1391,6 +1398,24 @@ fun NowPlayingScreen(
                         contentDescription = speedChipLabel
                     },
             )
+            if (surround8dEnabled || categorySpeed != 1f) {
+                FilterChip(
+                    selected = false,
+                    onClick = onResetOriginalSound,
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string.audio_original_reset,
+                            ),
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = resetA11y
+                        },
+                )
+            }
             androidx.compose.material3.TextButton(
                 onClick = { showSkipBoost = true },
                 modifier = Modifier.heightIn(min = 48.dp),

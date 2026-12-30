@@ -2039,7 +2039,9 @@
     <string name="surround_8d_title">8D Bass</string>
     <string name="surround_8d_note">Sound slowly circles around your ears with deeper bass and light reverb. Best on headphones. Phone speaker bass is kept gentler so it does not distort. Your file is never changed — off brings the original sound back at once.</string>
     <string name="surround_8d_mono_note">Mono songs do not circle — only bass and reverb apply, no fake surround.</string>
-    <string name="surround_8d_headphone_note">Best on headphones • speaker bass kept gentler</string>
+    <string name="surround_8d_headphone_note">8D is ON — sound will move left and right by itself. Tap Original sound to stop it.</string>
+    <string name="audio_original_reset">Original sound</string>
+    <string name="audio_original_reset_a11y">Original sound: turn 8D off and set this section speed to 1x</string>
     <string name="pc_lang_title">Podcast language</string>
     <string name="pc_lang_original">Original voice</string>
     <string name="pc_lang_urdu">اردو (Urdu)</string>
