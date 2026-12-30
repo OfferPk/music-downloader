@@ -180,8 +180,16 @@ class PodcastCategoryAiV446bTest {
 
     @Test
     fun `batch excludes manual and gemini and caps at 20`() {
+        // Distinct title+show per row: since v4.49
+        // Core 2 the batch holds one representative
+        // per fingerprint, so identical rows are one
+        // question, not twenty.
         val episodes = (1..25).map {
-            episode("id$it", addedAtMs = it.toLong())
+            episode(
+                "id$it",
+                title = "Fiber router billing talk $it",
+                addedAtMs = it.toLong(),
+            )
         } + episode(
             "manual",
             category = PodcastCategory.NEWS,

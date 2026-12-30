@@ -16,6 +16,8 @@ import android.widget.RemoteViews
 import com.offerpk.musicdownloader.MainActivity
 import com.offerpk.musicdownloader.data.AppLanguageContext
 import com.offerpk.musicdownloader.playback.EXTRA_OPEN_NOW_PLAYING
+import com.offerpk.musicdownloader.playback.EXTRA_PLAYBACK_TAP_DESTINATION
+import com.offerpk.musicdownloader.playback.PlaybackTapDestination
 import com.offerpk.musicdownloader.R
 import java.io.File
 
@@ -113,11 +115,12 @@ object NowPlayingWidgetBridge {
 
 /**
  * Home-screen Now Playing widget: current track, artwork, section
- * label (Songs / Naat / Qawwali, or Podcast / Preview for streams)
- * and play-pause / next / previous for the existing session only.
- * Tapping the body opens Now Playing while a track is live and
- * the app only on the empty face; there is no queue or category
- * switching here.
+ * label (Songs / Naat / Qawwali, or Podcast / Live Radio /
+ * Preview for streams) and play-pause / next / previous for the
+ * existing session only. Tapping the body opens that session's
+ * own face (v4.49: Now Playing / Podcast tab / radio section /
+ * preview screen) and the app only on the empty face; there is
+ * no queue or category switching here.
  */
 class NowPlayingWidgetProvider : AppWidgetProvider() {
 
@@ -258,23 +261,39 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 },
             )
 
-            // Body tap (v4.44): a live track opens Now
-            // Playing for that session; the empty face
-            // opens the app only. Navigation only either
-            // way — a body tap never starts playback.
-            // Distinct request codes, because PendingIntent
-            // identity ignores extras: the two faces must
-            // never overwrite each other's destination.
+            // Body tap (v4.44, routed v4.49 Core 10):
+            // a live session opens its own face — a
+            // library song Now Playing, a podcast the
+            // Podcast tab, live radio the radio
+            // section, a preview its screen — and the
+            // empty face opens the app only. Navigation
+            // only either way — a body tap never starts
+            // playback. Distinct request codes per
+            // destination, because PendingIntent
+            // identity ignores extras: faces must never
+            // overwrite each other's destination.
             val opensPlayer = NowPlayingWidgetPolicy
                 .bodyOpensNowPlaying(state)
+            val destination = NowPlayingWidgetPolicy
+                .bodyDestination(state)
             val openApp = PendingIntent.getActivity(
                 context,
-                if (opensPlayer) 4 else 0,
+                when (destination) {
+                    PlaybackTapDestination.APP -> 0
+                    PlaybackTapDestination.NOW_PLAYING -> 4
+                    PlaybackTapDestination.PODCAST -> 5
+                    PlaybackTapDestination.RADIO -> 6
+                    PlaybackTapDestination.PREVIEW -> 7
+                },
                 Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP
                     if (opensPlayer) {
                         putExtra(EXTRA_OPEN_NOW_PLAYING, true)
+                        putExtra(
+                            EXTRA_PLAYBACK_TAP_DESTINATION,
+                            destination.extraValue,
+                        )
                     }
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -420,10 +439,11 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                     },
                 ),
             )
-            // Resume truth (v4.48 Core 9): this play face
-            // sits over a live paused session and the tap
-            // continues it, so it names Resume — plain
-            // Play is only the empty face above.
+            // Resume truth (v4.48 Core 9, position
+            // truth v4.49 Enh5): Resume only when the
+            // service's isResume boolean says the paused
+            // session sits at or past one second;
+            // paused at 0:00 names Play.
             setDescription(
                 views,
                 R.id.widget_play,
@@ -459,45 +479,95 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             // Three truthful summaries (v4.45): playing,
             // paused and buffering each say what is really
             // happening; blank artist omitted, no empty gap.
+            // The tap sentence names the real destination
+            // (v4.49 Core 10): Now Playing for a library
+            // song, Podcasts / Live Radio / the preview
+            // for a stream — TalkBack never promises a
+            // screen the tap does not open.
             val summaryKind = NowPlayingWidgetPolicy
                 .summaryKind(state)
-            setSummaryDescription(
-                views,
-                if (NowPlayingWidgetPolicy
-                        .summaryHasArtist(state.artist)
-                ) {
-                    localized.getString(
-                        when (summaryKind) {
-                            WidgetSummaryKind.PLAYING ->
+            val streamTapRes = when (destination) {
+                PlaybackTapDestination.PODCAST ->
+                    R.string.v449c_widget_tap_podcast
+                PlaybackTapDestination.RADIO ->
+                    R.string.v449c_widget_tap_radio
+                PlaybackTapDestination.PREVIEW ->
+                    R.string.v449c_widget_tap_preview
+                else -> null
+            }
+            val summaryBase = if (NowPlayingWidgetPolicy
+                    .summaryHasArtist(state.artist)
+            ) {
+                localized.getString(
+                    when (summaryKind) {
+                        WidgetSummaryKind.PLAYING ->
+                            if (streamTapRes != null) {
+                                R.string
+                                    .v449c_widget_summary_playing_a11y
+                            } else {
                                 R.string
                                     .v445c_widget_summary_playing_a11y
-                            WidgetSummaryKind.PAUSED ->
+                            }
+                        WidgetSummaryKind.PAUSED ->
+                            if (streamTapRes != null) {
+                                R.string
+                                    .v449c_widget_summary_paused_a11y
+                            } else {
                                 R.string
                                     .v445c_widget_summary_paused_a11y
-                            WidgetSummaryKind.BUFFERING ->
+                            }
+                        WidgetSummaryKind.BUFFERING ->
+                            if (streamTapRes != null) {
+                                R.string
+                                    .v449c_widget_summary_buffering_a11y
+                            } else {
                                 R.string
                                     .v445c_widget_summary_buffering_a11y
-                        },
-                        summaryTitle,
-                        state.artist,
-                        summaryCategory,
-                    )
-                } else {
-                    localized.getString(
-                        when (summaryKind) {
-                            WidgetSummaryKind.PLAYING ->
+                            }
+                    },
+                    summaryTitle,
+                    state.artist,
+                    summaryCategory,
+                )
+            } else {
+                localized.getString(
+                    when (summaryKind) {
+                        WidgetSummaryKind.PLAYING ->
+                            if (streamTapRes != null) {
+                                R.string
+                                    .v449c_widget_summary_playing_no_artist_a11y
+                            } else {
                                 R.string
                                     .v445c_widget_summary_playing_no_artist_a11y
-                            WidgetSummaryKind.PAUSED ->
+                            }
+                        WidgetSummaryKind.PAUSED ->
+                            if (streamTapRes != null) {
+                                R.string
+                                    .v449c_widget_summary_paused_no_artist_a11y
+                            } else {
                                 R.string
                                     .v445c_widget_summary_paused_no_artist_a11y
-                            WidgetSummaryKind.BUFFERING ->
+                            }
+                        WidgetSummaryKind.BUFFERING ->
+                            if (streamTapRes != null) {
+                                R.string
+                                    .v449c_widget_summary_buffering_no_artist_a11y
+                            } else {
                                 R.string
                                     .v445c_widget_summary_buffering_no_artist_a11y
-                        },
-                        summaryTitle,
-                        summaryCategory,
-                    )
+                            }
+                    },
+                    summaryTitle,
+                    summaryCategory,
+                )
+            }
+            setSummaryDescription(
+                views,
+                if (streamTapRes != null) {
+                    summaryBase + " " +
+                        localized.getString(streamTapRes)
+                } else {
+                    summaryBase
                 },
             )
             return views
@@ -575,6 +645,8 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 WidgetCategory.NAAT -> R.string.widget_category_naat
                 WidgetCategory.QAWWALI -> R.string.widget_category_qawwali
                 WidgetCategory.PODCAST -> R.string.widget_category_podcast
+                WidgetCategory.RADIO ->
+                    R.string.v449c_widget_category_radio
                 WidgetCategory.PREVIEW -> R.string.widget_category_preview
                 WidgetCategory.UNKNOWN ->
                     R.string.v445c_widget_category_unknown

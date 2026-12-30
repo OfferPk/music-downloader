@@ -1536,6 +1536,35 @@ object BackupImportPolicy {
     /** Encrypted envelope cap: base64 of a max plain backup. */
     const val MAX_FILE_BYTES = 48L * 1024 * 1024
 
+    /**
+     * Export byte-cap truth (v4.49 Core 8): chars are
+     * not bytes — Urdu/Arabic text is 2 UTF-8 bytes
+     * per char, so a document inside MAX_JSON_CHARS
+     * could still pass MAX_FILE_BYTES and produce a
+     * file our own bounded importer/read-back refuses.
+     * Plain export and the encrypted envelope alike
+     * must fit the file cap in UTF-8 bytes before any
+     * write; exactly at the cap fits.
+     */
+    fun fitsFileByteCap(
+        text: String,
+        maxBytes: Long = MAX_FILE_BYTES,
+    ): Boolean =
+        BoundedTextReader.utf8Length(text) <= maxBytes
+
+    /** Typed TOO_LARGE when [text] passes the byte cap. */
+    fun requireFitsFileByteCap(
+        text: String,
+        maxBytes: Long = MAX_FILE_BYTES,
+    ) {
+        if (!fitsFileByteCap(text, maxBytes)) {
+            throw BackupException(
+                BackupErrorCode.TOO_LARGE,
+                "Backup is too large to restore safely",
+            )
+        }
+    }
+
     fun strictString(value: Any?, maxChars: Int): String =
         (value as? String)?.trim()
             ?.takeIf { it.length <= maxChars && '\u0000' !in it }
@@ -4278,7 +4307,14 @@ class BackupManager(
         json: String,
         expected: BackupData,
     ) {
+        // v4.49 Core 8: UTF-8 bytes too, not chars
+        // alone — an Urdu-heavy document inside the
+        // char cap can pass the file byte cap our
+        // importer enforces, and must refuse here
+        // with TOO_LARGE instead of writing a backup
+        // that cannot be read back.
         if (json.length > BackupImportPolicy.MAX_JSON_CHARS ||
+            !BackupImportPolicy.fitsFileByteCap(json) ||
             expected.songs.size > BackupImportPolicy.MAX_SONGS ||
             expected.libraries.size >
             BackupImportPolicy.MAX_LIBRARIES
@@ -4489,11 +4525,18 @@ class BackupManager(
         password: CharArray,
     ): BackupExportResult {
         val result = exportJsonWithResult()
-        return result.copy(
-            json = EncryptedBackupCrypto.encrypt(
-                result.json, password,
-            ),
+        val envelope = EncryptedBackupCrypto.encrypt(
+            result.json, password,
         )
+        // v4.49 Core 8: base64 inflates the plain
+        // document by a third, so a plain backup near
+        // the caps can wrap into an envelope past
+        // MAX_FILE_BYTES — the very cap the bounded
+        // import read enforces. Refuse typed TOO_LARGE
+        // here, before the caller writes anything;
+        // nothing is written, trimmed or deleted.
+        BackupImportPolicy.requireFitsFileByteCap(envelope)
+        return result.copy(json = envelope)
     }
 
     /**

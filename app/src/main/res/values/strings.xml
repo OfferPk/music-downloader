@@ -2070,6 +2070,7 @@
     <string name="ai_more_checking_count">%1$d more are being checked against your library in this category only. Nothing is downloading yet.</string>
     <string name="ai_more_mixed_count">Queued %1$d, waiting %2$d, checking %3$d — in this category only.</string>
     <string name="ai_more_already_queued">Those songs are already in the download queue — nothing new was added.</string>
+    <string name="ai_more_queue_refused_count">Songs were found, but the download queue could not take %1$d of them right now — nothing new was added. Please try again in a little while.</string>
     <string name="ai_podcast_auto_network">Podcast AI automatic network</string>
     <string name="ai_podcast_auto_network_desc">The daily podcast may ask Gemini and search by itself when you open the Podcast tab. Off: only your tap uses the network; the offline pick still works.</string>
     <string name="ai_index_auto_network">AI index automatic refresh</string>
@@ -2155,6 +2156,7 @@
     <string name="ai_reason_added">New AI songs were added to the queue.</string>
     <string name="ai_reason_waiting">AI songs are waiting in the download queue.</string>
     <string name="ai_reason_already">Those songs were already in the queue.</string>
+    <string name="ai_reason_queue_refused">Songs were found, but the download queue could not take them right now. Please try again in a little while.</string>
     <string name="ai_reason_partial">Only some songs arrived; the rest will be tried again soon.</string>
     <string name="ai_reason_next">Next batch in about 2-3 hours. Tap Try again for 5 now.</string>
     <string name="ai_reason_backoff">Search just failed; resting a little. Tap Try again.</string>
@@ -2221,6 +2223,7 @@
     <string name="downloads_announce_done">%1$d download(s) finished: %2$s</string>
     <string name="downloads_announce_failed">%1$d download(s) failed: %2$s</string>
     <string name="downloads_feedback_retrying">Retrying %1$d download(s). Other categories were not touched.</string>
+    <string name="downloads_feedback_variant_busy">That link is already downloading or in the queue, so this failed copy stays here for you.</string>
     <string name="downloads_feedback_dismiss">Dismiss</string>
     <string name="storage_analyzer_overview">Storage overview</string>
     <string name="storage_analyzer_podcast">Podcast</string>
@@ -2637,4 +2640,14 @@
     <string name="v448c_car_shuffle_on">Shuffle is on</string>
     <string name="v448c_car_shuffle_off">Shuffle is off</string>
     <string name="v448c_car_shuffle_exact_order">The car list still plays in the order shown.</string>
+    <string name="v449c_widget_category_radio">Live Radio</string>
+    <string name="v449c_widget_summary_playing_a11y">Now playing: %1$s, %2$s, %3$s.</string>
+    <string name="v449c_widget_summary_paused_a11y">Paused: %1$s, %2$s, %3$s.</string>
+    <string name="v449c_widget_summary_buffering_a11y">Buffering: %1$s, %2$s, %3$s.</string>
+    <string name="v449c_widget_summary_playing_no_artist_a11y">Now playing: %1$s, %2$s.</string>
+    <string name="v449c_widget_summary_paused_no_artist_a11y">Paused: %1$s, %2$s.</string>
+    <string name="v449c_widget_summary_buffering_no_artist_a11y">Buffering: %1$s, %2$s.</string>
+    <string name="v449c_widget_tap_podcast">Tap to open Podcasts.</string>
+    <string name="v449c_widget_tap_radio">Tap to open Live Radio.</string>
+    <string name="v449c_widget_tap_preview">Tap to open the preview.</string>
 </resources>

@@ -1516,11 +1516,16 @@ class UpdateViewModel(
 
     /**
      * Measure the v3.22 pre-download warning for [release]:
-     * bytes already kept in the .part (only when the saved
-     * pending download is this exact release — a part from
-     * an older asset must not shrink the quoted size),
-     * free space, and whether the connection is metered
-     * mobile data right now.
+     * bytes already kept in the .part, free space, and
+     * whether the connection is metered mobile data
+     * right now. v4.49 Core 9: the sha-keyed .part
+     * counts even with no pending record (Cancel parks
+     * by clearing the record and keeping the bytes, so
+     * the warning — and the manual override earned
+     * from it in downloadUpdate — must quote the true
+     * remainder); the legacy single-name part still
+     * needs the exact same pending record. See
+     * [UpdateLogic.keptPartBytes].
      */
     private fun sizeWarningFor(
         release: LatestRelease,
@@ -1536,13 +1541,20 @@ class UpdateViewModel(
                 release.apkSha256 &&
                 settings.updateDownloadSizeBytes ==
                 release.apkSizeBytes
-        val alreadyHave = when {
-            samePending && part.exists() -> part.length()
-            // Pre-v3.29 kept bytes for this exact release will
-            // be adopted on download, so quote them honestly.
-            samePending && legacyPart.exists() -> legacyPart.length()
-            else -> 0L
-        }
+        val alreadyHave = UpdateLogic.keptPartBytes(
+            totalBytes = release.apkSizeBytes,
+            shaKeyedPartBytes =
+                if (part.exists()) part.length() else null,
+            // Pre-v3.29 kept bytes for this exact release
+            // will be adopted on download, so quote them
+            // honestly — same pending record only.
+            legacyPartBytes = if (legacyPart.exists()) {
+                legacyPart.length()
+            } else {
+                null
+            },
+            samePending = samePending,
+        )
         return UpdateLogic.sizeWarning(
             apkSizeBytes = release.apkSizeBytes,
             alreadyHaveBytes = alreadyHave,

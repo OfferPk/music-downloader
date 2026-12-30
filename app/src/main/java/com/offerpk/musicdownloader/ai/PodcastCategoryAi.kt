@@ -497,9 +497,18 @@ object PodcastCategoryAiPolicy {
                 episode.show.isNotBlank())
 
     /**
-     * Next batch, newest first, at most [MAX_BATCH].
-     * A larger backlog drains batch by batch as each
-     * applied batch makes room for the next trigger.
+     * Next batch, newest first, at most [MAX_BATCH]
+     * title+show fingerprints. A larger backlog drains
+     * batch by batch as each applied batch makes room
+     * for the next trigger.
+     *
+     * Fingerprint dedupe (v4.49 Core 2): episodes with
+     * the same title+show are one question, so only
+     * the newest representative of each fingerprint is
+     * sent — the answer then applies to every eligible
+     * duplicate (see [applyResultsGuarded]) instead of
+     * spending the user's key quota asking Gemini the
+     * same title+show again and again.
      */
     fun selectBatch(
         episodes: List<PodcastEpisode>,
@@ -511,6 +520,7 @@ object PodcastCategoryAiPolicy {
                     it.addedAtMs
                 }.thenBy { it.id },
             )
+            .distinctBy { fingerprintOf(it) }
             .take(limit.coerceIn(1, MAX_BATCH))
 
     /**
@@ -528,6 +538,15 @@ object PodcastCategoryAiPolicy {
      * Unknown ids are ignored. Returns the new list
      * and how many episodes actually changed to
      * source=GEMINI. Nothing is ever deleted.
+     *
+     * Duplicate spread (v4.49 Core 2): the batch holds
+     * one representative per fingerprint, so the
+     * answer is keyed by fingerprint and lands on
+     * EVERY eligible NONE/LOCAL episode carrying that
+     * exact title+show — duplicates are classified by
+     * the one answer, never re-asked. A duplicate the
+     * user already set MANUAL, or one already GEMINI,
+     * keeps its own category untouched.
      */
     fun applyResultsGuarded(
         episodes: List<PodcastEpisode>,
@@ -537,25 +556,22 @@ object PodcastCategoryAiPolicy {
         if (results.isEmpty() || batch.isEmpty()) {
             return episodes to 0
         }
-        val byId = mutableMapOf<String, PodcastCategory>()
-        val sentFingerprint = mutableMapOf<String, String>()
+        val byFingerprint =
+            mutableMapOf<String, PodcastCategory>()
         results.forEach { (index, category) ->
             batch.getOrNull(index)?.let { item ->
-                byId[item.episodeId] = category
-                sentFingerprint[item.episodeId] =
-                    item.fingerprint
+                byFingerprint[item.fingerprint] = category
             }
         }
         var applied = 0
         val next = episodes.map { episode ->
-            val category = byId[episode.id]
+            val category =
+                byFingerprint[fingerprintOf(episode)]
             if (category == null ||
                 episode.categorySource ==
                 PodcastCategorySource.MANUAL ||
                 episode.categorySource ==
-                PodcastCategorySource.GEMINI ||
-                fingerprintOf(episode) !=
-                sentFingerprint[episode.id]
+                PodcastCategorySource.GEMINI
             ) {
                 episode
             } else {
@@ -634,6 +650,19 @@ object PodcastCategoryAiPolicy {
      *   over MANUAL/GEMINI, and Gemini can still
      *   refine it later because the source stays
      *   LOCAL.
+     * - A later duplicate (v4.49 Core 2): when another
+     *   episode with the exact same title+show
+     *   fingerprint already carries a GEMINI answer,
+     *   this NONE/LOCAL row takes that same category
+     *   as GEMINI at once — no new Gemini call, no
+     *   quota spent re-asking an answered question
+     *   (the ledger already holds the fingerprint as
+     *   answered, so auto classify would not ask
+     *   again anyway; without this the duplicate
+     *   would sit LOCAL forever). MANUAL/GEMINI rows
+     *   returned above are never touched, and a
+     *   MANUAL twin never spreads — only a real
+     *   Gemini answer for this exact title+show does.
      */
     fun refreshCategoryOnUpsert(
         before: PodcastEpisode?,
@@ -668,6 +697,38 @@ object PodcastCategoryAiPolicy {
                         .classify(after.title, after.show),
                     categorySource =
                     PodcastCategorySource.LOCAL,
+                )
+            }
+        }
+        // v4.49 Core 2 later duplicate: an answered
+        // Gemini twin with this exact fingerprint
+        // classifies this row without a new call, on
+        // the same occasions inherit may apply (new
+        // row, fingerprint changed, or unclassified)
+        // — a plain refresh of an unchanged row the
+        // user returned to Auto is not flipped back.
+        // Blank title+show has no fingerprint worth
+        // matching — it stays unclassified.
+        val twinApplies = before == null ||
+            fingerprintChanged || result.category == null
+        if (twinApplies &&
+            (result.title.isNotBlank() ||
+                result.show.isNotBlank())
+        ) {
+            val fingerprint = fingerprintOf(result)
+            val twinCategory = allAfter.firstOrNull {
+                twin ->
+                twin.id != result.id &&
+                    twin.categorySource ==
+                    PodcastCategorySource.GEMINI &&
+                    twin.category != null &&
+                    fingerprintOf(twin) == fingerprint
+            }?.category
+            if (twinCategory != null) {
+                return result.copy(
+                    category = twinCategory,
+                    categorySource =
+                    PodcastCategorySource.GEMINI,
                 )
             }
         }
@@ -730,6 +791,29 @@ object PodcastCategoryAiPolicy {
         } else {
             base
         }
+    }
+
+    /**
+     * Automatic-traffic gate truth (v4.49 Core 3):
+     * the failure reason an automatic classify run
+     * must report when the AiNetworkPolicy gate is
+     * closed, or null when the gate allows the call.
+     * OFF and WAITING_WIFI keep their own reasons —
+     * auto switched off is not waiting for Wi-Fi —
+     * and a closed gate is never a ledger failure:
+     * Gemini was not asked, so no attempt, failure
+     * count or cooldown may be recorded for it.
+     */
+    fun autoGateFailure(
+        decision: AiAutoNetworkDecision,
+    ): PodcastCategoryClassifyFailure? = when (decision) {
+        AiAutoNetworkDecision.OFF ->
+            PodcastCategoryClassifyFailure.AUTO_OFF
+        AiAutoNetworkDecision.WAITING_WIFI ->
+            PodcastCategoryClassifyFailure.WAITING_WIFI
+        AiAutoNetworkDecision.ALLOWED,
+        AiAutoNetworkDecision.MANUAL,
+        -> null
     }
 
     /** Map the shared Gemini outcome to a status reason. */

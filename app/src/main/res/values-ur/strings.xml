@@ -2070,6 +2070,7 @@
     <string name="ai_more_checking_count">%1$d مزید صرف اسی زمرے میں آپ کی لائبریری سے جانچے جا رہے ہیں۔ ابھی کچھ ڈاؤن لوڈ نہیں ہو رہا۔</string>
     <string name="ai_more_mixed_count">قطار میں %1$d، انتظار میں %2$d، جانچ میں %3$d — صرف اسی زمرے میں۔</string>
     <string name="ai_more_already_queued">وہ گانے پہلے سے ڈاؤن لوڈ قطار میں ہیں — نیا کچھ شامل نہیں ہوا۔</string>
+    <string name="ai_more_queue_refused_count">گانے مل گئے تھے، مگر ڈاؤن لوڈ قطار اس وقت ان میں سے %1$d نہیں لے سکی — نیا کچھ شامل نہیں ہوا۔ آپ تھوڑی دیر بعد دوبارہ کوشش کیجیے۔</string>
     <string name="ai_podcast_auto_network">پوڈکاسٹ AI خودکار نیٹ ورک</string>
     <string name="ai_podcast_auto_network_desc">روزانہ پوڈکاسٹ، پوڈکاسٹ والا حصہ کھولنے پر خود Gemini سے پوچھ اور تلاش کر سکتی ہے۔ بند ہو تو صرف آپ کے دبانے پر نیٹ استعمال ہوگا؛ بغیر نیٹ والی پسند پھر بھی چلے گی۔</string>
     <string name="ai_index_auto_network">AI فہرست خودکار تازہ کاری</string>
@@ -2155,6 +2156,7 @@
     <string name="ai_reason_added">نئے AI گانے قطار میں شامل ہو گئے۔</string>
     <string name="ai_reason_waiting">AI گانے ڈاؤن لوڈ قطار میں انتظار کر رہے ہیں۔</string>
     <string name="ai_reason_already">وہ گانے پہلے سے قطار میں تھے۔</string>
+    <string name="ai_reason_queue_refused">گانے مل گئے تھے، مگر ڈاؤن لوڈ قطار اس وقت انہیں نہیں لے سکی۔ آپ تھوڑی دیر بعد دوبارہ کوشش کیجیے۔</string>
     <string name="ai_reason_partial">کچھ گانے آ گئے ہیں؛ باقی جلد دوبارہ کوشش کی جائے گی۔</string>
     <string name="ai_reason_next">اگلا گروپ تقریباً 2-3 گھنٹے میں۔ ابھی 5 کے لیے دوبارہ آزمائیں دبائیں۔</string>
     <string name="ai_reason_backoff">تلاش ابھی ناکام ہوئی؛ تھوڑا آرام ہے۔ دوبارہ آزمائیں دبائیں۔</string>
@@ -2221,6 +2223,7 @@
     <string name="downloads_announce_done">%1$d ڈاؤن لوڈ مکمل ہوئے: %2$s</string>
     <string name="downloads_announce_failed">%1$d ڈاؤن لوڈ ناکام ہوئے: %2$s</string>
     <string name="downloads_feedback_retrying">%1$d ڈاؤن لوڈ دوبارہ چل رہے ہیں۔ دوسری اقسام کو ہاتھ نہیں لگایا گیا۔</string>
+    <string name="downloads_feedback_variant_busy">یہ لنک پہلے سے ڈاؤن لوڈ ہو رہا ہے یا قطار میں ہے، اس لیے آپ کی ناکام نقل یہیں رکھی گئی ہے۔</string>
     <string name="downloads_feedback_dismiss">بند کریں</string>
     <string name="storage_analyzer_overview">ذخیرے کا خلاصہ</string>
     <string name="storage_analyzer_podcast">پوڈکاسٹ</string>
@@ -2637,4 +2640,14 @@
     <string name="v448c_car_shuffle_on">شفل آن ہے</string>
     <string name="v448c_car_shuffle_off">شفل بند ہے</string>
     <string name="v448c_car_shuffle_exact_order">کار کی فہرست پھر بھی اسی ترتیب سے چلے گی جو آپ کو نظر آ رہی ہے۔</string>
+    <string name="v449c_widget_category_radio">لائیو ریڈیو</string>
+    <string name="v449c_widget_summary_playing_a11y">اب چل رہا ہے: %1$s، %2$s، %3$s۔</string>
+    <string name="v449c_widget_summary_paused_a11y">رکا ہوا ہے: %1$s، %2$s، %3$s۔</string>
+    <string name="v449c_widget_summary_buffering_a11y">بفر ہو رہا ہے: %1$s، %2$s، %3$s۔</string>
+    <string name="v449c_widget_summary_playing_no_artist_a11y">اب چل رہا ہے: %1$s، %2$s۔</string>
+    <string name="v449c_widget_summary_paused_no_artist_a11y">رکا ہوا ہے: %1$s، %2$s۔</string>
+    <string name="v449c_widget_summary_buffering_no_artist_a11y">بفر ہو رہا ہے: %1$s، %2$s۔</string>
+    <string name="v449c_widget_tap_podcast">پوڈکاسٹ کھولنے کے لیے دبائیں۔</string>
+    <string name="v449c_widget_tap_radio">لائیو ریڈیو کھولنے کے لیے دبائیں۔</string>
+    <string name="v449c_widget_tap_preview">جھلک کھولنے کے لیے دبائیں۔</string>
 </resources>

@@ -144,6 +144,15 @@ data class PodcastRecommendation(
     val fromGemini: Boolean,
     /** Local calendar day this was picked for, yyyy-MM-dd. */
     val day: String,
+
+    /**
+     * True only when this pick came from the offline
+     * fallback over a really downloaded episode
+     * (v4.49 Core 4): Listen then plays the downloaded
+     * file through the episode path, never a stream
+     * dressed as offline. Legacy rows decode false.
+     */
+    val offlineDownloaded: Boolean = false,
 ) {
     val watchUrl: String
         get() = "https://www.youtube.com/watch?v=$videoId"
@@ -157,6 +166,7 @@ data class PodcastRecommendation(
         .put("reason", reason)
         .put("fromGemini", fromGemini)
         .put("day", day)
+        .put("offlineDownloaded", offlineDownloaded)
 
     companion object {
         fun fromJson(obj: JSONObject): PodcastRecommendation? {
@@ -173,6 +183,8 @@ data class PodcastRecommendation(
                 reason = obj.optString("reason").trim(),
                 fromGemini = obj.optBoolean("fromGemini"),
                 day = obj.optString("day").trim(),
+                offlineDownloaded =
+                obj.optBoolean("offlineDownloaded"),
             )
         }
     }
@@ -961,6 +973,15 @@ object PodcastAiPolicy {
      * ids are excluded. Played or mostly-heard episodes,
      * explicit song/naat/qawwali titles and very short
      * clips never pick; topic/channel/length rank the rest.
+     *
+     * The candidate pool is the caller's truth duty
+     * (v4.49 Core 4): only episodes really downloaded
+     * on the phone (status DOWNLOADED, safe file name,
+     * file present — see PodcastEpisodePlanner
+     * .isOfflinePlayable) may be passed in. A streamed
+     * or merely listed episode is not an offline pick,
+     * and with none downloaded the pick is null rather
+     * than a false offline claim.
      */
     fun offlineFallback(
         episodes: List<PodcastHistoryItem>,
@@ -1315,6 +1336,37 @@ object PodcastAiPolicy {
     ): Boolean = hasTodayPick ||
         skipsDay != today ||
         skipsToday <= MAX_SKIPS_PER_DAY
+
+    /**
+     * Automatic daily-pick recheck rest after a
+     * failure (v4.49 Core 3): network callbacks and
+     * the settings bell can ring every few seconds,
+     * and each ring used to re-run the whole pick
+     * (Gemini plan + variant searches on the user's
+     * own key/data) right behind a failure. An
+     * automatic recheck now waits this long after
+     * the last failed attempt; the user's own tap
+     * (manual) always bypasses it.
+     */
+    const val DAILY_PICK_AUTO_RECHECK_COOLDOWN_MS =
+        20L * 60L * 1000L
+
+    /**
+     * May an automatic daily-pick recheck run now?
+     * Manual taps always may. Automatic rechecks
+     * rest [DAILY_PICK_AUTO_RECHECK_COOLDOWN_MS]
+     * after the last failure; no failure recorded
+     * (0) means no rest. A clock reading before the
+     * failure time is not proof the rest is over.
+     */
+    fun dailyPickAutoRecheckAllowed(
+        lastFailureAtMs: Long,
+        nowMs: Long,
+        manual: Boolean,
+    ): Boolean = manual ||
+        lastFailureAtMs <= 0L ||
+        nowMs - lastFailureAtMs >=
+        DAILY_PICK_AUTO_RECHECK_COOLDOWN_MS
 
     fun today(): String = LocalDate.now().toString()
 
@@ -1791,29 +1843,22 @@ object GeminiPodcastClient {
             GeminiGeneratePolicy.DEADLINE_MS
         var connection: HttpURLConnection? = null
         try {
-            val body = JSONObject()
-                .put(
-                    "contents",
-                    JSONArray().put(
-                        JSONObject().put(
-                            "parts",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "text",
-                                    prompt,
-                                ),
-                            ),
-                        ),
-                    ),
-                )
-                .put(
-                    "generationConfig",
-                    JSONObject()
-                        .put("temperature", temperature)
-                        .put("maxOutputTokens", maxOutputTokens)
-                        .put("responseMimeType", "application/json"),
-                )
-                .toString()
+            // v4.49 Core 1: the body comes from the one
+            // policy builder, so classify's
+            // thinkingBudget=0 is actually sent (the
+            // hand-built body here silently dropped it,
+            // and thinking tokens could eat the answer
+            // budget). Plan/song calls pass no budget,
+            // so their body carries no thinkingConfig
+            // and keeps the model default, exactly as
+            // before. Key header, timeouts, deadline
+            // and the response cap below are unchanged.
+            val body = GeminiGeneratePolicy.buildGenerateBody(
+                prompt = prompt,
+                maxOutputTokens = maxOutputTokens,
+                temperature = temperature,
+                thinkingBudget = thinkingBudget,
+            )
             connection = (URL("$BASE/$MODEL:generateContent")
                 .openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"

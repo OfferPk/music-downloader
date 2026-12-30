@@ -8,7 +8,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException
 import com.offerpk.musicdownloader.R
-import com.offerpk.musicdownloader.ai.AiAutoNetworkDecision
 import com.offerpk.musicdownloader.ai.AiAutoNetworkKind
 import com.offerpk.musicdownloader.ai.AiNetworkPolicy
 import com.offerpk.musicdownloader.ai.GeminiKeyStore
@@ -576,32 +575,6 @@ class PodcastViewModel(
             }
             return
         }
-        if (!manual) {
-            // Automatic traffic follows the existing AI
-            // network rule: auto switch + validated
-            // unmetered Wi-Fi when Wi-Fi-only is on
-            // (captive Wi-Fi never counts).
-            val decision = AiNetworkPolicy.decide(
-                context, AiAutoNetworkKind.PODCAST,
-                manual = false,
-            )
-            if (!AiNetworkPolicy.mayUseNetwork(decision)) {
-                _podcastCategoryClassifyStatus.value =
-                    PodcastCategoryClassifyStatus.Failed(
-                        reason = if (decision ==
-                            AiAutoNetworkDecision.OFF
-                        ) {
-                            PodcastCategoryClassifyFailure
-                                .AUTO_OFF
-                        } else {
-                            PodcastCategoryClassifyFailure
-                                .WAITING_WIFI
-                        },
-                        remaining = total,
-                    )
-                return
-            }
-        }
         var done = 0
         var appliedTotal = 0
         val triedThisRun = mutableSetOf<String>()
@@ -623,16 +596,63 @@ class PodcastViewModel(
                 val batch = PodcastCategoryAiPolicy
                     .selectBatch(candidates)
                 if (batch.isEmpty()) break
+                if (!manual) {
+                    // Gate recheck before EVERY batch
+                    // (v4.49 Core 3): Wi-Fi lost or the
+                    // auto switch turned off mid-run
+                    // stops the next Gemini call, not
+                    // just the first. Automatic traffic
+                    // follows the existing AI network
+                    // rule: auto switch + validated
+                    // unmetered Wi-Fi when Wi-Fi-only
+                    // is on (captive Wi-Fi never
+                    // counts). A closed gate reports
+                    // its own truthful reason, counts
+                    // NO ledger failure (Gemini was not
+                    // asked), and a recheck is timed;
+                    // the network/settings bells ring
+                    // sooner when the gate opens.
+                    val gateFailure =
+                        PodcastCategoryAiPolicy
+                            .autoGateFailure(
+                                AiNetworkPolicy.decide(
+                                    context,
+                                    AiAutoNetworkKind.PODCAST,
+                                    manual = false,
+                                ),
+                            )
+                    if (gateFailure != null) {
+                        _podcastCategoryClassifyStatus
+                            .value =
+                            PodcastCategoryClassifyStatus
+                                .Failed(
+                                    reason = gateFailure,
+                                    remaining =
+                                    eligibleEpisodes()
+                                        .size,
+                                )
+                        scheduleRecheck(AUTO_RECHECK_MS)
+                        return
+                    }
+                }
                 val batchItems = PodcastCategoryAiPolicy
                     .batchItems(batch)
                 val fingerprints =
                     batchItems.map { it.fingerprint }
                 triedThisRun += fingerprints
+                // One representative per fingerprint
+                // (v4.49 Core 2) still processes every
+                // duplicate episode carrying it, so
+                // progress counts episodes, not calls.
+                val batchEpisodeCount = candidates.count {
+                    PodcastCategoryAiPolicy
+                        .fingerprintOf(it) in fingerprints
+                }
                 // Episodes arriving mid-run join this
                 // run's total, so done can never pass
                 // total and the progress stays sach.
-                if (done + batch.size > total) {
-                    total = done + batch.size
+                if (done + batchEpisodeCount > total) {
+                    total = done + batchEpisodeCount
                 }
                 _podcastCategoryClassifyStatus.value =
                     PodcastCategoryClassifyStatus
@@ -693,7 +713,7 @@ class PodcastViewModel(
                                     manual = manual,
                                 )
                         persistClassifyLedger()
-                        done += batch.size
+                        done += batchEpisodeCount
                         _podcastCategoryClassifyStatus
                             .value =
                             PodcastCategoryClassifyStatus
@@ -840,15 +860,10 @@ class PodcastViewModel(
             PodcastCategoryAutoDecision.NETWORK_GATED ->
                 _podcastCategoryClassifyStatus.value =
                     PodcastCategoryClassifyStatus.Failed(
-                        reason = if (networkDecision ==
-                            AiAutoNetworkDecision.OFF
-                        ) {
-                            PodcastCategoryClassifyFailure
-                                .AUTO_OFF
-                        } else {
-                            PodcastCategoryClassifyFailure
-                                .WAITING_WIFI
-                        },
+                        reason = PodcastCategoryAiPolicy
+                            .autoGateFailure(networkDecision)
+                            ?: PodcastCategoryClassifyFailure
+                                .WAITING_WIFI,
                         remaining = eligible.size,
                     )
             PodcastCategoryAutoDecision.BACKOFF,
@@ -1108,6 +1123,21 @@ class PodcastViewModel(
     )
 
     /**
+     * Really downloaded and playable offline (v4.49
+     * Core 4): DOWNLOADED status, safe file name and
+     * the file present in the podcast folder. The
+     * daily pick's offline fallback pool and its
+     * Listen route both read this one truth.
+     */
+    fun isDownloadedEpisodePlayable(
+        episode: PodcastEpisode,
+    ): Boolean = PodcastEpisodePlanner.isOfflinePlayable(
+        episode,
+    ) { name ->
+        File(downloadEngine.podcastDir, name).isFile
+    }
+
+    /**
      * Play an episode from its resume point: the downloaded file
      * when there is one (offline), otherwise the usual stream.
      * Either way it is a single podcast item — never a library
@@ -1116,10 +1146,7 @@ class PodcastViewModel(
     fun playEpisode(episode: PodcastEpisode) {
         val resumeMs = PodcastEpisodePlanner.resumePositionMs(episode)
         val file = episode.fileName
-            ?.takeIf {
-                episode.status == PodcastDownloadStatus.DOWNLOADED &&
-                    PodcastEpisodePlanner.isSafePodcastFileName(it)
-            }
+            ?.takeIf { isDownloadedEpisodePlayable(episode) }
             ?.let { File(downloadEngine.podcastDir, it) }
             ?.takeIf { it.isFile }
         if (file == null) {

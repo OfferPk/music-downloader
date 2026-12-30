@@ -242,6 +242,40 @@ object UpdateLogic {
     const val LARGE_UPDATE_BYTES: Long = 20L * 1024L * 1024L
 
     /**
+     * Kept .part bytes the size warning may quote
+     * (v4.49 Core 9). The sha-keyed part name already
+     * proves which release its bytes belong to, so it
+     * counts with NO pending record — Cancel parks by
+     * clearing the pending record and keeping the
+     * .part, and the old samePending-only rule then
+     * quoted the full size again: a false metered
+     * warning, and a manual-override earned from a
+     * warning that was not true. The legacy
+     * single-name part proves nothing by itself, so
+     * it counts only under the exact same pending
+     * record, and only when no sha-keyed part exists
+     * (the adoption rule the download itself uses).
+     * The result is clamped to 0..[totalBytes]; a part
+     * longer than the published APK is another asset
+     * and counts as nothing kept.
+     */
+    fun keptPartBytes(
+        totalBytes: Long,
+        shaKeyedPartBytes: Long?,
+        legacyPartBytes: Long?,
+        samePending: Boolean,
+    ): Long {
+        val total = totalBytes.coerceAtLeast(0L)
+        val kept = when {
+            shaKeyedPartBytes != null -> shaKeyedPartBytes
+            samePending && legacyPartBytes != null ->
+                legacyPartBytes
+            else -> 0L
+        }
+        return if (kept in 0..total) kept else 0L
+    }
+
+    /**
      * Decide the pre-download size warning from live values.
      * [alreadyHaveBytes] is the kept .part length (clamped
      * to the total; a longer part belongs to another asset

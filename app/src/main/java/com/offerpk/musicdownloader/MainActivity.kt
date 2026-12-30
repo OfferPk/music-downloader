@@ -66,8 +66,15 @@ import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
 import com.offerpk.musicdownloader.podcast.PodcastLanguage
 import com.offerpk.musicdownloader.podcast.PodcastUrduController
 import com.offerpk.musicdownloader.playback.CarConnectSettings
+import com.offerpk.musicdownloader.playback.CarStreamFacePolicy
+import com.offerpk.musicdownloader.playback.CarStreamKind
 import com.offerpk.musicdownloader.playback.EXTRA_OPEN_CAR_MODE
 import com.offerpk.musicdownloader.playback.EXTRA_OPEN_NOW_PLAYING
+import com.offerpk.musicdownloader.playback.EXTRA_PLAYBACK_TAP_DESTINATION
+import com.offerpk.musicdownloader.playback.PlaybackTapDestination
+import com.offerpk.musicdownloader.playback.PlaybackTapRoutingPolicy
+import com.offerpk.musicdownloader.widget.NowPlayingWidgetBridge
+import com.offerpk.musicdownloader.widget.WidgetCategory
 import com.offerpk.musicdownloader.data.EXTRA_OPEN_DESTINATION
 import com.offerpk.musicdownloader.data.NotificationDestination
 import com.offerpk.musicdownloader.data.NotificationDestinationPolicy
@@ -160,10 +167,15 @@ class MainActivity : ComponentActivity() {
     private var openCarModeRequest by mutableStateOf(false)
 
     // Notification / lock-screen / live-widget body tap
-    // (v4.44): land on Now Playing for the session that
-    // is already there. Navigation only — playback is
-    // never started, stopped or switched by this.
-    private var openNowPlayingRequest by mutableStateOf(false)
+    // (v4.44, routed v4.49 Core 10): land on the live
+    // session's own face — Now Playing, Podcast tab,
+    // radio section or preview screen — with a nonce so
+    // the same destination tapped twice lands twice.
+    // Navigation only — playback is never started,
+    // stopped or switched by this.
+    private var openPlaybackTapRequest by
+        mutableStateOf<Pair<PlaybackTapDestination, Int>?>(null)
+    private var openPlaybackTapNonce = 0
 
     // Notification destination (v4.45): the screen the
     // tapped notification is about, with a nonce so the
@@ -240,9 +252,10 @@ class MainActivity : ComponentActivity() {
                     onCarModeRequestConsumed = {
                         openCarModeRequest = false
                     },
-                    openNowPlayingRequest = openNowPlayingRequest,
-                    onNowPlayingRequestConsumed = {
-                        openNowPlayingRequest = false
+                    openPlaybackTapRequest =
+                        openPlaybackTapRequest,
+                    onPlaybackTapRequestConsumed = {
+                        openPlaybackTapRequest = null
                     },
                     openDestinationRequest =
                         openDestinationRequest,
@@ -288,16 +301,30 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * A session-activity / live-widget open request: show
-     * Now Playing, play nothing. The empty widget never
-     * sends this extra, so it still opens the app only.
+     * A session-activity / live-widget open request:
+     * land on that session's own face, play nothing.
+     * The destination extra (v4.49) names the face; a
+     * request without one (an older pending intent)
+     * keeps the v4.44 Now Playing landing, reconciled
+     * against the live session in MainScreen so a
+     * stream still never hits the "no song" dead-end.
+     * The empty widget never sends this extra, so it
+     * still opens the app only.
      */
     private fun handleNowPlayingIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(
                 EXTRA_OPEN_NOW_PLAYING, false,
             ) == true
         ) {
-            openNowPlayingRequest = true
+            val destination = PlaybackTapRoutingPolicy
+                .parseExtra(
+                    intent.getStringExtra(
+                        EXTRA_PLAYBACK_TAP_DESTINATION,
+                    ),
+                ) ?: PlaybackTapDestination.NOW_PLAYING
+            openPlaybackTapNonce++
+            openPlaybackTapRequest =
+                destination to openPlaybackTapNonce
         }
     }
 
@@ -436,8 +463,9 @@ private fun MainScreen(
     onShortcutConsumed: () -> Unit,
     openCarModeRequest: Boolean,
     onCarModeRequestConsumed: () -> Unit,
-    openNowPlayingRequest: Boolean = false,
-    onNowPlayingRequestConsumed: () -> Unit = {},
+    openPlaybackTapRequest:
+        Pair<PlaybackTapDestination, Int>? = null,
+    onPlaybackTapRequestConsumed: () -> Unit = {},
     openDestinationRequest:
         Pair<NotificationDestination, Int>? = null,
     onDestinationRequestConsumed: () -> Unit = {},
@@ -1207,19 +1235,75 @@ private fun MainScreen(
         onCarModeRequestConsumed()
     }
 
-    // A notification / live-widget open request (v4.44):
-    // land on Now Playing and leave the car dashboard.
-    // Playback is untouched. A live preview keeps its own
-    // screen (it is the player for that stream, and
-    // closing it must not reveal a stale Now Playing
-    // underneath), so the request is simply consumed.
-    LaunchedEffect(openNowPlayingRequest) {
-        if (!openNowPlayingRequest) return@LaunchedEffect
-        showCarMode = false
-        if (preview == null) {
-            showNowPlaying = true
+    // A notification / live-widget open request (v4.44,
+    // routed v4.49 Core 10): land on the live session's
+    // own face and leave the car dashboard. Playback is
+    // untouched. A library song opens Now Playing, a
+    // podcast the Podcast tab, live radio the radio
+    // section; a live preview keeps its own screen (it
+    // is the player for that stream, and closing it must
+    // not reveal a stale Now Playing underneath). The
+    // destination is reconciled with what is live now,
+    // so a stale tap after another face took over still
+    // lands truthfully — never the "no song" dead-end.
+    LaunchedEffect(openPlaybackTapRequest) {
+        val request = openPlaybackTapRequest
+            ?: return@LaunchedEffect
+        val destination = PlaybackTapRoutingPolicy
+            .reconcile(
+                destination = request.first,
+                hasSong = currentSong != null,
+                hasPodcast = podcast != null,
+                hasRadio = radioStation != null,
+                hasPreview = preview != null,
+            )
+        when (destination) {
+            PlaybackTapDestination.NOW_PLAYING,
+            PlaybackTapDestination.PREVIEW -> {
+                showCarMode = false
+                if (preview == null) {
+                    showNowPlaying = true
+                }
+            }
+            PlaybackTapDestination.PODCAST -> {
+                showCarMode = false
+                showNowPlaying = false
+                showDownloads = false
+                showDiagnostics = false
+                showLibraryHealth = false
+                showStorageAnalyzer = false
+                showEqualizer = false
+                showToolsHub = false
+                showAiHome = false
+                toolsNewTab = null
+                overlayReturnToHub = false
+                tabReturnToHub = false
+                openLibraryId = null
+                tab = Tab.PODCAST
+            }
+            PlaybackTapDestination.RADIO -> {
+                showCarMode = false
+                showNowPlaying = false
+                showDownloads = false
+                showDiagnostics = false
+                showLibraryHealth = false
+                showStorageAnalyzer = false
+                showEqualizer = false
+                showToolsHub = false
+                showAiHome = false
+                overlayReturnToHub = false
+                tabReturnToHub = false
+                openLibraryId = null
+                // Direct landing, like the World Radio
+                // card: Back returns to the tab beneath.
+                toolsNewReturnToHub = false
+                toolsNewTab = ToolsNewTab.RADIO.name
+            }
+            // No provable face: open the app as it is,
+            // claim no player, disturb nothing.
+            PlaybackTapDestination.APP -> Unit
         }
-        onNowPlayingRequestConsumed()
+        onPlaybackTapRequestConsumed()
     }
 
     // Notification destination landing (v4.45): each lane
@@ -1666,10 +1750,39 @@ private fun MainScreen(
                 .safeDrawingPadding()
                 .imePadding(),
         ) {
+            // Stream face (v4.49 Core 10): a live
+            // podcast / radio / preview names itself
+            // in Car Mode instead of "Nothing is
+            // playing yet"; the widget bridge is the
+            // fallback before the flows sync.
+            val widgetState =
+                NowPlayingWidgetBridge.currentState()
+            val carStreamFace = CarStreamFacePolicy.face(
+                hasCurrentSong = currentSong != null,
+                podcastName = podcast?.title,
+                podcastSubtitle = podcast?.artist,
+                radioName = radioStation?.name,
+                radioSubtitle = radioStation?.country,
+                previewName = preview?.title,
+                previewSubtitle = preview?.artist,
+                widgetKind = when (widgetState?.category) {
+                    WidgetCategory.PODCAST ->
+                        CarStreamKind.PODCAST
+                    WidgetCategory.RADIO ->
+                        CarStreamKind.RADIO
+                    WidgetCategory.PREVIEW ->
+                        CarStreamKind.PREVIEW
+                    else -> null
+                },
+                widgetName = widgetState?.title,
+                widgetSubtitle = widgetState?.artist,
+            )
             CarModeScreen(
                 songs = songs,
                 currentSong = currentSong,
                 isPlaying = isPlaying,
+                streamFace = carStreamFace,
+                positionMs = positionMs,
                 openOnConnect = carOpenOnConnect,
                 autoPlayOnConnect = carAutoPlay,
                 onOpenOnConnectChange = {
