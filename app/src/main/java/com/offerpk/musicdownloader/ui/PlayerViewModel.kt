@@ -1337,26 +1337,36 @@ class PlayerViewModel(
 
     /** Seek to the next chapter of the playing track, if any. */
     fun nextChapter(): Boolean {
+        val song = controller.currentSong.value
+            ?: return false
+        val usable = _bookmarks.value.filter {
+            BookmarkPolicy.canUse(it, song.id, song.category)
+        }
         val target = BookmarkPolicy.nextChapter(
-            _bookmarks.value, controller.positionMs.value,
+            usable, controller.positionMs.value,
         ) ?: return false
         return jumpToBookmark(target)
     }
 
-    /** Seek to the previous chapter (or this chapter's start). */
-    fun previousChapter() {
-        val song = controller.currentSong.value ?: return
-        if (_bookmarks.value.none {
-                BookmarkPolicy.canUse(it, song.id, song.category)
-            }
-        ) {
-            return
+    /**
+     * Seek to the previous real chapter (v4.50
+     * Enh5): only a chapter usable for this track /
+     * section counts, and with no real previous
+     * chapter nothing seeks — false, so the panel
+     * can say why instead of a dead tap.
+     */
+    fun previousChapter(): Boolean {
+        val song = controller.currentSong.value
+            ?: return false
+        val usable = _bookmarks.value.filter {
+            BookmarkPolicy.canUse(it, song.id, song.category)
         }
-        controller.seekTo(
-            BookmarkPolicy.previousChapterTarget(
-                _bookmarks.value, controller.positionMs.value,
-            ),
-        )
+        val target = BookmarkPolicy
+            .previousChapterTargetOrNull(
+                usable, controller.positionMs.value,
+            ) ?: return false
+        controller.seekTo(target)
+        return true
     }
 
     /** Remember the current position as loop point A. */
@@ -1473,6 +1483,50 @@ class PlayerViewModel(
 
     /** The repeat button: now cycles off / all / one. */
     fun toggleRepeatAll() = cycleRepeatMode()
+
+    /**
+     * Set one named repeat mode (v4.50 Core 8, voice):
+     * the same stream guard as the cycle — a podcast /
+     * radio / preview keeps repeat off and this
+     * returns false so the caller can say so. Already
+     * in that mode is a truthful true, no churn.
+     */
+    fun setRepeatModeNamed(mode: Int): Boolean {
+        if ((controller.podcast.value != null ||
+                controller.radio.value != null ||
+                controller.preview.value != null) &&
+            mode != Player.REPEAT_MODE_OFF
+        ) {
+            // Arming repeat under a stream is refused;
+            // turning it off is always allowed and
+            // really applied, so feedback stays true.
+            return false
+        }
+        if (_repeatMode.value == mode) return true
+        _repeatMode.value = mode
+        _repeatAll.value = mode != Player.REPEAT_MODE_OFF
+        settings.playbackRepeatMode = mode
+        if (controller.repeatState.value.isActive) {
+            controller.setRepeatFallback(mode)
+        } else {
+            controller.setRepeatMode(mode)
+        }
+        return true
+    }
+
+    /**
+     * Set shuffle to a named state (v4.50 Core 8,
+     * voice): toggles only when the state really
+     * differs, so "shuffle chalao" while shuffle is
+     * already on never turns it off. Returns the
+     * resulting state for truthful feedback.
+     */
+    fun setShuffleNamed(enabled: Boolean): Boolean {
+        if (_shuffleEnabled.value != enabled) {
+            toggleShuffle()
+        }
+        return _shuffleEnabled.value
+    }
 
     /**
      * Turn shuffle on or off. If a queue is playing, it is rebuilt

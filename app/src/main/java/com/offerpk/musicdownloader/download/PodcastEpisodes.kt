@@ -100,6 +100,16 @@ data class PodcastEpisode(
     /** Where [category] came from; NONE when null. */
     val categorySource: PodcastCategorySource =
         PodcastCategorySource.NONE,
+    /**
+     * The user deleted this episode's download
+     * (v4.50 Core 5): backlog prefetch and cap-held
+     * promotion must never bring it back by
+     * themselves. Only the user's own manual
+     * Download tap clears it. Played-cleanup is a
+     * separate path and never sets it. Legacy rows
+     * decode false and keep their old behaviour.
+     */
+    val userDeleted: Boolean = false,
 )
 
 /**
@@ -248,6 +258,17 @@ object PodcastEpisodePlanner {
     ): List<PodcastEpisode> = episodes.map { episode ->
         if (episode.id != id) {
             episode
+        } else if (autoQueued && episode.userDeleted &&
+            episode.status ==
+            PodcastDownloadStatus.NOT_DOWNLOADED
+        ) {
+            // v4.50 Core 5: the user deleted this
+            // download; no automatic path (prefetch,
+            // cap promotion, subscription auto-queue)
+            // may bring it back. Only a manual tap
+            // (autoQueued = false) queues it again and
+            // clears the marker below.
+            episode
         } else {
             when (episode.status) {
                 PodcastDownloadStatus.DOWNLOADED,
@@ -286,6 +307,11 @@ object PodcastEpisodePlanner {
                     // hold it. An auto re-queue keeps it.
                     autoQueued = autoQueued &&
                         episode.autoQueued,
+                    // v4.50 Core 5: a manual tap is the
+                    // one door back for a user-deleted
+                    // episode; it clears the marker.
+                    userDeleted = autoQueued &&
+                        episode.userDeleted,
                 )
                 else -> episode.copy(
                     status = when {
@@ -330,6 +356,11 @@ object PodcastEpisodePlanner {
                     scheduleOverride = scheduleOverride,
                     autoQueued = autoQueued,
                     capHeld = false,
+                    // v4.50 Core 5: only the manual
+                    // Download tap clears the
+                    // user-deleted marker.
+                    userDeleted = autoQueued &&
+                        episode.userDeleted,
                 )
             }
         }
@@ -911,16 +942,29 @@ object PodcastEpisodePlanner {
         isOfflinePlayable(it, fileExists)
     }
 
-    /** After a confirmed delete: episode stays, download is gone. */
+    /**
+     * After a confirmed delete: episode stays,
+     * download is gone. A user delete (the default)
+     * sets the v4.50 Core 5 marker so prefetch and
+     * cap-held promotion never bring the episode
+     * back by themselves; played-cleanup passes
+     * [userDeleted] = false and sets nothing — that
+     * path is storage housekeeping on a played
+     * episode, not a verdict on an unplayed one.
+     * Any cap-held promise ends either way.
+     */
     fun markDownloadDeleted(
         episodes: List<PodcastEpisode>,
         id: String,
+        userDeleted: Boolean = true,
     ): List<PodcastEpisode> = update(episodes, id) {
         it.copy(
             status = PodcastDownloadStatus.NOT_DOWNLOADED,
             fileName = null,
             sizeBytes = 0L,
             progressPercent = -1,
+            capHeld = false,
+            userDeleted = userDeleted || it.userDeleted,
         )
     }
 
@@ -1203,6 +1247,11 @@ object PodcastEpisodeStoreCodec {
                 // codec end only. Blank = unclassified.
                 episode.category?.name.orEmpty(),
                 episode.categorySource.name,
+                // Field 20 (v4.50 Core 5): user-deleted
+                // marker, appended at the codec end
+                // only. Legacy rows have no field:
+                // false, old behaviour exactly.
+                episode.userDeleted.toString(),
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -1274,6 +1323,12 @@ object PodcastEpisodeStoreCodec {
                             fields.getOrNull(18),
                         )
                     },
+                    // Field 20 arrived in v4.50 Core 5
+                    // (user-deleted). Legacy rows have
+                    // no field: false.
+                    userDeleted =
+                        fields.getOrNull(19)?.toBoolean()
+                            ?: false,
                 )
             }.getOrNull()
         }
@@ -1329,7 +1384,11 @@ internal fun sanitizeDecodedEpisode(
             0L
         },
         progressPercent = -1,
+        // v4.50 Core 5: a user-deleted episode holds
+        // no cap promise — promotion must skip it,
+        // and its label must not claim otherwise.
         capHeld = episode.capHeld &&
+            !episode.userDeleted &&
             episode.status ==
             PodcastDownloadStatus.NOT_DOWNLOADED,
         addedAtMs = episode.addedAtMs.coerceAtLeast(0L),

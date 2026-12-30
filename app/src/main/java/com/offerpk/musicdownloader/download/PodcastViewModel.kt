@@ -62,6 +62,9 @@ sealed interface PodcastState {
 enum class PodcastCategoryClassifyUiFailure {
     NO_KEY,
     INVALID_KEY,
+
+    /** Permission refused (v4.50 Enh 3), its own line. */
+    PERMISSION_DENIED,
     RATE_LIMITED,
     WAITING_WIFI,
     AUTO_OFF,
@@ -940,6 +943,10 @@ class PodcastViewModel(
                                 .INVALID_KEY ->
                                 PodcastCategoryClassifyUiFailure
                                     .INVALID_KEY
+                            PodcastCategoryClassifyFailure
+                                .PERMISSION_DENIED ->
+                                PodcastCategoryClassifyUiFailure
+                                    .PERMISSION_DENIED
                             PodcastCategoryClassifyFailure
                                 .RATE_LIMITED ->
                                 PodcastCategoryClassifyUiFailure

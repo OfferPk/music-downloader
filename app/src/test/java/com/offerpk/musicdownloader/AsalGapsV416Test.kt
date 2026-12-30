@@ -30,9 +30,15 @@ class AsalGapsV416Test {
     @Test fun cancelSweepNeverTouchesPartAfterSnapshot() {
         val now = 1_000_000L
         val start = now - 60_000L
+        // v4.50 Core 3: identity must also prove the
+        // partial is this task's own output.
+        val mine = setOf(
+            DownloadIntegrity.OutputIdentity.prefix("mine"),
+        )
         assertTrue(
             DownloadIntegrity.shouldSweepOnCancel(
                 "mine.mp3.part", now - 1_000L, now, start,
+                identities = mine,
             ),
         )
         // Parallel engine still writing after the cancel
@@ -40,6 +46,7 @@ class AsalGapsV416Test {
         assertFalse(
             DownloadIntegrity.shouldSweepOnCancel(
                 "other.mp3.part", now + 5_000L, now, start,
+                identities = mine,
             ),
         )
     }
@@ -65,11 +72,14 @@ class AsalGapsV416Test {
                 snapshot = listOf(old),
             ).isEmpty(),
         )
-        // Decode caps and dedupes corrupt prefs.
+        // Decode dedupes corrupt prefs. v4.50 Enh 4:
+        // no silent cap eviction — all 30 retained,
+        // overflow counted visibly instead.
         val raw = (1..30).joinToString("\n") {
             "/p/$it.mp3\t0\tSongs\tyoutube\t$it"
         } + "\n/p/30.mp3\t0\tSongs\tyoutube\t99"
-        assertEquals(20, PendingPublish.decode(raw).size)
+        assertEquals(30, PendingPublish.decode(raw).size)
+        assertEquals(10, PendingPublish.overflowCountFor(30))
         // Tab in a field never persists/corrupts neighbours.
         val bad = old.copy(privatePath = "/p/a\tb.mp3")
         assertEquals(

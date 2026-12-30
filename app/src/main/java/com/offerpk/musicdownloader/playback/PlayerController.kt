@@ -408,6 +408,23 @@ class PlayerController(
     private val context: Context,
     private val repository: SongRepository,
 ) {
+    /**
+     * AI entry keys (v4.50 Core 9), loaded once per
+     * queue build / insert so every MediaItem built
+     * here carries the shared AiTagPolicy mark into
+     * the notification, widget and Android Auto. A
+     * failed read tags nothing extra; the durable
+     * column still speaks in the mapper.
+     */
+    private fun aiTaggedKeys(): Set<Pair<String, String>> =
+        runCatching {
+            com.offerpk.musicdownloader.ai.AiTagPolicy
+                .taggedKeys(
+                    com.offerpk.musicdownloader.ai
+                        .AiSongsStore(context).load().entries,
+                )
+        }.getOrDefault(emptySet())
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var controller: MediaController? = null
 
@@ -890,7 +907,14 @@ class PlayerController(
         desiredSpeedPending = false
         c.playWhenReady = autoPlay
         c.setMediaItems(
-            playable.map { it.toMediaItem(queueSource) },
+            aiTaggedKeys().let { aiKeys ->
+                playable.map {
+                    it.toMediaItem(
+                        queueSource,
+                        aiTaggedKeys = aiKeys,
+                    )
+                }
+            },
             newStartIndex,
             newStartPositionMs,
         )
@@ -1162,7 +1186,10 @@ class PlayerController(
             return false
         }
         val at = (_currentIndex.value + 1).coerceAtMost(_queue.value.size)
-        c.addMediaItem(at, song.toMediaItem())
+        c.addMediaItem(
+            at,
+            song.toMediaItem(aiTaggedKeys = aiTaggedKeys()),
+        )
         _queue.value = _queue.value.toMutableList().apply { add(at, song) }
         return true
     }
@@ -1203,7 +1230,9 @@ class PlayerController(
         ) {
             return false
         }
-        c.addMediaItem(song.toMediaItem())
+        c.addMediaItem(
+            song.toMediaItem(aiTaggedKeys = aiTaggedKeys()),
+        )
         _queue.value = _queue.value + song
         return true
     }
@@ -1364,7 +1393,10 @@ class PlayerController(
         ) {
             return false
         }
-        c.addMediaItem(snapshot.removedIndex, song.toMediaItem())
+        c.addMediaItem(
+            snapshot.removedIndex,
+            song.toMediaItem(aiTaggedKeys = aiTaggedKeys()),
+        )
         _queue.value = _queue.value.toMutableList()
             .apply { add(snapshot.removedIndex, song) }
         return true

@@ -668,9 +668,21 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             if (state.category != WidgetCategory.PODCAST ||
                 field == null
             ) {
-                return localized.getString(
+                val base = localized.getString(
                     categoryLabelRes(state.category),
                 )
+                // AI mark (v4.50 Core 9): pill and
+                // TalkBack summary both read this
+                // label, so "Naat • AI" is seen and
+                // heard; non-AI reads exactly as before.
+                return if (state.isAiDownload) {
+                    localized.getString(
+                        R.string.v450c_ai_section_label,
+                        base,
+                    )
+                } else {
+                    base
+                }
             }
             val fieldLabel = localized.getString(
                 when (field) {

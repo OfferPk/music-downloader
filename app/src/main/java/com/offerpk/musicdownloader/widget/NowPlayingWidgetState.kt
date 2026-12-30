@@ -110,6 +110,13 @@ data class NowPlayingWidgetState(
      * one second reads Play, never Resume.
      */
     val isResume: Boolean = false,
+    /**
+     * AI-download mark (v4.50 Core 9): true only on
+     * a proven AI library download. The pill and the
+     * TalkBack summary read "Naat • AI"; a non-AI
+     * track, and every stream, stays unmarked.
+     */
+    val isAiDownload: Boolean = false,
 )
 
 object NowPlayingWidgetPolicy {
@@ -153,6 +160,13 @@ object NowPlayingWidgetPolicy {
         podcastCategoryExtra: String? = null,
         /** Resume boolean from the service (v4.49). */
         isResume: Boolean = false,
+        /**
+         * Raw AI stamp (v4.50 Core 9), read from
+         * EXTRA_AI_DOWNLOAD by the service. Kept
+         * only on a library face — a stream carrying
+         * it reads unmarked, never AI.
+         */
+        aiDownloadExtra: Boolean = false,
     ): NowPlayingWidgetState? {
         val id = mediaId?.trim().orEmpty()
         if (id.isEmpty() || queueSize <= 0 || playerIdle) return null
@@ -173,7 +187,29 @@ object NowPlayingWidgetPolicy {
                 category, podcastCategoryExtra,
             ),
             isResume = isResume && !isPlaying,
+            isAiDownload = aiDownloadFor(
+                category, aiDownloadExtra,
+            ),
         )
+    }
+
+    /**
+     * AI-mark guard (v4.50 Core 9): the stamp is
+     * kept only on a library face (a known section
+     * or the honest unknown), never on a podcast /
+     * radio / preview stream. Unknown stays unknown
+     * with its AI mark — never dressed as Songs.
+     */
+    fun aiDownloadFor(
+        category: WidgetCategory,
+        aiDownloadExtra: Boolean,
+    ): Boolean = aiDownloadExtra && when (category) {
+        WidgetCategory.SONGS, WidgetCategory.NAAT,
+        WidgetCategory.QAWWALI, WidgetCategory.UNKNOWN,
+        -> true
+        WidgetCategory.PODCAST, WidgetCategory.RADIO,
+        WidgetCategory.PREVIEW,
+        -> false
     }
 
     /**

@@ -78,12 +78,18 @@ class DownloadScheduleWorker(
  * Three independent one-time wakes share the worker:
  * - scheduler window (only while the scheduler is on),
  * - UNMETERED Wi-Fi wake for a WIFI-stamp held/waiting
- *   song/Facebook/TikTok job or a gate-parked updater
- *   transfer, scheduler on or off — process death used
- *   to strand both until the app was opened by hand,
+ *   song/Facebook/TikTok job or a Wi-Fi/both/legacy
+ *   gate-parked updater transfer, scheduler on or
+ *   off — process death used to strand both until
+ *   the app was opened by hand. A proven budget-only
+ *   updater park never arms it (v4.50): on validated
+ *   Wi-Fi its 60-second backstop looped into a
+ *   still-PAUSE budget,
  * - budget-boundary wake (next releasing midnight /
  *   month-start + 5s) for a BUDGET-stamp held/waiting
- *   or podcast job, scheduler on or off.
+ *   or podcast job, or a budget/both/legacy
+ *   gate-parked updater transfer (v4.50), scheduler
+ *   on or off.
  * A live Download Now Anyway grant exempts its job from
  * every wake. The wake only pokes: each engine re-checks
  * every gate, so captive Wi-Fi or a still-full budget
@@ -112,12 +118,39 @@ object DownloadScheduleWork {
         ) + DownloadQueueUx.decodePending(
             settings.heldDownloads,
         )
+        // One budget evaluation for both gate wakes
+        // (v4.50): the Wi-Fi wake needs to know whether
+        // a budget park still pauses, the boundary
+        // wake which budgets are full.
+        val budgetStatus = budgetStatus(context, settings)
         syncScheduleWake(context, settings, workManager)
         syncWifiWake(
             context, settings, workManager, savedJobs, nowMs,
+            budgetPausedNow = budgetStatus.decision ==
+                BudgetDecision.PAUSE,
         )
         syncBudgetWake(
-            context, settings, workManager, savedJobs, nowMs,
+            settings, workManager, savedJobs, nowMs,
+            budgetStatus,
+        )
+    }
+
+    /** Live budget standing, exactly as the engines see it. */
+    private fun budgetStatus(
+        context: Context,
+        settings: SettingsStore,
+    ): BudgetStatus {
+        val usage = settings.dataUsageLedger()
+        return DownloadDataSaver.evaluateBudget(
+            metered = isMetered(context),
+            wifiUnlimited = settings.wifiUnlimitedDataSaver,
+            dailyUsedBytes = usage.dayBytes,
+            monthlyUsedBytes = usage.monthBytes,
+            dailyBudgetMb = settings.mobileDailyBudgetMb,
+            monthlyBudgetMb = settings.mobileMonthlyBudgetMb,
+            action = DownloadDataSaver.parseBudgetAction(
+                settings.budgetAction,
+            ),
         )
     }
 
@@ -180,11 +213,15 @@ object DownloadScheduleWork {
     /**
      * Wi-Fi wake (v4.45 Core 1): UNMETERED one-time work
      * while a WIFI-stamp job waits or the updater is
-     * gate-parked — also when the Wi-Fi gate blocks a
-     * held job saved under another stamp. No arm after
-     * an updater Later dismiss: the park flag is cleared
-     * there, so [GateWakePolicy.updaterWakeNeeded] is
-     * false. Captive Wi-Fi re-arms bounded, no loop.
+     * gate-parked for Wi-Fi (v4.50: a proven budget-only
+     * park does not arm it — its release is the budget
+     * boundary, and the 60-second validated backstop
+     * must not loop into a still-PAUSE budget) — also
+     * when the Wi-Fi gate blocks a held job saved under
+     * another stamp. No arm after an updater Later
+     * dismiss or Cancel: the park flag and reason are
+     * cleared there, so the updater term is false.
+     * Captive Wi-Fi re-arms bounded, no loop.
      */
     private fun syncWifiWake(
         context: Context,
@@ -192,6 +229,7 @@ object DownloadScheduleWork {
         workManager: WorkManager,
         savedJobs: List<DownloadQueueUx.PendingJob>,
         nowMs: Long,
+        budgetPausedNow: Boolean,
     ) {
         val wifiBlockedNow = settings.wifiOnlyDownloads &&
             isMetered(context)
@@ -200,11 +238,14 @@ object DownloadScheduleWork {
         ) || (wifiBlockedNow &&
             GateWakePolicy.anyUngrantedHeldJob(
                 savedJobs, nowMs,
-            )) || GateWakePolicy.updaterWakeNeeded(
+            )) || GateWakePolicy.updaterWifiWakeNeeded(
             gateParked = settings.updateGateParked,
             hasPendingRecord =
                 settings.updateDownloadId != -1L &&
                     settings.updateDownloadId != 0L,
+            reason = settings.updateGateParkReason,
+            wifiBlockedNow = wifiBlockedNow,
+            budgetPausedNow = budgetPausedNow,
         )
         if (!needed) {
             workManager.cancelUniqueWork(WIFI_WORK)
@@ -248,27 +289,20 @@ object DownloadScheduleWork {
      * monthly budget is full). Still PAUSE at the wake
      * re-arms for the next correct boundary from the
      * then-current full flags — never a daily loop
-     * against a monthly pause.
+     * against a monthly pause. v4.50: a budget/both/
+     * legacy gate-parked updater transfer arms it too
+     * (it used to arm only the Wi-Fi wake, so a
+     * budget-parked update waited for a manual open);
+     * Later/Cancel clear the park + reason and disarm
+     * both wakes.
      */
     private fun syncBudgetWake(
-        context: Context,
         settings: SettingsStore,
         workManager: WorkManager,
         savedJobs: List<DownloadQueueUx.PendingJob>,
         nowMs: Long,
+        status: BudgetStatus,
     ) {
-        val usage = settings.dataUsageLedger()
-        val status = DownloadDataSaver.evaluateBudget(
-            metered = isMetered(context),
-            wifiUnlimited = settings.wifiUnlimitedDataSaver,
-            dailyUsedBytes = usage.dayBytes,
-            monthlyUsedBytes = usage.monthBytes,
-            dailyBudgetMb = settings.mobileDailyBudgetMb,
-            monthlyBudgetMb = settings.mobileMonthlyBudgetMb,
-            action = DownloadDataSaver.parseBudgetAction(
-                settings.budgetAction,
-            ),
-        )
         val (dailyFull, monthlyFull) =
             GateWakePolicy.fullBudgets(status)
         val needed = (dailyFull || monthlyFull) &&
@@ -278,6 +312,13 @@ object DownloadScheduleWork {
                 .hasBudgetWaitingEpisode() ||
                 GateWakePolicy.anyUngrantedHeldJob(
                     savedJobs, nowMs,
+                ) || GateWakePolicy
+                .updaterBudgetWakeNeeded(
+                    gateParked = settings.updateGateParked,
+                    hasPendingRecord =
+                        settings.updateDownloadId != -1L &&
+                            settings.updateDownloadId != 0L,
+                    reason = settings.updateGateParkReason,
                 ))
         val delayMs = if (needed) {
             GateWakePolicy.budgetBoundaryDelayMs(

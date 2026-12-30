@@ -390,10 +390,10 @@ fun NowPlayingScreen(
         (Boolean) -> Unit,
     ) -> Unit = { _, _, _, _, _, result -> result(false) },
     onDeleteBookmark: (TrackBookmark) -> Unit = {},
-    onJumpToBookmark: (TrackBookmark) -> Unit = {},
-    onLoopBookmark: (TrackBookmark) -> Unit = {},
-    onPreviousChapter: () -> Unit = {},
-    onNextChapter: () -> Unit = {},
+    onJumpToBookmark: (TrackBookmark) -> Boolean = { false },
+    onLoopBookmark: (TrackBookmark) -> Boolean = { false },
+    onPreviousChapter: () -> Boolean = { false },
+    onNextChapter: () -> Boolean = { false },
     onSetLoopPointA: () -> Unit = {},
     onSetLoopPointB: () -> Boolean = { false },
     onClearLoop: () -> Unit = {},
@@ -1255,35 +1255,43 @@ fun NowPlayingScreen(
                 modifier = Modifier.weight(1f),
                 // v4.26: TalkBack hears what the sleep
                 // toggle is set to, not only on/off.
-                stateLabel = when {
-                    // v4.40: finish-track truth in the
-                    // state label, not only the chip.
-                    sleepRemainingMs != null &&
-                        sleepFinishTrack ->
+                // Sleep label truth (v4.50 Enh2):
+                // end-of-track names itself even
+                // while the watcher publishes the
+                // track's remaining time; duration
+                // and combined keep their countdown.
+                stateLabel = when (
+                    SleepLabelPolicy.kind(
+                        endOfTrack = sleepEndOfTrack,
+                        remainingMs = sleepRemainingMs,
+                        finishTrack = sleepFinishTrack,
+                        timerMinutes = sleepTimerMinutes,
+                    )
+                ) {
+                    SleepLabelPolicy.Kind.END_OF_TRACK ->
+                        stringResource(
+                            R.string
+                                .v450c_sleep_end_of_track_label,
+                        )
+                    SleepLabelPolicy.Kind.COMBINED ->
                         stringResource(
                             R.string.sleep_combined_label,
                             formatDurationMillis(
-                                sleepRemainingMs,
+                                sleepRemainingMs
+                                    ?: (sleepTimerMinutes
+                                        ?: 0) * 60_000L,
                             ),
                         )
-                    sleepRemainingMs != null ->
+                    SleepLabelPolicy.Kind.DURATION ->
                         stringResource(
                             R.string.sleep_in,
                             formatDurationMillis(
-                                sleepRemainingMs,
+                                sleepRemainingMs
+                                    ?: (sleepTimerMinutes
+                                        ?: 0) * 60_000L,
                             ),
                         )
-                    sleepEndOfTrack -> stringResource(
-                        R.string.sleep_end_of_track,
-                    )
-                    sleepTimerMinutes != null ->
-                        stringResource(
-                            R.string.sleep_in,
-                            formatDurationMillis(
-                                sleepTimerMinutes * 60_000L,
-                            ),
-                        )
-                    else -> null
+                    SleepLabelPolicy.Kind.NONE -> null
                 },
             ) {
                 Icon(
@@ -1617,17 +1625,34 @@ fun NowPlayingScreen(
             )
         }
 
-        if (sleepRemainingMs != null) {
+        val sleepLineKind = SleepLabelPolicy.kind(
+            endOfTrack = sleepEndOfTrack,
+            remainingMs = sleepRemainingMs,
+            finishTrack = sleepFinishTrack,
+        )
+        if (sleepLineKind != SleepLabelPolicy.Kind.NONE) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = stringResource(
-                    if (sleepFinishTrack) {
-                        R.string.sleep_combined_label
-                    } else {
-                        R.string.sleep_in
-                    },
-                    formatDurationMillis(sleepRemainingMs),
-                ),
+                text = when (sleepLineKind) {
+                    SleepLabelPolicy.Kind.END_OF_TRACK ->
+                        stringResource(
+                            R.string
+                                .v450c_sleep_end_of_track_label,
+                        )
+                    SleepLabelPolicy.Kind.COMBINED ->
+                        stringResource(
+                            R.string.sleep_combined_label,
+                            formatDurationMillis(
+                                sleepRemainingMs ?: 0L,
+                            ),
+                        )
+                    else -> stringResource(
+                        R.string.sleep_in,
+                        formatDurationMillis(
+                            sleepRemainingMs ?: 0L,
+                        ),
+                    )
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -2618,6 +2643,18 @@ fun NowPlayingScreen(
                                     .isAiDownload(
                                         nextSong, aiTaggedKeys,
                                     ),
+                                // Mixed queue identity
+                                // (v4.50 Core 10): an
+                                // intentional mixed
+                                // playlist names each
+                                // row's section.
+                                showSectionPill =
+                                    MixedSectionLabelPolicy
+                                        .showSectionPill(
+                                            queue.map {
+                                                it.category
+                                            },
+                                        ),
                                 onGoToArtist = onGoToArtist,
                                 // Queue search highlight
                                 // (v4.36): matched letters

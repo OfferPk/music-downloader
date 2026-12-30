@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -177,6 +179,14 @@ fun CarModeScreen(
      * face and the current track row alike.
      */
     positionMs: Long = 0L,
+    /**
+     * AI tag keys (v4.50 Core 9): the same
+     * AiTagPolicy answer the Library shows, so a
+     * Car row and the now-playing card mark an AI
+     * download too. Empty keeps the durable song
+     * column as the only signal, as before.
+     */
+    aiTaggedKeys: Set<Pair<String, String>> = emptySet(),
     /** One-tap Auto-DJ for the shown section (v3.60). */
     onAutoDj: (List<Song>) -> Unit = {},
     /** Voice control (v2.86): result, ducking start and end. */
@@ -312,6 +322,10 @@ fun CarModeScreen(
             shuffleEnabled = shuffleEnabled,
             streamFace = streamFace,
             positionMs = positionMs,
+            isAiDownload = currentSong?.let { song ->
+                com.offerpk.musicdownloader.ai.AiTagPolicy
+                    .isAiDownload(song, aiTaggedKeys)
+            } ?: false,
         )
     }
 
@@ -821,6 +835,16 @@ fun CarModeScreen(
             } else {
                 ""
             }
+            // AI mark (v4.50 Core 9): pill on the row
+            // and the same words in the merged TalkBack
+            // label; non-AI rows read exactly as before.
+            val songIsAi = com.offerpk.musicdownloader.ai
+                .AiTagPolicy.isAiDownload(song, aiTaggedKeys)
+            val aiSuffix = if (songIsAi) {
+                ", " + stringResource(R.string.ai_download_tag)
+            } else {
+                ""
+            }
             Surface(
                 color = if (isCurrent) {
                     MaterialTheme.colorScheme.primaryContainer
@@ -841,7 +865,7 @@ fun CarModeScreen(
                     .semantics(mergeDescendants = true) {
                         contentDescription =
                             carTalkBack(trackLabel) +
-                                favouriteSuffix
+                                favouriteSuffix + aiSuffix
                         this.selected = isCurrent
                     }
                     .clickable(role = Role.Button) {
@@ -883,12 +907,47 @@ fun CarModeScreen(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = displayArtist(song.uploader, stringResource(R.string.library_unknown_artist)),
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment =
+                                Alignment.CenterVertically,
+                            horizontalArrangement =
+                                Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (songIsAi) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.ai_badge,
+                                    ),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme
+                                        .colorScheme
+                                        .onSecondaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .background(
+                                            color = MaterialTheme
+                                                .colorScheme
+                                                .secondaryContainer,
+                                            shape =
+                                                RoundedCornerShape(50),
+                                        )
+                                        .padding(
+                                            horizontal = 7.dp,
+                                            vertical = 1.dp,
+                                        ),
+                                )
+                            }
+                            Text(
+                                text = displayArtist(song.uploader, stringResource(R.string.library_unknown_artist)),
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(
+                                    1f, fill = false,
+                                ),
+                            )
+                        }
                         if (isCurrent) {
                             Text(
                                 text = stringResource(
@@ -981,6 +1040,8 @@ private fun CarNowPlayingCard(
     shuffleEnabled: Boolean = false,
     streamFace: CarStreamFace? = null,
     positionMs: Long = 0L,
+    /** AI mark for the playing track (v4.50 Core 9). */
+    isAiDownload: Boolean = false,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -1009,7 +1070,16 @@ private fun CarNowPlayingCard(
                         )?.let { sectionStringRes(it) }
                             ?: R.string
                                 .song_info_category_unknown,
-                    ) + " · " + displayArtist(
+                    ) + if (isAiDownload) {
+                        // AI mark on the card too
+                        // (v4.50 Core 9): "Naat · AI ·
+                        // Artist"; non-AI unchanged.
+                        " · " + stringResource(
+                            R.string.ai_badge,
+                        )
+                    } else {
+                        ""
+                    } + " · " + displayArtist(
                         currentSong.uploader, stringResource(R.string.library_unknown_artist),
                     ),
                     style = MaterialTheme.typography.bodyLarge,

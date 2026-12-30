@@ -116,8 +116,10 @@ class PodcastAiV363Test {
             GeminiKeyStatus.OK,
             GeminiPodcastClient.statusForHttpCode(200),
         )
+        // v4.50 Enh 3: a bare 400 is not proof of
+        // an invalid key; only API_KEY_INVALID is.
         assertEquals(
-            GeminiKeyStatus.INVALID,
+            GeminiKeyStatus.UNKNOWN,
             GeminiPodcastClient.statusForHttpCode(400),
         )
         assertEquals(

@@ -526,8 +526,12 @@ class TikTokAudioEngine(
             if (job?.isActive == true &&
                 activeDownloadStartedAtMs > 0L
             ) {
+                // v4.50 Core 3: exact registered output
+                // identity only, never time-window alone.
                 DownloadQueue.cleanPartFilesSince(
                     songDirs(), activeDownloadStartedAtMs,
+                    activeTaskRef?.outputIdentitySnapshot()
+                        ?: emptySet(),
                 )
             }
             activeDownloadStartedAtMs = 0L
@@ -1614,6 +1618,18 @@ class TikTokAudioEngine(
             .addOption("--convert-thumbnails", "jpg")
             // Deterministic name: <title>-<videoId>.mp3 — the list shows the title.
             .addOption("-o", File(targetDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
+        // v4.50 Core 2+3: seed usage from this job's
+        // kept .part (fresh first tick counts whole,
+        // resumed only beyond kept) and register the
+        // exact output identity for the cancel sweep.
+        downloadEngine.seedUsageTracker(
+            OWNER,
+            songDirs(),
+            info.id?.takeIf { it.isNotBlank() }?.let {
+                DownloadIntegrity.OutputIdentity.suffixId(it)
+            },
+            activeTaskRef,
+        )
         request.withNetworkTimeouts(NetworkTimeouts.Kind.DOWNLOAD)
         val attemptLease = AttemptLease(
             request, ExtractorUsers.beginProcess(),
@@ -2050,6 +2066,10 @@ message = context.getString(
                     categoryFolder = category?.folder,
                     engine = OWNER,
                     atMs = System.currentTimeMillis(),
+                    // v4.50 Enh 4: retry under the same
+                    // titled name/title as this publish.
+                    displayName = file.name,
+                    title = title,
                 ),
             )
             SaveFolderPolicy.recordSaveEvent(

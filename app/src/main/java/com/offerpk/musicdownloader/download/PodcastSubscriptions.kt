@@ -558,6 +558,9 @@ object PodcastSubscriptionPlanner {
         if (room == 0) return emptyList()
         val held = episodes.withIndex().filter { (_, episode) ->
             episode.capHeld &&
+                // v4.50 Core 5: a user-deleted episode
+                // never promotes back by itself.
+                !episode.userDeleted &&
                 episode.status ==
                 PodcastDownloadStatus.NOT_DOWNLOADED &&
                 episode.sourceSubscriptionUrl.isNotBlank()
@@ -652,6 +655,11 @@ object PodcastSubscriptionPlanner {
                 episode.sourceSubscriptionUrl in followed &&
                     episode.sourceSubscriptionUrl !in showsBusy &&
                     !episode.played &&
+                    // v4.50 Core 5: the oldest unplayed
+                    // episode the user deleted is
+                    // skipped, never prefetched back;
+                    // the next oldest may go instead.
+                    !episode.userDeleted &&
                     !episode.capHeld &&
                     episode.status ==
                     PodcastDownloadStatus.NOT_DOWNLOADED

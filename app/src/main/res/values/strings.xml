@@ -2499,6 +2499,7 @@
     <string name="playlist_summary_held_refused">", %1$d could not be saved (saved list full)"</string>
     <string name="downloads_corrupt_notice">%1$d saved download line(s) were damaged and could not be read, so they were removed from the saved list. Your other saved downloads are safe.</string>
     <string name="downloads_held_refused_notice">%1$d link(s) could not be saved because the saved list is full (%2$d links). Nothing already saved was removed — cancel some saved links below, then add those links again.</string>
+    <string name="downloads_pending_publish_overflow_notice">%1$d more downloaded file(s) are still waiting to be copied to the public folder. Nothing was removed — your files are safe in the app, and copying is retried every time the app starts.</string>
     <string name="downloads_cancel_all_held">Cancel all saved links (%1$d)</string>
     <string name="downloads_cancel_all_held_title">Cancel all saved links?</string>
     <string name="downloads_cancel_all_held_body">%1$d saved link(s) waiting behind another job will be removed. The download running now, queued downloads and waiting downloads keep going, and no files are deleted.</string>
@@ -2650,4 +2651,29 @@
     <string name="v449c_widget_tap_podcast">Tap to open Podcasts.</string>
     <string name="v449c_widget_tap_radio">Tap to open Live Radio.</string>
     <string name="v449c_widget_tap_preview">Tap to open the preview.</string>
+    <string name="v450b_ai_key_permission_denied">Gemini refused permission for this key — please check the key restrictions in your Google account. The key itself was not called invalid.</string>
+    <string name="v450b_ai_key_unknown">Gemini refused the test for another reason — your key was not called invalid. Please try again later.</string>
+    <string name="v450b_classify_failed_permission_denied">Gemini refused permission for your key, so categories could not be checked. Please check the key restrictions in your Google account. Local categories stay as they are.</string>
+    <string name="v450c_voice_open_podcast">Podcasts opened. Nothing was played or changed.</string>
+    <string name="v450c_voice_open_radio">Live Radio opened. Nothing was played or changed.</string>
+    <string name="v450c_voice_shuffle_on">Shuffle is on.</string>
+    <string name="v450c_voice_shuffle_off">Shuffle is off.</string>
+    <string name="v450c_voice_repeat_off">Repeat is off.</string>
+    <string name="v450c_voice_repeat_all">Repeat all is on.</string>
+    <string name="v450c_voice_repeat_one">Repeat this track is on.</string>
+    <string name="v450c_voice_repeat_stream_refused">Repeat stays off for podcasts, radio and previews.</string>
+    <string name="v450c_voice_sleep_minutes">Sleep timer set for %1$s minutes.</string>
+    <string name="v450c_voice_sleep_end_of_track">Playback will pause when this track ends.</string>
+    <string name="v450c_voice_sleep_off">Sleep timer is off.</string>
+    <string name="v450c_voice_unsupported">That was understood, but voice control cannot do it safely. Nothing was played or changed. Please use the buttons on screen.</string>
+    <string name="v450c_ai_section_label">%1$s • AI</string>
+    <string name="v450c_playlist_play_shuffle_on">Play library, shuffle on</string>
+    <string name="v450c_playlist_play_shuffle_off">Play library, shuffle off</string>
+    <string name="v450c_playlist_play_shuffle_on_filtered">Play library, shuffle on, %1$d of %2$d shown</string>
+    <string name="v450c_playlist_play_shuffle_off_filtered">Play library, shuffle off, %1$d of %2$d shown</string>
+    <string name="v450c_sleep_end_of_track_label">Sleep at end of track</string>
+    <string name="v450c_bookmarks_no_chapters_reason">No chapters yet. Please add a chapter first, then these buttons will work.</string>
+    <string name="v450c_bookmarks_jump_failed">That bookmark could not be opened. Nothing was changed.</string>
+    <string name="v450c_bookmarks_loop_failed">That loop could not start. Please set A and B yourself, or check the track length.</string>
+    <string name="v450c_bookmarks_chapter_failed">No chapter was found there. Nothing was changed.</string>
 </resources>

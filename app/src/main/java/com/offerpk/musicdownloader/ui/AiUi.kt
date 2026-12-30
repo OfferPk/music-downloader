@@ -91,6 +91,33 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
+ * Tombstone-write cancel (v4.50 Core 4): after a
+ * tombstone lands without a videoId of its own
+ * (Index delete, orphan backfill), cancel the
+ * exact queued/held/waiting/running AI jobs the
+ * fresh tombstones now block in [category]. A
+ * manual copy stays untouched; an unreadable
+ * record cancels nothing here (the publish gate
+ * still fails closed for AI jobs).
+ */
+internal fun cancelAiJobsBlockedByTombstones(
+    context: android.content.Context,
+    category: ContentCategory,
+) {
+    val entries = AiSongsStore(context)
+        .loadChecked()?.entries ?: return
+    val tombstones = AiGeminiIdeasStore(context)
+        .loadChecked()?.tombstones ?: return
+    val engine = (context.applicationContext
+        as? MusicApp)?.downloadEngine ?: return
+    AiSongsPolicy.originsBlockedByTombstones(
+        entries, tombstones, category,
+    ).forEach { origin ->
+        engine.cancelAiQueued(origin)
+    }
+}
+
+/**
  * Pure status -> reason mapping (v3.91): exact
  * matches before prefixes, so waiting_next_batch is
  * reachable, and an unknown status says so honestly
@@ -507,15 +534,24 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                                     R.string.ai_key_ok
                                 GeminiKeyStatus.INVALID ->
                                     R.string.ai_key_invalid
+                                // Permission refused
+                                // (v4.50 Enh 3): its own
+                                // truth, not invalid key.
+                                GeminiKeyStatus
+                                    .PERMISSION_DENIED ->
+                                    R.string
+                                        .v450b_ai_key_permission_denied
                                 GeminiKeyStatus.RATE_LIMITED ->
                                     R.string.ai_key_rate
                                 // Backoff (v4.37): Test made
                                 // no network call; say so.
                                 GeminiKeyStatus.BACKOFF ->
                                     R.string.ai_key_backoff
-                                GeminiKeyStatus.NETWORK,
-                                GeminiKeyStatus.UNKNOWN,
-                                -> R.string.ai_key_network
+                                GeminiKeyStatus.NETWORK ->
+                                    R.string.ai_key_network
+                                GeminiKeyStatus.UNKNOWN ->
+                                    R.string
+                                        .v450b_ai_key_unknown
                             }
                             statusRes = res
                             keyPopup =
@@ -2310,6 +2346,14 @@ fun AiDownloadsSection(
                                 }
                             tombstoneBusy = false
                             if (result.ok && added > 0) {
+                                // v4.50 Core 4: backfilled
+                                // tombstones cancel the
+                                // exact AI jobs they now
+                                // block, like any other
+                                // tombstone write.
+                                cancelAiJobsBlockedByTombstones(
+                                    context, section,
+                                )
                                 tombstoneStatusRes = R.string
                                     .ai_orphan_backfill_done
                                 refresh++
@@ -3156,22 +3200,31 @@ fun AiDownloadsSection(
                                         gateStatusRes = R.string
                                             .ai_remove_save_failed
                                     } else {
-                                        // Removed (v4.43):
+                                        // Removed (v4.43;
+                                        // running too since
+                                        // v4.50 Core 4):
                                         // cancel exactly the
-                                        // queued/waiting/held
-                                        // job this entry
-                                        // queued; a manual
-                                        // copy stays.
-                                        (context
-                                            .applicationContext
-                                            as? MusicApp)
-                                            ?.downloadEngine
-                                            ?.cancelAiQueued(
-                                                AiJobOrigin.of(
-                                                    entry.videoId,
-                                                    section,
-                                                ),
+                                        // queued/waiting/held/
+                                        // running job this
+                                        // entry queued; a
+                                        // manual copy stays.
+                                        // A null origin must
+                                        // never read as the
+                                        // AI-off bulk cancel.
+                                        val origin =
+                                            AiJobOrigin.of(
+                                                entry.videoId,
+                                                section,
                                             )
+                                        if (origin != null) {
+                                            (context
+                                                .applicationContext
+                                                as? MusicApp)
+                                                ?.downloadEngine
+                                                ?.cancelAiQueued(
+                                                    origin,
+                                                )
+                                        }
                                     }
                                     refresh++
                                 },
@@ -3798,6 +3851,13 @@ fun AiDownloadsSection(
                                 if (AiIndexStore(context)
                                         .delete(item).ok
                                 ) {
+                                    // v4.50 Core 4: the
+                                    // tombstone write
+                                    // cancels its exact
+                                    // AI jobs too.
+                                    cancelAiJobsBlockedByTombstones(
+                                        context, item.category,
+                                    )
                                     indexDeleted =
                                         AiIndexStore(context)
                                             .deletedKeys()

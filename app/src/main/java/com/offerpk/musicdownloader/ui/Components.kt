@@ -233,6 +233,16 @@ fun SongRow(
      */
     onMoveToNext: (() -> Unit)? = null,
     moveToNextEnabled: Boolean = true,
+    /**
+     * Mixed-list identity (v4.50 Core 10): true only
+     * when the shown list really mixes sections
+     * (MixedSectionLabelPolicy). The row then wears
+     * its section pill — unknown named unknown,
+     * never Songs — and speaks the section in the
+     * merged TalkBack label. Default false keeps
+     * one-section rows exactly as before.
+     */
+    showSectionPill: Boolean = false,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -292,6 +302,14 @@ fun SongRow(
     val mergedMainLabel = RowMergedLabel.join(
         listOf(
             RowMergedLabel.userText(song.title),
+            if (showSectionPill) {
+                stringResource(
+                    ContentCategory
+                        .labelResOrUnknown(song.category),
+                )
+            } else {
+                null
+            },
             RowMergedLabel.userText(shownUploader),
             song.durationSec.takeIf { it > 0 }
                 ?.let { formatDuration(it) },
@@ -474,14 +492,29 @@ fun SongRow(
                     modifier = Modifier.weight(1f, fill = false),
                 )
             }
-            Text(
-                // v4.12: unknown duration is not "0:00".
-                text = metaText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (showSectionPill) {
+                    // Section pill (v4.50 Core 10) on
+                    // the meta line, so at 360dp the
+                    // artist line keeps its room; the
+                    // section is also spoken in the
+                    // merged label above.
+                    CategoryPill(song.category)
+                }
+                Text(
+                    // v4.12: unknown duration is not "0:00".
+                    text = metaText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
         }
         } // main stop ends; buttons below stay separate
         if (!selectionMode) IconButton(onClick = onToggleFavourite, modifier = Modifier.size(48.dp)) {
@@ -1535,18 +1568,35 @@ fun MiniPlayer(
         } else {
             null
         }
-        val miniSleepLabel = when {
-            sleepRemainingMs != null -> stringResource(
-                if (sleepFinishTrack) {
-                    R.string.sleep_combined_label
-                } else {
-                    R.string.sleep_in
-                },
-                formatDurationMillis(sleepRemainingMs),
-            )
-            sleepEndOfTrack ->
-                stringResource(R.string.sleep_end_of_track)
-            else -> null
+        // Sleep label truth (v4.50 Enh2): the
+        // end-of-track watcher publishes remaining
+        // time for the fade, but its label names the
+        // mode, never a countdown.
+        val miniSleepKind = SleepLabelPolicy.kind(
+            endOfTrack = sleepEndOfTrack,
+            remainingMs = sleepRemainingMs,
+            finishTrack = sleepFinishTrack,
+        )
+        val miniSleepLabel = when (miniSleepKind) {
+            SleepLabelPolicy.Kind.END_OF_TRACK ->
+                stringResource(
+                    R.string.v450c_sleep_end_of_track_label,
+                )
+            SleepLabelPolicy.Kind.COMBINED ->
+                stringResource(
+                    R.string.sleep_combined_label,
+                    formatDurationMillis(
+                        sleepRemainingMs ?: 0L,
+                    ),
+                )
+            SleepLabelPolicy.Kind.DURATION ->
+                stringResource(
+                    R.string.sleep_in,
+                    formatDurationMillis(
+                        sleepRemainingMs ?: 0L,
+                    ),
+                )
+            SleepLabelPolicy.Kind.NONE -> null
         }
         val miniMergedLabel = listOfNotNull(
             openLabel,
@@ -1763,21 +1813,30 @@ fun MiniPlayer(
                                 .onSecondaryContainer,
                         )
                         Text(
-                            text = if (sleepRemainingMs != null) {
-                                SleepTimerPolicy.formatMmSs(
-                                    sleepRemainingMs,
-                                ) + if (sleepFinishTrack) {
-                                    " · " + stringResource(
+                            text = when (miniSleepKind) {
+                                SleepLabelPolicy.Kind
+                                    .END_OF_TRACK ->
+                                    stringResource(
                                         R.string
-                                            .sleep_finish_track_short,
+                                            .v450c_sleep_end_of_track_label,
                                     )
-                                } else {
-                                    ""
-                                }
-                            } else {
-                                stringResource(
-                                    R.string.sleep_end_of_track,
-                                )
+                                SleepLabelPolicy.Kind
+                                    .COMBINED ->
+                                    SleepTimerPolicy
+                                        .formatMmSs(
+                                            sleepRemainingMs
+                                                ?: 0L,
+                                        ) + " · " +
+                                        stringResource(
+                                            R.string
+                                                .sleep_finish_track_short,
+                                        )
+                                else ->
+                                    SleepTimerPolicy
+                                        .formatMmSs(
+                                            sleepRemainingMs
+                                                ?: 0L,
+                                        )
                             },
                             style = MaterialTheme.typography
                                 .labelSmall,

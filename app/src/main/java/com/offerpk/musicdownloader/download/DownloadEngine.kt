@@ -1141,6 +1141,17 @@ class DownloadEngine(
     private val usageLastBytes = mutableMapOf<String, Long>()
 
     /**
+     * Owners whose tracker was seeded (v4.50 Core 2)
+     * and whose first progress tick has not arrived
+     * yet. The seed sits in [usageLastBytes]; the
+     * first tick counts only beyond it, and a final
+     * flush with no tick counts the tail beyond a
+     * real kept-partial seed exactly once. Guarded
+     * by the same lock as [usageLastBytes].
+     */
+    private val usageSeedPending = mutableSetOf<String>()
+
+    /**
      * Ledger write batching (v4.39): recordable deltas
      * buffer 256 KB / 2 s before one prefs write,
      * instead of a write per progress tick per engine.
@@ -1163,13 +1174,60 @@ class DownloadEngine(
         if (bytes > 0L) settings.recordDownloadUsage(bytes)
     }
 
-    /** A new job for [owner]: its first progress tick counts fresh. */
-    fun resetUsageTracker(owner: String) {
+    /**
+     * A new job for [owner] (v4.50 Core 2): seed the
+     * tracker with the job's pre-existing kept .part
+     * bytes (0 when fresh), so its first progress tick
+     * counts — fresh in full, resumed only beyond the
+     * kept bytes. Seeding happens once the output
+     * identity is known and before the transfer
+     * starts; generation-guarded progress callbacks
+     * mean no stale tick from a previous job can land
+     * on the seed.
+     */
+    fun resetUsageTracker(owner: String, seedBytes: Long = 0L) {
         // v4.39: the previous job's buffered bytes are
         // flushed before the baseline resets — a reset
         // must never drop measured usage.
         flushUsageAccumulator()
-        synchronized(usageLastBytes) { usageLastBytes.remove(owner) }
+        synchronized(usageLastBytes) {
+            usageLastBytes[owner] = seedBytes.coerceAtLeast(0L)
+            usageSeedPending += owner
+        }
+    }
+
+    /**
+     * Seed [owner]'s tracker from this job's kept
+     * partials in [dirs] (v4.50 Core 2): only files
+     * matching the exact [identity] count, so another
+     * job's kept .part never becomes this job's
+     * baseline. A null identity (output id unknown)
+     * seeds fresh (0). Also registers the identity
+     * on [task] for the cancel sweep (Core 3) — the
+     * two always travel together, before the transfer.
+     */
+    fun seedUsageTracker(
+        owner: String,
+        dirs: List<File>,
+        identity: DownloadIntegrity.OutputIdentity?,
+        task: DownloadQueue.Task? = null,
+    ) {
+        if (identity != null) {
+            task?.registerOutputIdentity(identity)
+        }
+        val kept = dirs
+            .distinctBy { it.absolutePath }
+            .flatMap { dir ->
+                dir.listFiles()?.toList().orEmpty()
+            }
+            .filter { it.isFile }
+            .map { it.name to it.length() }
+        resetUsageTracker(
+            owner,
+            DownloadIntegrity.keptPartialSeedBytes(
+                kept, identity,
+            ),
+        )
     }
 
     /**
@@ -1184,11 +1242,38 @@ class DownloadEngine(
             wifiUnlimited = settings.wifiUnlimitedDataSaver,
         )
         val toWrite = synchronized(usageLastBytes) {
-            val delta = DownloadDataSaver.progressDelta(
-                usageLastBytes[owner], downloadedBytes,
-            )
+            // v4.50 Core 2: the first tick after seeding
+            // counts only beyond the kept .part seed
+            // (fresh seed 0 counts whole); later ticks
+            // keep the cumulative/drop rules. The
+            // baseline never moves backwards on that
+            // first tick, so a tick below the seed
+            // cannot make the next tick recount kept
+            // bytes through the drop rule.
+            val seeded = usageSeedPending.remove(owner)
+            val delta = if (seeded) {
+                DownloadDataSaver.seededFirstTickDelta(
+                    usageLastBytes[owner] ?: 0L,
+                    downloadedBytes,
+                )
+            } else {
+                DownloadDataSaver.progressDelta(
+                    usageLastBytes[owner], downloadedBytes,
+                )
+            }
             if (downloadedBytes > 0L) {
-                usageLastBytes[owner] = downloadedBytes
+                usageLastBytes[owner] = if (seeded) {
+                    maxOf(
+                        usageLastBytes[owner] ?: 0L,
+                        downloadedBytes,
+                    )
+                } else {
+                    downloadedBytes
+                }
+            } else if (seeded) {
+                // A zero tick proves nothing; the seed
+                // stays pending for the first real tick.
+                usageSeedPending += owner
             }
             // v4.39: buffer, don't write per tick. The
             // recordable decision is still made per
@@ -1217,8 +1302,16 @@ class DownloadEngine(
             wifiUnlimited = settings.wifiUnlimitedDataSaver,
         )
         val toWrite = synchronized(usageLastBytes) {
+            // v4.50 Core 2: no tick ever arrived on a
+            // real kept-partial seed — the finished
+            // tail beyond the seed counts once. Fresh
+            // seed 0 with no tick counts nothing (the
+            // file may already have been complete).
+            val seedPending = usageSeedPending.remove(owner)
+            val seed = usageLastBytes[owner] ?: 0L
             val delta = DownloadDataSaver.finalFlushDelta(
                 usageLastBytes[owner], finalBytes,
+                countSeededTail = seedPending && seed > 0L,
             )
             usageLastBytes.remove(owner)
             // Terminal flush (v4.39): the tail delta
@@ -1469,8 +1562,13 @@ class DownloadEngine(
             // must not sweep an earlier song's kept resume
             // .part — zero deletion.
             if (hadActive && activeDownloadStartedAtMs > 0L) {
+                // v4.50 Core 3: exact registered output
+                // identity only — another failed job's
+                // kept .part in the same window survives.
                 DownloadQueue.cleanPartFilesSince(
                     downloadDirs(), activeDownloadStartedAtMs,
+                    activeTaskRef?.outputIdentitySnapshot()
+                        ?: emptySet(),
                 )
             }
             activeDownloadStartedAtMs = 0L
@@ -1947,12 +2045,15 @@ class DownloadEngine(
     }
 
     /**
-     * Cancel exactly the queued/waiting/held job(s)
-     * one AI entry queued (v4.43), or every AI job
-     * when [origin] is null (AI-off). Manual copies
-     * (manualAsk) and the running download are
-     * untouched; nothing is deleted from the library.
-     * Returns how many jobs were cancelled.
+     * Cancel exactly the queued/waiting/held AND
+     * running job(s) one AI entry queued (v4.43;
+     * running since v4.50 Core 4), or every queued
+     * AI job when [origin] is null (AI-off — the
+     * running download stays, as its wording
+     * promises). Manual copies (manualAsk) are
+     * untouched; nothing is deleted from the
+     * library. Returns how many jobs were
+     * cancelled.
      */
     fun cancelAiQueued(origin: AiJobOrigin?): Int {
         var cancelled = if (origin != null) {
@@ -3195,7 +3296,17 @@ class DownloadEngine(
                     extraActive = 1,
                 )
                 applyCookies(request, url)
-                resetUsageTracker(PODCAST_OWNER)
+                // v4.50 Core 2: seed from this episode's
+                // kept .part so the first tick counts
+                // only beyond it (fresh counts whole).
+                seedUsageTracker(
+                    PODCAST_OWNER,
+                    listOf(podcastDir),
+                    DownloadIntegrity.OutputIdentity.prefix(
+                        PodcastEpisodePlanner
+                            .PODCAST_FILE_PREFIX + videoId,
+                    ),
+                )
                 val (exitCode, rawError) = runDownload(
                     request, title, gen,
                     targetState = _podcastDownloadState,
@@ -3727,6 +3838,16 @@ context.getString(R.string.err_link_unreadable),
                     )
                 applyDataSaverSpeedLimit(request)
                 applyCookies(request, url)
+                // v4.50 Core 2+3: seed usage from this
+                // job's kept .part and register its exact
+                // output identity for the cancel sweep.
+                seedUsageTracker(
+                    OWNER,
+                    downloadDirs(),
+                    DownloadIntegrity.OutputIdentity
+                        .prefix(libraryId),
+                    task,
+                )
                 val (exitCode, rawError) = runDownload(request, title, gen, url = url)
                 if (exitCode != 0) {
                     throw DownloadFailure(friendlyErrorMessage(rawError, url), rawError)
@@ -4860,6 +4981,19 @@ context.getString(R.string.err_link_unreadable),
             }
             // Deterministic name: <videoId>.mp3 / <videoId>.jpg — easy to find again.
             .addOption("-o", File(musicDir, "%(id)s.%(ext)s").absolutePath)
+        // v4.50 Core 2+3: seed usage from this song's
+        // kept .part (fresh first tick counts whole,
+        // resumed only beyond kept) and register the
+        // exact output identity on the running task
+        // for the cancel sweep. Playlist entries reach
+        // here one at a time, so each registers as it
+        // begins.
+        seedUsageTracker(
+            OWNER,
+            downloadDirs(),
+            DownloadIntegrity.OutputIdentity.prefix(videoId),
+            activeTaskRef,
+        )
         try {
             applyDataSaverSpeedLimit(request)
         } catch (error: Throwable) {
@@ -5036,6 +5170,46 @@ context.getString(R.string.err_link_unreadable),
         }
     }
 
+    /**
+     * Publish gate (v4.50 Core 4): fresh tombstone +
+     * entry-status recheck for the running job's
+     * exact AI origin, read at publish time — a
+     * Remove/delete during the download blocks the
+     * publish even if its cancel raced the finish.
+     * An unreadable AI record fails closed for an
+     * AI job (a deleted song must never land on a
+     * guess); a manual copy is never gated here.
+     */
+    private fun aiPublishBlockedNow(
+        title: String,
+        artist: String,
+        durationSec: Long,
+    ): Boolean {
+        val task = activeTaskRef ?: return false
+        val origin = task.aiOrigin ?: return false
+        if (task.manualAsk) return false
+        val entries = runCatching {
+            com.offerpk.musicdownloader.ai
+                .AiSongsStore(context).loadChecked()
+                ?.entries
+        }.getOrNull() ?: return true
+        val tombstones = runCatching {
+            com.offerpk.musicdownloader.ai
+                .AiGeminiIdeasStore(context)
+                .loadChecked()?.tombstones
+        }.getOrNull() ?: return true
+        return com.offerpk.musicdownloader.ai
+            .AiSongsPolicy.aiPublishBlocked(
+                origin = origin,
+                manualAsk = task.manualAsk,
+                entries = entries,
+                tombstones = tombstones,
+                title = title,
+                artist = artist,
+                durationSec = durationSec,
+            )
+    }
+
     /** Adds the downloaded file to the library; returns the song title. */
     private suspend fun finishDownload(
         videoId: String,
@@ -5112,6 +5286,23 @@ context.getString(R.string.err_file_missing_song),
             existingCopies, category.name,
         )
         if (categoryOverride == null) nextDownloadCategory = null
+        // Publish gate (v4.50 Core 4), BEFORE the
+        // category move, the public publish and the
+        // library insert: a fresh tombstone/REMOVED
+        // verdict for this exact AI origin blocks the
+        // landing — the private file stays where it
+        // is (zero deletion), no row is added, and
+        // the state ends as a cancel, never Done.
+        if (aiPublishBlockedNow(
+                title, uploader,
+                info.duration.toLong(),
+            )
+        ) {
+            if (gen == generation) {
+                _state.value = DownloadState.Idle
+            }
+            throw CancellationException()
+        }
         // Category subfolder (Songs/Naat/Qawwali) so car USB/media
         // browsers never mix sections. Move is best-effort.
         val categoryDir = File(musicDir, category.folder).apply { mkdirs() }
@@ -5132,15 +5323,20 @@ context.getString(R.string.err_file_missing_song),
         // public copy is named "<Title> [<videoId>]" (v3.11) so
         // folder browsers and car USB show the song, not a bare
         // id; the private file keeps its deterministic id name.
+        // v4.50 Enh 4: one titled display name for the
+        // publish AND its pending record, so a retry at
+        // next start republishes under the same name
+        // instead of the bare private "<videoId>.mp3".
+        val publicDisplayName = PublicFileName.displayName(
+            title = title,
+            idToken = videoId,
+            extension = finalAudio.extension,
+        )
         val published = withContext(Dispatchers.IO) {
             MediaStorePublisher.publish(
                 context, finalAudio, isVideo = false,
                 title = title, artist = uploader, subfolder = category.folder,
-                displayName = PublicFileName.displayName(
-                    title = title,
-                    idToken = videoId,
-                    extension = finalAudio.extension,
-                ),
+                displayName = publicDisplayName,
             )
         }
         // Re-download protection (v2.94): merge into the existing
@@ -5179,6 +5375,9 @@ context.getString(R.string.err_file_missing_song),
                     categoryFolder = category.folder,
                     engine = OWNER,
                     atMs = System.currentTimeMillis(),
+                    displayName = publicDisplayName,
+                    title = title,
+                    artist = uploader,
                 ),
             )
             SaveFolderPolicy.recordSaveEvent(
@@ -5190,6 +5389,19 @@ context.getString(R.string.err_file_missing_song),
         // Cancelled while finishing: do not add the song or flip
         // the state over whatever the queue started next.
         if (gen != generation) throw CancellationException()
+        // Publish gate recheck (v4.50 Core 4): a
+        // Remove/delete that landed during the public
+        // publish still keeps the song out of the
+        // library; nothing is deleted here either.
+        if (aiPublishBlockedNow(
+                title, uploader, song.durationSec,
+            )
+        ) {
+            if (gen == generation) {
+                _state.value = DownloadState.Idle
+            }
+            throw CancellationException()
+        }
         repository.addSong(song)
         // Done gate (R1): file, size, integrity, move and
         // library row all proven, else the true reason —

@@ -1459,6 +1459,13 @@ object PodcastAiPolicy {
 enum class GeminiKeyStatus {
     OK, INVALID, RATE_LIMITED, NETWORK, UNKNOWN,
 
+    /**
+     * Gemini refused on permission grounds
+     * (v4.50 Enh 3): the key exists but may not use
+     * this model/API — not an invalid key.
+     */
+    PERMISSION_DENIED,
+
     /** Test pressed inside the 429 backoff (v4.37):
      *  no network call was made at all. */
     BACKOFF,
@@ -1491,6 +1498,22 @@ enum class GeminiGenerateOutcome {
      * v4.48 Core 1), distinct from an empty answer.
      */
     BLOCKED,
+
+    /**
+     * Permission refused (v4.50 Enh 3): HTTP 403 /
+     * PERMISSION_DENIED without an API_KEY_INVALID
+     * reason — the key may not use this model/API.
+     * Never reported as an invalid key.
+     */
+    PERMISSION_DENIED,
+
+    /**
+     * Request refused for another stated reason
+     * (v4.50 Enh 3): a 400/401 whose error status
+     * is not API_KEY_INVALID. Truthful unknown —
+     * never dressed up as an invalid key.
+     */
+    REQUEST_REFUSED,
 }
 
 object GeminiGeneratePolicy {
@@ -1500,13 +1523,92 @@ object GeminiGeneratePolicy {
     const val MAX_BACKOFF_MS = 6L * 60L * 60L * 1000L
 
     fun outcomeForHttpCode(code: Int): GeminiGenerateOutcome =
-        when (code) {
-            200 -> GeminiGenerateOutcome.OK
-            400, 401, 403 -> GeminiGenerateOutcome.INVALID_KEY
-            404 -> GeminiGenerateOutcome.MODEL_NOT_FOUND
-            429 -> GeminiGenerateOutcome.RATE_LIMITED
-            else -> GeminiGenerateOutcome.NETWORK
+        outcomeForHttpError(code, null, null)
+
+    /**
+     * Error truth (v4.50 Enh 3): only an explicit
+     * API_KEY_INVALID reason means the key itself
+     * is invalid. Every other 400/401 is a refused
+     * request with its own stated status, a 403 /
+     * PERMISSION_DENIED is a permission refusal,
+     * and a NOT_FOUND is the model — none of them
+     * is dressed up as "key invalid" again. The
+     * error body is parsed for status/reason only
+     * and is never logged.
+     */
+    fun outcomeForHttpError(
+        code: Int,
+        errorStatus: String?,
+        errorReason: String?,
+    ): GeminiGenerateOutcome = when {
+        code == 200 -> GeminiGenerateOutcome.OK
+        errorReason == "API_KEY_INVALID" ->
+            GeminiGenerateOutcome.INVALID_KEY
+        code == 429 ||
+            errorStatus == "RESOURCE_EXHAUSTED" ->
+            GeminiGenerateOutcome.RATE_LIMITED
+        code == 404 || errorStatus == "NOT_FOUND" ->
+            GeminiGenerateOutcome.MODEL_NOT_FOUND
+        code == 403 ||
+            errorStatus == "PERMISSION_DENIED" ->
+            GeminiGenerateOutcome.PERMISSION_DENIED
+        code in 400..499 ->
+            GeminiGenerateOutcome.REQUEST_REFUSED
+        else -> GeminiGenerateOutcome.NETWORK
+    }
+
+    /** Key-test twin of [outcomeForHttpError]. */
+    fun keyStatusForHttpError(
+        code: Int,
+        errorStatus: String?,
+        errorReason: String?,
+    ): GeminiKeyStatus = when {
+        code == 200 -> GeminiKeyStatus.OK
+        errorReason == "API_KEY_INVALID" ->
+            GeminiKeyStatus.INVALID
+        code == 429 ||
+            errorStatus == "RESOURCE_EXHAUSTED" ->
+            GeminiKeyStatus.RATE_LIMITED
+        code == 403 ||
+            errorStatus == "PERMISSION_DENIED" ->
+            GeminiKeyStatus.PERMISSION_DENIED
+        code in 400..499 -> GeminiKeyStatus.UNKNOWN
+        else -> GeminiKeyStatus.UNKNOWN
+    }
+
+    /**
+     * Status + reason from a Gemini error body
+     * (v4.50 Enh 3): {"error":{"status":...,
+     * "details":[{"reason":...}]}}. Only those two
+     * short codes are read out; the body itself —
+     * which can echo request details — is never
+     * logged, stored or shown. Junk/absent body
+     * reads as (null, null).
+     */
+    fun parseErrorStatusReason(
+        body: String?,
+    ): Pair<String?, String?> {
+        if (body.isNullOrBlank()) return null to null
+        val error = runCatching {
+            JSONObject(body).optJSONObject("error")
+        }.getOrNull() ?: return null to null
+        val status = error.optString("status")
+            .takeIf { it.isNotBlank() }
+        var reason: String? = null
+        val details = error.optJSONArray("details")
+        if (details != null) {
+            for (i in 0 until details.length()) {
+                val candidate = details.optJSONObject(i)
+                    ?.optString("reason")
+                    ?.takeIf { it.isNotBlank() }
+                if (candidate != null) {
+                    reason = candidate
+                    break
+                }
+            }
         }
+        return status to reason
+    }
 
     /** Retry-After seconds, capped; junk/absent = default. */
     fun backoffMs(retryAfterHeader: String?): Long {
@@ -1683,11 +1785,38 @@ object GeminiPodcastClient {
         onRateLimitChanged?.invoke(rateLimitedUntilMs)
     }
 
-    fun statusForHttpCode(code: Int): GeminiKeyStatus = when (code) {
-        200 -> GeminiKeyStatus.OK
-        400, 401, 403 -> GeminiKeyStatus.INVALID
-        429 -> GeminiKeyStatus.RATE_LIMITED
-        else -> GeminiKeyStatus.UNKNOWN
+    fun statusForHttpCode(code: Int): GeminiKeyStatus =
+        GeminiGeneratePolicy.keyStatusForHttpError(
+            code, null, null,
+        )
+
+    /**
+     * Bounded error-body read (v4.50 Enh 3): enough
+     * for the status/reason codes, never logged.
+     * A missing/unreadable error stream reads as
+     * (null, null) and the HTTP code alone decides.
+     */
+    private fun readErrorStatusReason(
+        connection: HttpURLConnection,
+    ): Pair<String?, String?> {
+        val body = runCatching {
+            connection.errorStream?.use { input ->
+                val buffer = ByteArray(16 * 1024)
+                var read = 0
+                while (read < buffer.size) {
+                    val n = input.read(
+                        buffer, read, buffer.size - read,
+                    )
+                    if (n < 0) break
+                    read += n
+                }
+                String(
+                    buffer.copyOf(read), Charsets.UTF_8,
+                )
+            }
+        }.getOrNull()
+        return GeminiGeneratePolicy
+            .parseErrorStatusReason(body)
     }
 
     /**
@@ -1731,7 +1860,18 @@ object GeminiPodcastClient {
                         ),
                     )
                 }
-                statusForHttpCode(code)
+                // v4.50 Enh 3: read the error status/
+                // reason so only API_KEY_INVALID
+                // reads as an invalid key.
+                val (errorStatus, errorReason) =
+                    if (code == 200) {
+                        null to null
+                    } else {
+                        readErrorStatusReason(connection)
+                    }
+                GeminiGeneratePolicy.keyStatusForHttpError(
+                    code, errorStatus, errorReason,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -1874,8 +2014,15 @@ object GeminiPodcastClient {
             }
             val code = connection.responseCode
             if (code != 200) {
+                // v4.50 Enh 3: the error status/reason
+                // decides — only API_KEY_INVALID is an
+                // invalid key. Body never logged.
+                val (errorStatus, errorReason) =
+                    readErrorStatusReason(connection)
                 lastGenerateOutcome = GeminiGeneratePolicy
-                    .outcomeForHttpCode(code)
+                    .outcomeForHttpError(
+                        code, errorStatus, errorReason,
+                    )
                 if (code == 429) {
                     noteRateLimited(
                         connection.getHeaderField(

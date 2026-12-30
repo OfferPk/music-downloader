@@ -71,10 +71,14 @@ data class UsageLedger(
  *   can pass the global cap for a while after a new download joins.
  * - Usage is MEASURED from yt-dlp progress bytes (the bytes the
  *   downloader reports receiving), never simulated. It is still
- *   approximate: info/thumbnail traffic is not counted, and a
- *   resumed download can count its resumed part again. The queue
- *   screen's total-size figure stays a separate ESTIMATE from
- *   percent-complete; the two are labelled differently in the UI.
+ *   approximate: info/thumbnail traffic is not counted. The
+ *   tracker is seeded with the job's kept .part bytes before
+ *   the transfer (v4.50), so a fresh download's first tick
+ *   counts in full and a resumed download counts only beyond
+ *   its kept bytes — the resumed part is never recounted.
+ *   The queue screen's total-size figure stays a separate
+ *   ESTIMATE from percent-complete; the two are labelled
+ *   differently in the UI.
  * - A budget pause applies before a download starts. A download
  *   already running when the budget fills up is not killed; the
  *   next one waits.
@@ -307,13 +311,49 @@ object DownloadDataSaver {
      * download. yt-dlp reports cumulative bytes per file, so a
      * drop means a new file/stream started (next playlist song,
      * merged audio track) and its bytes count from its own start.
-     * v4.17: a first tick is only a baseline (delta 0). The
-     * tracker resets at enqueue, so counting the first tick
-     * in full recounted a running song's whole progress (and
-     * a resumed song's kept bytes) into the budget, pausing
-     * downloads on a jhoota-full budget. Undercounting one
-     * first tick is the honest side.
+     * v4.17: an UNSEEDED first tick is only a baseline
+     * (delta 0) — counting it in full recounted a running
+     * song's whole progress (and a resumed song's kept
+     * bytes) into the budget, pausing downloads on a
+     * jhoota-full budget. v4.50: the engines now seed the
+     * tracker with the job's kept .part bytes before the
+     * transfer starts (see [seededFirstTickDelta]), so a
+     * fresh job's first tick counts and a resumed job
+     * counts only beyond its kept bytes; this unseeded
+     * baseline remains the fallback when no seed was set.
      */
+    fun progressDelta(lastBytes: Long?, currentBytes: Long): Long {
+        if (currentBytes <= 0L) return 0L
+        if (lastBytes == null) return 0L
+        if (currentBytes < lastBytes) {
+            return currentBytes
+        }
+        return currentBytes - lastBytes
+    }
+
+    /**
+     * First tick after seeding (v4.50 Core 2): the
+     * tracker was seeded with the pre-existing kept
+     * .part/resume bytes for this exact output (0 for
+     * a fresh download), and yt-dlp's cumulative tick
+     * includes those kept bytes. Only the part beyond
+     * the seed is new measured usage: fresh (seed 0)
+     * counts the whole first tick, resumed counts
+     * only past its kept bytes, and a tick at or below
+     * the seed (nothing new yet, or the kept file was
+     * restarted smaller) counts nothing — never the
+     * new-file recount [progressDelta] would give a
+     * drop, because this file's identity is proven.
+     */
+    fun seededFirstTickDelta(
+        seedBytes: Long,
+        currentBytes: Long,
+    ): Long {
+        if (currentBytes <= 0L) return 0L
+        return (currentBytes - seedBytes.coerceAtLeast(0L))
+            .coerceAtLeast(0L)
+    }
+
     /**
      * Final flush delta (v4.30): progress ticks stop
      * before the last bytes land, so the ledger
@@ -326,20 +366,40 @@ object DownloadDataSaver {
     fun finalFlushDelta(
         lastBytes: Long?,
         finalBytes: Long,
+    ): Long = finalFlushDelta(
+        lastBytes, finalBytes, countSeededTail = false,
+    )
+
+    /**
+     * Final flush with a seeded tracker (v4.50 Core 2).
+     * [countSeededTail] is true only when the tracker
+     * was seeded with kept .part bytes (> 0) and no
+     * progress tick ever arrived: the finished size
+     * beyond the seed is then genuinely new usage
+     * (the resume completed between ticks) and counts
+     * once. A fresh seed (0) with no tick counts
+     * nothing — the file may have already been
+     * complete on disk with zero data spent, and a
+     * jhoota-full budget must never pause downloads.
+     * After any tick the plain tail rule applies, so
+     * seeded bytes are never double-counted.
+     */
+    fun finalFlushDelta(
+        lastBytes: Long?,
+        finalBytes: Long,
+        countSeededTail: Boolean,
     ): Long {
         if (lastBytes == null || finalBytes <= lastBytes) {
             return 0L
         }
-        return finalBytes - lastBytes
-    }
-
-    fun progressDelta(lastBytes: Long?, currentBytes: Long): Long {
-        if (currentBytes <= 0L) return 0L
-        if (lastBytes == null) return 0L
-        if (currentBytes < lastBytes) {
-            return currentBytes
+        if (!countSeededTail && lastBytes == 0L) {
+            // Seeded fresh, no tick: see above. A tick
+            // would have moved lastBytes past 0 (or the
+            // caller passes countSeededTail for a real
+            // kept-partial seed).
+            return 0L
         }
-        return currentBytes - lastBytes
+        return finalBytes - lastBytes
     }
 
     // v4.16: Locale.US digits always — a locale change

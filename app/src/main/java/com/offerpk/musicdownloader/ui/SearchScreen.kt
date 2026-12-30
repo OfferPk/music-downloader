@@ -94,6 +94,13 @@ fun SearchScreen(
     onPlayDownloaded: (String, ContentCategory) -> Unit,
     /** Downloaded library, for offline matches + stored categories. */
     downloadedSongs: List<Song> = emptyList(),
+    /**
+     * AI tag keys (v4.50 Core 9): the shared
+     * AiTagPolicy answer, so an AI download is
+     * badged in Search too — offline rows and the
+     * downloaded copy of an online result alike.
+     */
+    aiTaggedKeys: Set<Pair<String, String>> = emptySet(),
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -173,6 +180,14 @@ fun SearchScreen(
     // classifier for badges/filters (user may have moved it).
     val downloadedCategoriesByVideoId = remember(downloadedSongs) {
         SearchResultsPolicy.downloadedCategories(downloadedSongs)
+    }
+    // Proven-AI exact pairs (v4.50 Core 9) for the
+    // downloaded-copy badge on result rows.
+    val aiDownloadedPairs = remember(
+        downloadedSongs, aiTaggedKeys,
+    ) {
+        com.offerpk.musicdownloader.ai.AiTagPolicy
+            .aiPairs(downloadedSongs, aiTaggedKeys)
     }
     // The one normalized query (v4.41) for button
     // state, saving and running the search.
@@ -754,6 +769,7 @@ fun SearchScreen(
                         total = offlinePage.second,
                         onShowMore = { offlineLimit += 20 },
                         onPlayDownloaded = onPlayDownloaded,
+                        aiTaggedKeys = aiTaggedKeys,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -908,6 +924,17 @@ fun SearchScreen(
                                             ),
                                         )
                                     }
+                                    if (downloaded &&
+                                        (result.videoId to
+                                            resultCategory.name) in
+                                            aiDownloadedPairs
+                                    ) {
+                                        add(
+                                            stringResource(
+                                                R.string.ai_badge,
+                                            ),
+                                        )
+                                    }
                                     copyState.ownedCategories
                                         .filter {
                                             it != resultCategory
@@ -1020,6 +1047,7 @@ fun SearchScreen(
                             total = offlinePage.second,
                             onShowMore = { offlineLimit += 20 },
                             onPlayDownloaded = onPlayDownloaded,
+                            aiTaggedKeys = aiTaggedKeys,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -1107,6 +1135,17 @@ fun SearchScreen(
                                                 ),
                                             )
                                         }
+                                        if (downloaded &&
+                                            (result.videoId to
+                                                resultCategory.name) in
+                                                aiDownloadedPairs
+                                        ) {
+                                            add(
+                                                stringResource(
+                                                    R.string.ai_badge,
+                                                ),
+                                            )
+                                        }
                                         copyState.ownedCategories
                                             .filter {
                                                 it != resultCategory
@@ -1160,6 +1199,7 @@ private fun OfflineDownloadedList(
     total: Int,
     onShowMore: () -> Unit,
     onPlayDownloaded: (String, ContentCategory) -> Unit,
+    aiTaggedKeys: Set<Pair<String, String>> = emptySet(),
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(modifier = modifier) {
@@ -1208,6 +1248,19 @@ private fun OfflineDownloadedList(
                 onDownload = {},
                 badges = listOfNotNull(
                     stringResource(R.string.discover_badge_downloaded),
+                    // AI badge (v4.50 Core 9): only a
+                    // proven AI download, beside the
+                    // section badge; unknown section
+                    // still shows no section badge.
+                    if (com.offerpk.musicdownloader.ai
+                            .AiTagPolicy.isAiDownload(
+                                song, aiTaggedKeys,
+                            )
+                    ) {
+                        stringResource(R.string.ai_badge)
+                    } else {
+                        null
+                    },
                     ContentCategory.parseStrict(song.category)
                         ?.let { exact ->
                             stringResource(exact.labelRes)

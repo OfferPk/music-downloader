@@ -112,8 +112,11 @@ class AsalGapsV430Test {
             GeminiGenerateOutcome.RATE_LIMITED,
             GeminiGeneratePolicy.outcomeForHttpCode(429),
         )
+        // v4.50 Enh 3: a bare 401 with no
+        // API_KEY_INVALID reason is not an invalid
+        // key any more.
         assertEquals(
-            GeminiGenerateOutcome.INVALID_KEY,
+            GeminiGenerateOutcome.REQUEST_REFUSED,
             GeminiGeneratePolicy.outcomeForHttpCode(401),
         )
         assertEquals(

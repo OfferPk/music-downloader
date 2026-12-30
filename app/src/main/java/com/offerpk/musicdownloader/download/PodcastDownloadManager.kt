@@ -393,6 +393,9 @@ object PodcastDownloadManager {
         updateEpisodes { current ->
             current.map { episode ->
                 if (episode.id in ids &&
+                    // v4.50 Core 5: a user-deleted
+                    // episode takes no cap promise.
+                    !episode.userDeleted &&
                     episode.status ==
                     PodcastDownloadStatus.NOT_DOWNLOADED
                 ) {
@@ -925,6 +928,11 @@ object PodcastDownloadManager {
     fun deleteDownloadedEpisode(
         id: String,
         confirmed: Boolean,
+        // v4.50 Core 5: a user delete sets the
+        // marker prefetch/promotion honour;
+        // played-cleanup passes false (separate
+        // path, no marker).
+        userDeleted: Boolean = true,
     ): Boolean {
         val eng = engine ?: return false
         val episode = _episodes.value.firstOrNull { it.id == id }
@@ -945,7 +953,9 @@ object PodcastDownloadManager {
             return false
         }
         updateEpisodes { current ->
-            PodcastEpisodePlanner.markDownloadDeleted(current, id)
+            PodcastEpisodePlanner.markDownloadDeleted(
+                current, id, userDeleted = userDeleted,
+            )
         }
         return true
     }

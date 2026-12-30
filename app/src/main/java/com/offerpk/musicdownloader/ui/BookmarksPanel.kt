@@ -83,10 +83,13 @@ fun BookmarksPanel(
         onResult: (Boolean) -> Unit,
     ) -> Unit,
     onDeleteBookmark: (TrackBookmark) -> Unit,
-    onJumpToBookmark: (TrackBookmark) -> Unit,
-    onLoopBookmark: (TrackBookmark) -> Unit,
-    onPreviousChapter: () -> Unit,
-    onNextChapter: () -> Unit,
+    // Results, not fire-and-forget (v4.50 Enh5):
+    // a failed jump/loop/chapter says so in the
+    // live-region message instead of a dead tap.
+    onJumpToBookmark: (TrackBookmark) -> Boolean,
+    onLoopBookmark: (TrackBookmark) -> Boolean,
+    onPreviousChapter: () -> Boolean,
+    onNextChapter: () -> Boolean,
     onSetLoopPointA: () -> Unit,
     onSetLoopPointB: () -> Boolean,
     onClearLoop: () -> Unit,
@@ -154,6 +157,16 @@ fun BookmarksPanel(
     val duplicateMessage = stringResource(R.string.bookmarks_duplicate)
     val loopInvalidMessage =
         stringResource(R.string.bookmarks_loop_invalid)
+    val jumpFailedMessage =
+        stringResource(R.string.v450c_bookmarks_jump_failed)
+    val loopFailedMessage =
+        stringResource(R.string.v450c_bookmarks_loop_failed)
+    val chapterFailedMessage = stringResource(
+        R.string.v450c_bookmarks_chapter_failed,
+    )
+    val noChaptersReason = stringResource(
+        R.string.v450c_bookmarks_no_chapters_reason,
+    )
     val timeInvalidMessage =
         stringResource(R.string.bookmarks_time_invalid)
     val timeTooLongMessage = stringResource(
@@ -317,14 +330,27 @@ fun BookmarksPanel(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Chapter navigation + add.
+            // Chapter navigation + add. Chips live
+            // only with a real chapter target
+            // (v4.50 Enh5); with no chapters the
+            // reason sits under them, seen and spoken.
+            val chapterNav = BookmarkPolicy.chapterNavState(
+                bookmarks, positionMs,
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 FilterChip(
                     selected = false,
-                    onClick = onPreviousChapter,
+                    enabled = chapterNav.previousEnabled,
+                    onClick = {
+                        message = if (onPreviousChapter()) {
+                            null
+                        } else {
+                            chapterFailedMessage
+                        }
+                    },
                     label = {
                         Text(
                             stringResource(
@@ -332,16 +358,33 @@ fun BookmarksPanel(
                             ),
                         )
                     },
+                    modifier = Modifier.semantics {
+                        if (!chapterNav.hasChapters) {
+                            stateDescription = noChaptersReason
+                        }
+                    },
                 )
                 FilterChip(
                     selected = false,
-                    onClick = onNextChapter,
+                    enabled = chapterNav.nextEnabled,
+                    onClick = {
+                        message = if (onNextChapter()) {
+                            null
+                        } else {
+                            chapterFailedMessage
+                        }
+                    },
                     label = {
                         Text(
                             stringResource(
                                 R.string.bookmarks_next_chapter,
                             ),
                         )
+                    },
+                    modifier = Modifier.semantics {
+                        if (!chapterNav.hasChapters) {
+                            stateDescription = noChaptersReason
+                        }
                     },
                 )
                 FilterChip(
@@ -355,6 +398,20 @@ fun BookmarksPanel(
                             ),
                         )
                     },
+                )
+            }
+
+            if (!chapterNav.hasChapters) {
+                Text(
+                    text = noChaptersReason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
                 )
             }
 
@@ -689,7 +746,15 @@ fun BookmarksPanel(
                             Arrangement.spacedBy(4.dp),
                     ) {
                     TextButton(
-                        onClick = { onJumpToBookmark(bookmark) },
+                        onClick = {
+                            message = if (
+                                onJumpToBookmark(bookmark)
+                            ) {
+                                null
+                            } else {
+                                jumpFailedMessage
+                            }
+                        },
                         modifier = Modifier.heightIn(min = 48.dp)
                             .semantics {
                                 contentDescription = goLabel
@@ -699,8 +764,13 @@ fun BookmarksPanel(
                     }
                     TextButton(
                         onClick = {
-                            message = null
-                            onLoopBookmark(bookmark)
+                            message = if (
+                                onLoopBookmark(bookmark)
+                            ) {
+                                null
+                            } else {
+                                loopFailedMessage
+                            }
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
                             .semantics {

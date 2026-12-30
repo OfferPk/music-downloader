@@ -1604,6 +1604,8 @@ private fun MainScreen(
                     R.string.voice_refused_destructive
                 VoiceRefusal.NEGATED ->
                     R.string.voice_refused_negated
+                VoiceRefusal.UNSUPPORTED ->
+                    R.string.v450c_voice_unsupported
             },
         )
         VoiceParseResult.Unknown ->
@@ -1695,6 +1697,125 @@ private fun MainScreen(
                     )
                 }
             }
+            // Named content / switches (v4.50 Core 8):
+            // podcast/radio only open their screen —
+            // the library song underneath is never
+            // resumed as a guessed Play — and shuffle /
+            // repeat / sleep do exactly what was named,
+            // with the resulting state spoken back.
+            VoiceCommand.OpenPodcast -> {
+                showCarMode = false
+                toolsNewTab = null
+                tab = Tab.PODCAST
+                VoiceFeedback(
+                    R.string.v450c_voice_open_podcast,
+                )
+            }
+            VoiceCommand.OpenRadio -> {
+                showCarMode = false
+                toolsNewReturnToHub = false
+                toolsNewTab = ToolsNewTab.RADIO.name
+                VoiceFeedback(
+                    R.string.v450c_voice_open_radio,
+                )
+            }
+            is VoiceCommand.SetShuffle -> {
+                val nowOn = if (command.enabled == null) {
+                    playerViewModel.toggleShuffle()
+                    playerViewModel.shuffleEnabled.value
+                } else {
+                    playerViewModel.setShuffleNamed(
+                        command.enabled,
+                    )
+                }
+                VoiceFeedback(
+                    if (nowOn) {
+                        R.string.v450c_voice_shuffle_on
+                    } else {
+                        R.string.v450c_voice_shuffle_off
+                    },
+                )
+            }
+            is VoiceCommand.SetRepeat -> {
+                val mode = command.mode
+                val streamLive = podcast != null ||
+                    radioStation != null || preview != null
+                val applied = if (mode == null) {
+                    if (streamLive) {
+                        false
+                    } else {
+                        playerViewModel.cycleRepeatMode()
+                        true
+                    }
+                } else {
+                    playerViewModel.setRepeatModeNamed(
+                        when (mode) {
+                            com.offerpk.musicdownloader
+                                .playback.VoiceRepeatMode
+                                .OFF ->
+                                androidx.media3.common
+                                    .Player.REPEAT_MODE_OFF
+                            com.offerpk.musicdownloader
+                                .playback.VoiceRepeatMode
+                                .ALL ->
+                                androidx.media3.common
+                                    .Player.REPEAT_MODE_ALL
+                            com.offerpk.musicdownloader
+                                .playback.VoiceRepeatMode
+                                .ONE ->
+                                androidx.media3.common
+                                    .Player.REPEAT_MODE_ONE
+                        },
+                    )
+                }
+                if (!applied) {
+                    VoiceFeedback(
+                        R.string
+                            .v450c_voice_repeat_stream_refused,
+                    )
+                } else {
+                    VoiceFeedback(
+                        when (
+                            playerViewModel.repeatMode.value
+                        ) {
+                            androidx.media3.common.Player
+                                .REPEAT_MODE_ALL ->
+                                R.string
+                                    .v450c_voice_repeat_all
+                            androidx.media3.common.Player
+                                .REPEAT_MODE_ONE ->
+                                R.string
+                                    .v450c_voice_repeat_one
+                            else ->
+                                R.string
+                                    .v450c_voice_repeat_off
+                        },
+                    )
+                }
+            }
+            is VoiceCommand.SleepTimer -> when {
+                command.cancel -> {
+                    playerViewModel.cancelSleepTimer()
+                    VoiceFeedback(
+                        R.string.v450c_voice_sleep_off,
+                    )
+                }
+                command.endOfTrack -> {
+                    playerViewModel.setSleepEndOfTrack()
+                    VoiceFeedback(
+                        R.string
+                            .v450c_voice_sleep_end_of_track,
+                    )
+                }
+                else -> {
+                    val minutes = command.minutes ?: 0
+                    playerViewModel.setSleepTimer(minutes)
+                    VoiceFeedback(
+                        R.string.v450c_voice_sleep_minutes,
+                        argument = minutes.toString(),
+                    )
+                }
+            }
             VoiceCommand.FavouriteCurrent -> {
                 val playing = currentSong
                 if (playing == null) {
@@ -1783,6 +1904,7 @@ private fun MainScreen(
                 isPlaying = isPlaying,
                 streamFace = carStreamFace,
                 positionMs = positionMs,
+                aiTaggedKeys = aiTaggedKeysNow,
                 openOnConnect = carOpenOnConnect,
                 autoPlayOnConnect = carAutoPlay,
                 onOpenOnConnectChange = {
@@ -2220,6 +2342,7 @@ private fun MainScreen(
                     }
             },
             playlistMessage = playlistMessage,
+            shuffleEnabled = shuffleEnabled,
             )
             }
         }
@@ -3224,6 +3347,7 @@ private fun MainScreen(
                 downloadViewModel = downloadViewModel,
                 downloadedVideoIds = downloadedVideoIds,
                 downloadedSongs = songs,
+                aiTaggedKeys = aiTaggedKeysNow,
                 onPlayDownloaded = { id, category ->
                     playDownloaded(id, category)
                 },

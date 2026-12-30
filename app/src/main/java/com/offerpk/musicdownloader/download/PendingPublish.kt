@@ -3,6 +3,9 @@ package com.offerpk.musicdownloader.download
 import android.content.Context
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Pending public-publish record (R1, v3.52).
@@ -20,6 +23,19 @@ import java.util.concurrent.atomic.AtomicBoolean
  * private file only clears its entry; a successful publish
  * only clears its entry — the library row keeps pointing at
  * the private path, which is true either way.
+ *
+ * v4.50 Enh 4: the entry carries the titled display
+ * name/title/artist the first publish used, so the
+ * retry republishes under that name instead of the
+ * bare private file name ("<videoId>.mp3"). The
+ * fields are additive in the codec; legacy 5-field
+ * rows still decode with nulls and retry as before.
+ * The old 20-entry cap silently evicted the oldest
+ * entries (takeLast) — a failed publish could vanish
+ * with no record and no word. Now every entry is
+ * retained, one reconcile pass retries a bounded
+ * batch, and the overflow beyond the batch is a
+ * visible count on the queue screen. Zero deletion.
  */
 internal object PendingPublish {
 
@@ -29,6 +45,10 @@ internal object PendingPublish {
         val categoryFolder: String?,
         val engine: String,
         val atMs: Long,
+        /** Titled public name of the first publish. */
+        val displayName: String? = null,
+        val title: String? = null,
+        val artist: String? = null,
     )
 
     enum class ReconcileDecision { REPUBLISH, CLEAR_ENTRY_ONLY }
@@ -212,10 +232,40 @@ internal object PendingPublish {
 
     private const val PREFS = "pending_publish"
     private const val KEY_ENTRIES = "entries_v1"
-    private const val MAX_ENTRIES = 20
+
+    /**
+     * Entries one reconcile pass retries (v4.50):
+     * a batch bound, no longer a storage cap. Every
+     * recorded entry is retained past it — the old
+     * takeLast(20) silently evicted the oldest
+     * failures — and [overflowCount] makes the
+     * retained overflow visible on the queue screen
+     * until later passes reach it.
+     */
+    const val RECONCILE_BATCH = 20
     private const val SEP = "\t"
 
     private val reconciling = AtomicBoolean(false)
+
+    private val _overflowCount = MutableStateFlow(0)
+
+    /**
+     * Retained entries beyond one reconcile batch
+     * (v4.50 Enh 4): visible truth, never a silent
+     * eviction. Updated on every record/read/store,
+     * so it is right after the boot reconcile and
+     * after any new failed publish.
+     */
+    val overflowCount: StateFlow<Int> =
+        _overflowCount.asStateFlow()
+
+    /** Pure overflow truth for [total] retained entries. */
+    fun overflowCountFor(total: Int): Int =
+        (total - RECONCILE_BATCH).coerceAtLeast(0)
+
+    private fun publishOverflow(total: Int) {
+        _overflowCount.value = overflowCountFor(total)
+    }
 
     // v4.15: one lock for every read-modify-write, so
     // parallel engines cannot overwrite each other's
@@ -235,21 +285,29 @@ internal object PendingPublish {
                 ).filter {
                     it.privatePath != entry.privatePath
                 }
-                val all = (kept + entry).takeLast(MAX_ENTRIES)
+                // v4.50 Enh 4: retained whole — past the
+                // reconcile batch the overflow count
+                // shows it, nothing is evicted silently.
+                val all = kept + entry
                 // Synchronous: process death right after a
                 // failed publish must not lose the record.
                 prefs.edit()
                     .putString(KEY_ENTRIES, encode(all))
                     .commit()
+                publishOverflow(all.size)
             }
         }
     }
 
-    fun entries(context: Context): List<Entry> = runCatching {
-        val prefs = context.applicationContext
-            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        decode(prefs.getString(KEY_ENTRIES, null))
-    }.getOrDefault(emptyList())
+    fun entries(context: Context): List<Entry> {
+        val decoded = runCatching {
+            val prefs = context.applicationContext
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            decode(prefs.getString(KEY_ENTRIES, null))
+        }.getOrDefault(emptyList())
+        publishOverflow(decoded.size)
+        return decoded
+    }
 
     private fun store(context: Context, entries: List<Entry>) {
         synchronized(lock) {
@@ -261,6 +319,7 @@ internal object PendingPublish {
                     .edit()
                     .putString(KEY_ENTRIES, encode(entries))
                     .commit()
+                publishOverflow(entries.size)
             }
         }
     }
@@ -293,16 +352,26 @@ internal object PendingPublish {
                     snapshot.isNotEmpty())
         }
         val present = kept.map { it.privatePath }.toSet()
-        return (kept + failed.filter {
+        // v4.50 Enh 4: retained whole, overflow
+        // included — entries past the reconcile batch
+        // were never in the snapshot and survive here.
+        return kept + failed.filter {
             it.privatePath !in present
-        }).takeLast(MAX_ENTRIES)
+        }
     }
 
+    /**
+     * Additive codec (v4.50 Enh 4): 8 fields — the
+     * legacy 5 plus displayName/title/artist. The
+     * name fields are sanitised (tab/newline become
+     * spaces) instead of dropping the entry, so a
+     * titled name can never lose the whole record;
+     * identity fields keep the v4.16 rule (a
+     * tab/newline there skips persistence, never
+     * corrupts neighbouring entries).
+     */
     internal fun encode(entries: List<Entry>): String =
         entries.filter { entry ->
-            // v4.16: a tab/newline field can never
-            // round-trip; skip persistence, never corrupt
-            // the neighbouring entries.
             listOf(
                 entry.privatePath,
                 entry.categoryFolder.orEmpty(),
@@ -317,14 +386,31 @@ internal object PendingPublish {
                 entry.categoryFolder ?: "",
                 entry.engine,
                 entry.atMs.toString(),
+                cleanField(entry.displayName),
+                cleanField(entry.title),
+                cleanField(entry.artist),
             ).joinToString(SEP)
         }
+
+    private fun cleanField(value: String?): String =
+        value.orEmpty().map { ch ->
+            if (ch == '\t' || ch == '\n' || ch == '\r') {
+                ' '
+            } else {
+                ch
+            }
+        }.joinToString("").trim()
 
     internal fun decode(raw: String?): List<Entry> {
         if (raw.isNullOrBlank()) return emptyList()
         return raw.lines().mapNotNull { line ->
             val parts = line.split(SEP)
-            if (parts.size != 5 || parts[0].isBlank()) {
+            // Legacy 5-field rows (pre-v4.50) decode
+            // with null name fields and retry under
+            // the private name, exactly as before.
+            if ((parts.size != 5 && parts.size != 8) ||
+                parts[0].isBlank()
+            ) {
                 null
             } else {
                 Entry(
@@ -333,23 +419,38 @@ internal object PendingPublish {
                     categoryFolder = parts[2].ifBlank { null },
                     engine = parts[3],
                     atMs = parts[4].toLongOrNull() ?: 0L,
+                    displayName = parts.getOrNull(5)
+                        ?.ifBlank { null },
+                    title = parts.getOrNull(6)
+                        ?.ifBlank { null },
+                    artist = parts.getOrNull(7)
+                        ?.ifBlank { null },
                 )
             }
         }.distinctBy { it.privatePath }
-            .takeLast(MAX_ENTRIES)
+        // v4.50 Enh 4: no takeLast cap — retained
+        // whole, overflow counted visibly instead of
+        // the oldest failures vanishing silently.
     }
 
     /**
      * One bounded reconciliation pass at app start: retry
-     * each pending publish once. Success clears the entry;
-     * failure keeps it for the next start; a missing private
-     * file clears only the entry. Nothing is ever deleted,
-     * and the library row's path never changes.
+     * up to [RECONCILE_BATCH] pending publishes once,
+     * oldest first, each under its saved titled
+     * display name/title/artist (v4.50 Enh 4; legacy
+     * rows retry unnamed as before). Entries past the
+     * batch are retained for later passes and counted
+     * in [overflowCount] — never evicted. Success
+     * clears the entry; failure keeps it for the next
+     * start; a missing private file clears only the
+     * entry. Nothing is ever deleted, and the library
+     * row's path never changes.
      */
     fun reconcileOnce(context: Context) {
         if (!reconciling.compareAndSet(false, true)) return
         try {
             val pending = entries(context)
+                .take(RECONCILE_BATCH)
             if (pending.isEmpty()) return
             val remaining = mutableListOf<Entry>()
             val cleared = mutableSetOf<String>()
@@ -362,7 +463,10 @@ internal object PendingPublish {
                         val published = MediaStorePublisher.publish(
                             context, file,
                             isVideo = entry.isVideo,
+                            title = entry.title,
+                            artist = entry.artist,
                             subfolder = entry.categoryFolder,
+                            displayName = entry.displayName,
                         )
                         if (published == null) {
                             remaining += entry

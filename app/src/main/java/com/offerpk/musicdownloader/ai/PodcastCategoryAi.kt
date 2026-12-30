@@ -98,6 +98,13 @@ enum class PodcastCategoryClassifyFailure {
 
     /** Answer cut off (finishReason MAX_TOKENS, v4.48). */
     TRUNCATED,
+
+    /**
+     * Permission refused (v4.50 Enh 3): Gemini said
+     * PERMISSION_DENIED — the key may not use this
+     * model/API. Its own reason, never invalid-key.
+     */
+    PERMISSION_DENIED,
     UNKNOWN,
 }
 
@@ -314,6 +321,65 @@ object PodcastCategoryAiPolicy {
     )
 
     /**
+     * Separator-joined digit sequences (v4.50 Core 6):
+     * "0300 123 4567", "35202 1234567 1", "+92 300
+     * 1234567" and the same shapes in Arabic-Indic
+     * (٠١٢٣) or Extended Arabic-Indic / Urdu digits
+     * (۰۱۲۳) slipped past the ASCII phone shapes. Any
+     * run of digit groups joined by one space, hyphen,
+     * dot or comma whose folded digit count reaches
+     * ten is a phone/CNIC/card shape and goes whole.
+     * Short numbers stay: a year, an episode number,
+     * "100 Mbps" and a price never reach ten joined
+     * digits, and words between numbers break the run.
+     */
+    internal fun scrubDigitSequences(text: String): String {
+        fun isDigit(ch: Char): Boolean =
+            ch in '0'..'9' ||
+                ch.code in 0x0660..0x0669 ||
+                ch.code in 0x06F0..0x06F9
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val start = i
+            var j = i
+            if (text[j] == '+' && j + 1 < text.length &&
+                isDigit(text[j + 1])
+            ) {
+                j++
+            }
+            if (j >= text.length || !isDigit(text[j])) {
+                out.append(text[i])
+                i++
+                continue
+            }
+            var digits = 0
+            var end = j
+            while (end < text.length) {
+                if (isDigit(text[end])) {
+                    digits++
+                    end++
+                } else if (text[end] in " -.," &&
+                    end + 1 < text.length &&
+                    isDigit(text[end + 1]) &&
+                    end > j && isDigit(text[end - 1])
+                ) {
+                    end++
+                } else {
+                    break
+                }
+            }
+            if (digits >= 10) {
+                out.append(' ')
+            } else {
+                out.append(text, start, end)
+            }
+            i = end
+        }
+        return out.toString()
+    }
+
+    /**
      * One title/show field made safe to send: links,
      * emails, phone numbers, bare domains and
      * token-shaped strings scrubbed (Core 10b),
@@ -323,6 +389,10 @@ object PodcastCategoryAiPolicy {
      * the prompt; an ordinary title is unchanged.
      */
     fun cleanField(raw: String, maxChars: Int): String {
+        // Token/JWT/email/domain shapes first: the digit
+        // scrub must never break a long token into a
+        // shorter remainder that then slips past the
+        // token shapes (v4.50 CI root-fix).
         var text = raw
             .replace(JWT_SHAPE, " ")
             .replace(EMAIL_SHAPE, " ")
@@ -330,10 +400,11 @@ object PodcastCategoryAiPolicy {
             .replace(Regex("""www\.\S+"""), " ")
             .replace(BARE_DOMAIN, " ")
             .replace(MULTI_DOT_DOMAIN, " ")
-        for (shape in PHONE_SHAPES) {
+        for (shape in TOKEN_SHAPES) {
             text = text.replace(shape, " ")
         }
-        for (shape in TOKEN_SHAPES) {
+        text = scrubDigitSequences(text)
+        for (shape in PHONE_SHAPES) {
             text = text.replace(shape, " ")
         }
         return text
@@ -829,6 +900,10 @@ object PodcastCategoryAiPolicy {
             PodcastCategoryClassifyFailure.MODEL_NOT_FOUND
         GeminiGenerateOutcome.TRUNCATED ->
             PodcastCategoryClassifyFailure.TRUNCATED
+        GeminiGenerateOutcome.PERMISSION_DENIED ->
+            PodcastCategoryClassifyFailure.PERMISSION_DENIED
+        GeminiGenerateOutcome.REQUEST_REFUSED ->
+            PodcastCategoryClassifyFailure.UNKNOWN
         GeminiGenerateOutcome.EMPTY,
         GeminiGenerateOutcome.BLOCKED,
         GeminiGenerateOutcome.OK,

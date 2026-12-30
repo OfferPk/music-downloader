@@ -172,7 +172,39 @@ object DownloadQueue {
          * Null = legacy job, never parked.
          */
         val parkActiveForWifi: ((Task) -> Boolean)? = null,
-    )
+    ) {
+        /**
+         * Exact output identities this task writes
+         * (v4.50 Core 3), registered by the engine as
+         * soon as the output id is known and before
+         * its transfer starts — one per song, so a
+         * playlist registers each entry as it begins
+         * (a later entry's kept .part from an earlier
+         * failure is never swept by cancelling an
+         * earlier entry). The cancel sweep deletes a
+         * partial only when its name matches one of
+         * these; an empty set proves nothing and
+         * sweeps no partial at all. Guarded by its
+         * own lock: engines register from their
+         * download thread, the queue reads at cancel.
+         */
+        private val outputIdentities =
+            mutableSetOf<DownloadIntegrity.OutputIdentity>()
+
+        fun registerOutputIdentity(
+            identity: DownloadIntegrity.OutputIdentity,
+        ) {
+            synchronized(outputIdentities) {
+                outputIdentities += identity
+            }
+        }
+
+        fun outputIdentitySnapshot():
+            Set<DownloadIntegrity.OutputIdentity> =
+            synchronized(outputIdentities) {
+                outputIdentities.toSet()
+            }
+    }
 
     /**
      * Thrown by a task's start hook when the gate
@@ -1185,25 +1217,39 @@ object DownloadQueue {
     }.also { if (it) publishStatus() }
 
     /**
-     * Cancel exactly the QUEUED job one AI entry
-     * queued (v4.43): pending + auto-retry backoff
-     * tasks whose persisted AI origin matches and
-     * which carry no manual ask. A manual copy of
-     * the same song, another category's copy, and
-     * the running download are untouched. Returns
-     * how many jobs were cancelled.
+     * Cancel exactly the job(s) one AI entry queued
+     * (v4.43; active since v4.50 Core 4): pending,
+     * auto-retry backoff AND the running task whose
+     * persisted AI origin matches and which carry no
+     * manual ask. Remove/delete used to leave the
+     * running copy to finish and land the deleted
+     * song. A manual copy of the same song and
+     * another category's copy stay untouched, and
+     * no user-cancel verdict is recorded here — the
+     * REMOVED/tombstone verdict already stands.
+     * Returns how many jobs were cancelled.
      */
     fun cancelAiQueued(origin: AiJobOrigin): Int =
-        cancelAiQueuedMatching { it.aiOrigin == origin }
+        cancelAiQueuedMatching(
+            includeActive = true,
+        ) { it.aiOrigin == origin }
 
-    /** AI-off (v4.43): cancel every queued AI job. */
+    /**
+     * AI-off (v4.43): cancel every queued AI job.
+     * The running download stays untouched, exactly
+     * as the AI-off wording promises.
+     */
     fun cancelAllAiQueued(): Int =
-        cancelAiQueuedMatching { it.aiOrigin != null }
+        cancelAiQueuedMatching(
+            includeActive = false,
+        ) { it.aiOrigin != null }
 
     private fun cancelAiQueuedMatching(
+        includeActive: Boolean,
         match: (Task) -> Boolean,
     ): Int {
         val removed = mutableListOf<Task>()
+        val toCancelActive: List<Task>
         synchronized(lock) {
             val iterator = pending.iterator()
             while (iterator.hasNext()) {
@@ -1221,15 +1267,28 @@ object DownloadQueue {
                 retryCancelled.add(pairKey(it))
                 removed.add(it)
             }
+            // Snapshot only — the engine callback runs
+            // outside the lock, like cancelAll.
+            toCancelActive = if (includeActive) {
+                activeTasks.filter {
+                    match(it) && !it.manualAsk
+                }
+            } else {
+                emptyList()
+            }
         }
         removed.forEach {
             runCatching { it.onRemovedFromQueue() }
         }
-        if (removed.isNotEmpty()) {
-            spendAiTagMarks(removed)
+        toCancelActive.forEach {
+            runCatching { it.cancelActive() }
+        }
+        val cancelled = removed + toCancelActive
+        if (cancelled.isNotEmpty()) {
+            spendAiTagMarks(cancelled)
             publishStatus()
         }
-        return removed.size
+        return cancelled.size
     }
 
     /**
@@ -1937,12 +1996,16 @@ object DownloadQueue {
                             // Cancelled by the user: remove THIS
                             // task's half-written .part files now
                             // (v3.36 — other songs' kept resume
-                            // bytes in the same folders survive).
+                            // bytes in the same folders survive;
+                            // v4.50 — by exact registered output
+                            // identity, never time-window alone).
                             sweepCancelPartFiles(
                                 task.cleanupDirs, taskStartMs, now,
                                 otherActive = synchronized(lock) {
                                     activeTasks.any { it !== task }
                                 },
+                                identities = task
+                                    .outputIdentitySnapshot(),
                             )
                         } else {
                             // Failed: KEEP the .part files. A retry (auto
@@ -2272,13 +2335,23 @@ object DownloadQueue {
      * maxAgeMs = 0 sweep removed every partial in the
      * folders, including kept resume bytes of earlier
      * failed songs, even when nothing was running.
+     * v4.50 Core 3: [identities] must also prove each
+     * partial is this download's own output; empty
+     * identities sweep no partial (zero deletion).
      */
-    fun cleanPartFilesSince(dirs: List<File>, sinceMs: Long) {
+    fun cleanPartFilesSince(
+        dirs: List<File>,
+        sinceMs: Long,
+        identities: Set<DownloadIntegrity.OutputIdentity> =
+            emptySet(),
+    ) {
         if (sinceMs <= 0L) return
         val now = System.currentTimeMillis()
         scope.launch(Dispatchers.IO) {
             delay(PART_CLEANUP_DELAY_MS)
-            sweepCancelPartFiles(dirs, sinceMs, now)
+            sweepCancelPartFiles(
+                dirs, sinceMs, now, identities = identities,
+            )
         }
     }
 
@@ -2287,6 +2360,8 @@ object DownloadQueue {
         taskStartMs: Long,
         nowMs: Long,
         otherActive: Boolean = false,
+        identities: Set<DownloadIntegrity.OutputIdentity> =
+            emptySet(),
     ) {
         dirs.distinctBy { it.absolutePath }.forEach { dir ->
             dir.listFiles()?.forEach { file ->
@@ -2294,6 +2369,7 @@ object DownloadQueue {
                     DownloadIntegrity.shouldSweepOnCancel(
                         file.name, file.lastModified(),
                         nowMs, taskStartMs, otherActive,
+                        identities,
                     )
                 ) {
                     file.delete()

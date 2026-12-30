@@ -55,9 +55,49 @@ sealed interface VoiceCommand {
     data class StartAutoDj(
         val category: ContentCategory?,
     ) : VoiceCommand
+
+    /**
+     * Open the Podcast tab (v4.50 Core 8). Navigation
+     * only, exactly like a section: "podcast chalao"
+     * must never fall through to Play and resume a
+     * library song the driver did not ask for.
+     */
+    data object OpenPodcast : VoiceCommand
+
+    /** Open Live Radio (v4.50 Core 8), navigation only. */
+    data object OpenRadio : VoiceCommand
+
+    /**
+     * Shuffle switch (v4.50 Core 8): true = on,
+     * false = off, null = toggle (bare "shuffle").
+     * "shuffle chalao" is this, never a plain Play.
+     */
+    data class SetShuffle(
+        val enabled: Boolean?,
+    ) : VoiceCommand
+
+    /** Repeat switch (v4.50 Core 8); null = cycle. */
+    data class SetRepeat(
+        val mode: VoiceRepeatMode?,
+    ) : VoiceCommand
+
+    /**
+     * Sleep timer (v4.50 Core 8): exactly one of a
+     * minute count, end-of-track, or cancel. A bare
+     * "sleep chalao" names no length, so it is
+     * refused out loud instead of guessing one.
+     */
+    data class SleepTimer(
+        val minutes: Int? = null,
+        val endOfTrack: Boolean = false,
+        val cancel: Boolean = false,
+    ) : VoiceCommand
 }
 
-enum class VoiceRefusal { DESTRUCTIVE, NEGATED }
+/** Repeat modes voice can name (v4.50 Core 8). */
+enum class VoiceRepeatMode { OFF, ALL, ONE }
+
+enum class VoiceRefusal { DESTRUCTIVE, NEGATED, UNSUPPORTED }
 
 sealed interface VoiceParseResult {
     data class Command(val command: VoiceCommand) : VoiceParseResult
@@ -114,6 +154,67 @@ object VoiceCommandParser {
         "آٹو ڈی جے", "آٹو ڈیجی",
     )
 
+    // Wrong-content guards (v4.50 Core 8): phrases
+    // whose words only LOOK like transport. "non stop
+    // qawwali" is a kind of qawwali, not a stop order;
+    // "band baja" is a wedding band, not "band karo".
+    // The phrase is lifted out before PAUSE is read,
+    // and what remains decides: a named section opens,
+    // an explicit pause word outside the phrase still
+    // pauses, anything else is refused — never a
+    // guessed Play/Pause over the wrong content.
+    private val CONTENT_PHRASES = listOf(
+        "non stop", "nonstop", "band baja",
+        "بینڈ باجا", "نان اسٹاپ",
+    )
+
+    // Named content / switches (v4.50 Core 8),
+    // recognised BEFORE transport and Play, so
+    // "podcast chalao" can never resume the library.
+    private val PODCAST_WORDS = listOf(
+        "podcast", "podcasts", "پوڈکاسٹ",
+    )
+    private val RADIO_WORDS = listOf(
+        "radio", "fm radio", "live radio", "ریڈیو",
+    )
+    private val SHUFFLE_WORDS = listOf(
+        "shuffle", "random", "شفل",
+    )
+    private val REPEAT_WORDS = listOf(
+        "repeat", "dohrao", "dohrayein", "دہراؤ", "دہرائیں",
+    )
+    private val SLEEP_WORDS = listOf(
+        "sleep", "sleep timer", "neend", "نیند",
+    )
+
+    // End-of-track sleep named without the word
+    // sleep: "gana khatam honay par band karo".
+    private val SLEEP_END_PHRASES = listOf(
+        "end of track", "gana khatam", "track khatam",
+        "song khatam", "گانا ختم", "ٹریک ختم",
+    )
+
+    private val SWITCH_OFF = listOf(
+        "off", "band", "بند",
+    )
+    private val SWITCH_ON = listOf(
+        "on", "chalao", "chalayein", "lagao", "lagayein",
+        "shuru", "play", "چلاؤ", "چلائیں", "لگائیں",
+    )
+
+    // Spoken minute counts for the sleep timer.
+    private val MINUTE_WORDS = mapOf(
+        "five" to 5, "ten" to 10, "fifteen" to 15,
+        "twenty" to 20, "thirty" to 30, "forty" to 40,
+        "forty five" to 45, "sixty" to 60,
+        "paanch" to 5, "das" to 10, "pandrah" to 15,
+        "bees" to 20, "tees" to 30, "chalees" to 40,
+        "paintalis" to 45, "saath" to 60, "sath" to 60,
+        "پانچ" to 5, "دس" to 10, "پندرہ" to 15,
+        "بیس" to 20, "تیس" to 30, "چالیس" to 40,
+        "پینتالیس" to 45, "ساٹھ" to 60,
+    )
+
     private val NEXT = listOf(
         "next", "agla", "agli", "skip", "اگلا", "اگلی",
     )
@@ -165,6 +266,149 @@ object VoiceCommandParser {
                 (_, words) -> words.any { hasPhrase(text, it) }
             }?.first
             return command(VoiceCommand.StartAutoDj(named))
+        }
+        // Wrong-content phrases first (v4.50 Core 8):
+        // the phrase is lifted out, the remainder
+        // decides, and a bare remainder is refused
+        // instead of guessed into Play or Pause.
+        if (CONTENT_PHRASES.any { hasPhrase(text, it) }) {
+            var remainder = " $text "
+            for (phrase in CONTENT_PHRASES) {
+                remainder = remainder.replace(
+                    " $phrase ", " ",
+                )
+            }
+            remainder = remainder.replace(
+                Regex("\\s+"), " ",
+            ).trim()
+            val guardedSection = SECTION_WORDS
+                .firstOrNull { (_, words) ->
+                    words.any { hasPhrase(remainder, it) }
+                }?.first
+            return when {
+                guardedSection != null &&
+                    FAVOURITE_WORDS.any {
+                        hasPhrase(remainder, it)
+                    } -> command(
+                    VoiceCommand.OpenSectionFavourites(
+                        guardedSection,
+                    ),
+                )
+                guardedSection != null -> command(
+                    VoiceCommand.OpenSection(guardedSection),
+                )
+                NEXT.any { hasPhrase(remainder, it) } ->
+                    command(VoiceCommand.Next)
+                PREVIOUS.any { hasPhrase(remainder, it) } ->
+                    command(VoiceCommand.Previous)
+                PAUSE.any { hasPhrase(remainder, it) } ->
+                    command(VoiceCommand.Pause)
+                else -> VoiceParseResult.Refused(
+                    VoiceRefusal.UNSUPPORTED,
+                )
+            }
+        }
+        // Named content / switches before transport
+        // and Play (v4.50 Core 8): the named thing is
+        // the command, never a library resume. An
+        // explicit pause word with no play word still
+        // pauses what is sounding ("podcast band
+        // karo"); shuffle/repeat/sleep read their own
+        // on/off words instead.
+        val pauseIntent = PAUSE.any { hasPhrase(text, it) } &&
+            PLAY.none { hasPhrase(text, it) }
+        if (PODCAST_WORDS.any { hasPhrase(text, it) }) {
+            return command(
+                if (pauseIntent) {
+                    VoiceCommand.Pause
+                } else {
+                    VoiceCommand.OpenPodcast
+                },
+            )
+        }
+        if (RADIO_WORDS.any { hasPhrase(text, it) }) {
+            return command(
+                if (pauseIntent) {
+                    VoiceCommand.Pause
+                } else {
+                    VoiceCommand.OpenRadio
+                },
+            )
+        }
+        if (SHUFFLE_WORDS.any { hasPhrase(text, it) }) {
+            return command(
+                VoiceCommand.SetShuffle(
+                    when {
+                        SWITCH_OFF.any {
+                            hasPhrase(text, it)
+                        } -> false
+                        SWITCH_ON.any {
+                            hasPhrase(text, it)
+                        } -> true
+                        else -> null
+                    },
+                ),
+            )
+        }
+        if (REPEAT_WORDS.any { hasPhrase(text, it) }) {
+            return command(
+                VoiceCommand.SetRepeat(
+                    when {
+                        SWITCH_OFF.any {
+                            hasPhrase(text, it)
+                        } -> VoiceRepeatMode.OFF
+                        listOf(
+                            "one", "single", "ek", "ایک",
+                        ).any { hasPhrase(text, it) } ->
+                            VoiceRepeatMode.ONE
+                        listOf(
+                            "all", "sab", "saray", "تمام",
+                        ).any { hasPhrase(text, it) } ->
+                            VoiceRepeatMode.ALL
+                        SWITCH_ON.any {
+                            hasPhrase(text, it)
+                        } -> VoiceRepeatMode.ALL
+                        else -> null
+                    },
+                ),
+            )
+        }
+        val sleepEndPhrase = SLEEP_END_PHRASES.any {
+            hasPhrase(text, it)
+        }
+        if (SLEEP_WORDS.any { hasPhrase(text, it) } ||
+            (sleepEndPhrase && listOf(
+                "band", "par", "honay", "hone",
+                "بند", "پر", "ہونے",
+            ).any { hasPhrase(text, it) })
+        ) {
+            val minutes = sleepMinutes(text)
+            return when {
+                sleepEndPhrase -> command(
+                    VoiceCommand.SleepTimer(
+                        endOfTrack = true,
+                    ),
+                )
+                minutes != null && minutes in 1..1440 ->
+                    command(
+                        VoiceCommand.SleepTimer(
+                            minutes = minutes,
+                        ),
+                    )
+                minutes != null -> VoiceParseResult
+                    .Refused(VoiceRefusal.UNSUPPORTED)
+                SWITCH_OFF.any { hasPhrase(text, it) } ||
+                    listOf("cancel", "khatam").any {
+                        hasPhrase(text, it)
+                    } -> command(
+                    VoiceCommand.SleepTimer(cancel = true),
+                )
+                // No length named: refuse out loud
+                // rather than guess a timer.
+                else -> VoiceParseResult.Refused(
+                    VoiceRefusal.UNSUPPORTED,
+                )
+            }
         }
         if (FAVOURITE_CURRENT.any { hasPhrase(text, it) }) {
             return command(VoiceCommand.FavouriteCurrent)
@@ -239,13 +483,39 @@ object VoiceCommandParser {
         VoiceParseResult.Command(command)
 
     /**
+     * Minute count named in a sleep utterance
+     * (v4.50 Core 8): a digit token wins, else a
+     * spoken number word. Null when no count is
+     * named; the caller refuses instead of guessing.
+     */
+    private fun sleepMinutes(text: String): Int? {
+        for (token in text.split(" ")) {
+            token.toIntOrNull()?.let { return it }
+        }
+        return MINUTE_WORDS.entries
+            .sortedByDescending { it.key.length }
+            .firstOrNull { (word, _) ->
+                hasPhrase(text, word)
+            }?.value
+    }
+
+    /**
      * Lowercase, drop punctuation (Urdu script letters survive),
      * collapse spaces, and strip polite filler so "zara agla
      * gana chalao please" is just the command.
      */
     internal fun normalize(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
-        var text = raw.lowercase()
+        // Urdu/Arabic digits fold to ASCII (v4.50
+        // Core 8) so "sleep ۱۵ minute" reads its count.
+        val folded = raw.map { ch ->
+            when (ch) {
+                in '۰'..'۹' -> '0' + (ch - '۰')
+                in '٠'..'٩' -> '0' + (ch - '٠')
+                else -> ch
+            }
+        }.joinToString("")
+        var text = folded.lowercase()
             .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
@@ -277,6 +547,12 @@ object VoicePlaybackPolicy {
     ): Boolean {
         if (!wasPlayingBeforeListening) return false
         val command = (result as? VoiceParseResult.Command)?.command
-        return command != VoiceCommand.Pause
+        // Pause stays paused; opening Podcast/Radio
+        // (v4.50 Core 8) must not resume the library
+        // song underneath the screen the driver asked
+        // for — that is the wrong content again.
+        return command != VoiceCommand.Pause &&
+            command != VoiceCommand.OpenPodcast &&
+            command != VoiceCommand.OpenRadio
     }
 }

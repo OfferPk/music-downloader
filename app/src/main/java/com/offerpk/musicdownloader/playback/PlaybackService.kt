@@ -43,6 +43,8 @@ import com.google.common.util.concurrent.SettableFuture
 import com.offerpk.musicdownloader.MainActivity
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.ai.AiRecordStore
+import com.offerpk.musicdownloader.ai.AiSongsStore
+import com.offerpk.musicdownloader.ai.AiTagPolicy
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ListeningGoals
 import com.offerpk.musicdownloader.data.Song
@@ -1414,7 +1416,14 @@ class PlaybackService : MediaLibraryService() {
         lastSearchQuery = MediaSearchPolicy.dedupeKey(query)
         lastSearchAtMs = now
         player.setMediaItems(
-            queue.map { it.toMediaItem(SEARCH_SOURCE) },
+            aiTaggedKeys().let { aiKeys ->
+                queue.map {
+                    it.toMediaItem(
+                        SEARCH_SOURCE,
+                        aiTaggedKeys = aiKeys,
+                    )
+                }
+            },
             0,
             queue.first().skipStartMs ?: 0L,
         )
@@ -3009,6 +3018,10 @@ class PlaybackService : MediaLibraryService() {
                     ?: currentCategory?.name,
                 podcastCategoryExtra = metadata?.extras
                     ?.getString(EXTRA_PODCAST_CATEGORY),
+                // AI stamp (v4.50 Core 9) for the
+                // widget pill/summary.
+                aiDownloadExtra = metadata?.extras
+                    ?.getBoolean(EXTRA_AI_DOWNLOAD) == true,
                 isPlaying = showsPause,
                 // Resume boolean only (v4.49 Enh5): the
                 // position itself never reaches the
@@ -3058,6 +3071,8 @@ class PlaybackService : MediaLibraryService() {
                 ?.getString(EXTRA_CATEGORY),
             podcastCategoryExtra = item?.mediaMetadata
                 ?.extras?.getString(EXTRA_PODCAST_CATEGORY),
+            aiDownloadExtra = item?.mediaMetadata?.extras
+                ?.getBoolean(EXTRA_AI_DOWNLOAD) == true,
             // Same intent truth for the tap (v4.45): a
             // buffering track pauses, it does not "play".
             isPlaying = showsPause,
@@ -3410,7 +3425,10 @@ class PlaybackService : MediaLibraryService() {
     ): List<MediaItem> {
         val source =
             LiveQueueTagPolicy.restoreQueueSource(plan.queueTag)
-        return plan.queue.map { it.toMediaItem(source) }
+        val aiKeys = aiTaggedKeys()
+        return plan.queue.map {
+            it.toMediaItem(source, aiTaggedKeys = aiKeys)
+        }
     }
 
     /** Apply a restore plan's repeat/shuffle to player + settings. */
@@ -3512,7 +3530,14 @@ class PlaybackService : MediaLibraryService() {
             null
         }
         player.setMediaItems(
-            queue.map { it.toMediaItem(queueSource) },
+            aiTaggedKeys().let { aiKeys ->
+                queue.map {
+                    it.toMediaItem(
+                        queueSource,
+                        aiTaggedKeys = aiKeys,
+                    )
+                }
+            },
             0, queue.first().skipStartMs ?: 0L,
         )
         player.prepare(); player.play()
@@ -4646,6 +4671,32 @@ class PlaybackService : MediaLibraryService() {
     private fun trackCount(count: Int): String =
         getString(R.string.auto_track_count, count)
 
+    /**
+     * AI entry keys (v4.50 Core 9): the shared
+     * AiTagPolicy answer, loaded once per browse /
+     * queue batch so every MediaItem this service
+     * builds carries the same AI mark the in-app
+     * lists show. A failed read tags nothing extra —
+     * the durable column still speaks in the mapper.
+     */
+    private fun aiTaggedKeys(): Set<Pair<String, String>> =
+        runCatching {
+            AiTagPolicy.taggedKeys(
+                AiSongsStore(this).load().entries,
+            )
+        }.getOrDefault(emptySet())
+
+    /**
+     * Section subtitle for one Auto item (v4.50
+     * Core 10): the strict section name, or the
+     * honest unknown wording — never Songs by
+     * default, so a mixed playlist row names itself.
+     */
+    private fun itemSectionLabel(song: Song): String =
+        ContentCategory.parseStrict(song.category)
+            ?.let { sectionLabel(it) }
+            ?: getString(R.string.category_unknown)
+
     private fun rootItem(): MediaItem =
         browsableNode(ROOT_ID, getString(R.string.app_name))
 
@@ -4680,8 +4731,21 @@ class PlaybackService : MediaLibraryService() {
             )
         }.toMutableList()
         app.libraryRepository.getLibrariesOnce().forEach { library ->
+            // Playable count subtitle (v4.50 Core 10):
+            // the same playable-only truth the
+            // children list shows, so the driver sees
+            // how much of this intentional (possibly
+            // mixed) playlist can really play.
+            val playableCount = withContext(Dispatchers.IO) {
+                playableCarSongs(
+                    app.libraryRepository
+                        .getLibrarySongsOnce(library.id),
+                ) { app.repository.audioFileExists(it) }
+                    .size
+            }
             nodes += browsableNode(
                 libraryNodeId(library.id), library.name,
+                trackCount(playableCount),
                 artworkPath = libraryArtworkPath(library),
             )
         }
@@ -4770,7 +4834,21 @@ class PlaybackService : MediaLibraryService() {
                 if (category == null) emptyList()
                 else sectionChildren(category)
             }
-            else -> songsOf(parentId).map { it.toMediaItem(parentId) }
+            else -> {
+                // Section + AI subtitle on every item
+                // (v4.50 Core 9/10): a mixed playlist
+                // row reads "Naat • AI • Artist" on the
+                // head unit; the mix itself is the
+                // user's intentional list, preserved.
+                val aiKeys = aiTaggedKeys()
+                songsOf(parentId).map { song ->
+                    song.toMediaItem(
+                        parentId,
+                        sectionLabel = itemSectionLabel(song),
+                        aiTaggedKeys = aiKeys,
+                    )
+                }
+            }
         }
 
     private suspend fun itemById(mediaId: String): MediaItem? = when {
@@ -4827,10 +4905,26 @@ class PlaybackService : MediaLibraryService() {
             val id = ExternalIntentionalPolicy.libraryIdOf(mediaId)
                 ?: return null
             app.libraryRepository.getLibraryById(id)
-                ?.let {
+                ?.let { library ->
+                    // Same playable-count subtitle as
+                    // the root node (v4.50 Core 10).
+                    val playableCount =
+                        withContext(Dispatchers.IO) {
+                            playableCarSongs(
+                                app.libraryRepository
+                                    .getLibrarySongsOnce(
+                                        library.id,
+                                    ),
+                            ) {
+                                app.repository
+                                    .audioFileExists(it)
+                            }.size
+                        }
                     browsableNode(
-                        mediaId, it.name,
-                        artworkPath = libraryArtworkPath(it),
+                        mediaId, library.name,
+                        trackCount(playableCount),
+                        artworkPath =
+                            libraryArtworkPath(library),
                     )
                 }
         }
@@ -4842,7 +4936,9 @@ class PlaybackService : MediaLibraryService() {
                 withContext(Dispatchers.IO) {
                     app.repository.getSongById(id)
                         ?.takeIf { app.repository.audioFileExists(it) }
-                        ?.toMediaItem()
+                        ?.toMediaItem(
+                            aiTaggedKeys = aiTaggedKeys(),
+                        )
                 }
             }
     }
@@ -5347,11 +5443,12 @@ class PlaybackService : MediaLibraryService() {
                     currentCategories,
                     candidates.map { it?.category },
                 ).toSet()
+                val aiKeys = aiTaggedKeys()
                 val kept = mediaItems.filterIndexed { index, _ ->
                     index in keptIndices
                 }.mapNotNull { item ->
                     item.mediaId.toLongOrNull()?.let { byId[it] }
-                        ?.toMediaItem()
+                        ?.toMediaItem(aiTaggedKeys = aiKeys)
                 }
                 future.set(kept)
             }
@@ -5385,7 +5482,14 @@ class PlaybackService : MediaLibraryService() {
                     resolveExternalQueue(mediaItems, startIndex)
                 future.set(
                     MediaSession.MediaItemsWithStartPosition(
-                        queue.map { it.toMediaItem(queueSource) },
+                        aiTaggedKeys().let { aiKeys ->
+                            queue.map {
+                                it.toMediaItem(
+                                    queueSource,
+                                    aiTaggedKeys = aiKeys,
+                                )
+                            }
+                        },
                         newStart,
                         startPositionMs,
                     ),
@@ -5425,6 +5529,7 @@ class PlaybackService : MediaLibraryService() {
                 // the subtitle; picking one queues only its
                 // section via onSetMediaItems, so playback
                 // never mixes.
+                val aiKeys = aiTaggedKeys()
                 val all = searchSongs(query)
                     .map { song ->
                         song.toMediaItem(
@@ -5432,6 +5537,7 @@ class PlaybackService : MediaLibraryService() {
                             sectionLabel = ContentCategory
                                 .parseStrict(song.category)
                                 ?.let { sectionLabel(it) },
+                            aiTaggedKeys = aiKeys,
                         )
                     }
                 // A head unit asking for a zero/negative page
