@@ -490,7 +490,7 @@
     <string name="data_saver_action_warn">صرف خبردار کریں</string>
     <string name="data_saver_action_pause">نئے ڈاؤن لوڈ روک دیں</string>
     <string name="data_saver_usage_measured">ناپا گیا استعمال — آج: %1$s · اس مہینے: %2$s</string>
-    <string name="data_saver_usage_note">ڈاؤن لوڈ کی پیش رفت سے ناپا گیا ہے (تقریباً): دوبارہ شروع ہونے والا ڈاؤن لوڈ اپنا پرانا حصہ دوبارہ گن سکتا ہے۔ ڈاؤن لوڈز اسکرین کا کل الگ اندازہ ہے، ناپا گیا استعمال نہیں۔</string>
+    <string name="data_saver_usage_note">ڈاؤن لوڈ کی پیش رفت سے ناپا گیا ہے (تقریباً): صرف نئے بائٹس گنے جاتے ہیں — دوبارہ شروع ہونے والا ڈاؤن لوڈ اپنا محفوظ حصہ دوبارہ نہیں گنتا۔ ڈاؤن لوڈز اسکرین کا کل الگ اندازہ ہے، ناپا گیا استعمال نہیں۔</string>
     <string name="data_saver_budget_warning">موبائل ڈیٹا بجٹ تقریباً ختم ہے (80%% یا زیادہ)۔ ڈاؤن لوڈ ابھی بھی شروع ہوں گے۔</string>
     <string name="data_saver_budget_paused">موبائل ڈیٹا بجٹ ختم — نئے ڈاؤن لوڈ رکے ہوئے ہیں۔ یہ Wi-Fi پر، بجٹ کی مدت دوبارہ شروع ہونے پر، یا پھر بھی ابھی ڈاؤن لوڈ کریں سے شروع ہوں گے۔</string>
     <string name="data_saver_a11y_choice">ڈیٹا بچانے کا انتخاب: %1$s</string>
@@ -625,6 +625,7 @@
     <string name="err_download_failed_connection">ڈاؤن لوڈ نہیں ہو سکا — دوبارہ کوشش کریں۔ تکنیکی وجہ تفصیل میں ہے۔</string>
     <string name="err_download_generic">ڈاؤن لوڈ مکمل نہیں ہو سکا — دوبارہ کوشش کریں یا دوسرا گانا دیکھیں۔ تکنیکی وجہ تفصیل میں ہے۔</string>
     <string name="err_download_storage">فون کی جگہ بھری ہوئی ہے یا دستیاب نہیں، اس لیے گانا محفوظ نہیں ہو سکا۔ کچھ جگہ خالی کر کے دوبارہ کوشش کریں — مسئلہ انٹرنیٹ کا نہیں ہے۔</string>
+    <string name="err_download_storage_estimate">اس ڈاؤن لوڈ کے لیے جگہ کم ہے: تقریباً %1$s چاہیے، لیکن صرف %2$s خالی ہے۔ کچھ جگہ خالی کر کے دوبارہ کوشش کریں — جو حصہ ڈاؤن لوڈ ہو چکا ہے وہ محفوظ رہے گا، اور مسئلہ انٹرنیٹ کا نہیں ہے۔</string>
     <string name="err_download_save_path">گانا ڈاؤن لوڈ ہو گیا مگر ایپ کے فولڈر میں محفوظ نہیں ہو سکا۔ آپ کی خالی جگہ مسئلہ نہیں ہے — تفصیل کھول کر وہ سطر بھیج دیں تاکہ اصل وجہ ٹھیک ہو سکے۔</string>
     <string name="err_update_no_space_detail">اپڈیٹ کے لیے جگہ کم ہے: مزید %1$s چاہیے، لیکن صرف %2$s خالی ہے۔ کچھ جگہ خالی کر کے دوبارہ کوشش کریں — جو حصہ ڈاؤن لوڈ ہو چکا ہے وہ محفوظ رہے گا۔</string>
     <string name="err_update_retrying_from">رابطہ ٹوٹ گیا — %2$s میں سے %1$s سے خودکار طور پر دوبارہ کوشش ہو رہی ہے۔ ڈاؤن لوڈ شدہ حصہ محفوظ ہے۔</string>
@@ -2457,6 +2458,7 @@
     <string name="settings_updates_last_checked_available">آخری جانچ %1$s · ورژن %2$s دستیاب ہے</string>
     <string name="settings_updates_last_checked_offline">آخری جانچ %1$s · انٹرنیٹ نہیں تھا</string>
     <string name="settings_updates_last_checked_server">آخری جانچ %1$s · سرور نے جواب نہیں دیا</string>
+    <string name="settings_updates_later_snoozed">آپ نے بعد میں دبایا تھا، اس لیے اپڈیٹ %1$s %2$s تک رکی ہوئی ہے۔ آپ جب چاہیں اوپر والے تازہ کاری کے بٹن سے شروع کر سکتے ہیں۔</string>
     <string name="ai_row_queued">ڈاؤن لوڈ قطار میں ہے</string>
     <string name="ai_row_missing_library">پہلے ڈاؤن لوڈ ہوا تھا — اب لائبریری میں نہیں</string>
     <string name="ai_row_failed">ڈاؤن لوڈ ناکام ہوا</string>
@@ -2708,4 +2710,5 @@
     <string name="v452c_car_volume_down">آواز کم</string>
     <string name="v452c_car_volume_up">آواز تیز</string>
     <string name="v452c_car_favourite_already">♥ پہلے ہی پسندیدہ ہے</string>
+    <string name="v453c_widget_no_previous">پچھلا ٹریک نہیں ہے</string>
 </resources>

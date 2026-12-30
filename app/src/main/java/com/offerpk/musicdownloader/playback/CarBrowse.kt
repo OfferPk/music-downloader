@@ -232,6 +232,32 @@ data class CarSearchSectionGroup(
 )
 
 /**
+ * Scored car-search group (v4.53 Core 9), internal:
+ * the browse group plus the facts the auto-play
+ * queue needs — the group's top score and its
+ * distinct exact-title candidates (before the
+ * result cap trims the list). Browse order is
+ * exactly [CarSearchSectionGroup]'s; only the
+ * queue builder reads the extra facts, so a list
+ * the driver can see and pick from never changes
+ * order because auto-play refused to guess.
+ */
+internal data class CarSearchScoredGroup(
+    val category: ContentCategory,
+    val songs: List<Song>,
+    val topScore: Int,
+    val exactTitleSongs: List<Song>,
+)
+
+/** One scored car-search row (v4.53 Core 9). */
+private data class CarSearchScoredRow(
+    val section: ContentCategory,
+    val song: Song,
+    val points: Int,
+    val exactTitle: Boolean,
+)
+
+/**
  * Voice-robust local search, section-grouped (v4.43).
  *
  * Matching is the library search's own ([LibrarySearchText]):
@@ -255,7 +281,17 @@ fun searchCarSongGroups(
     songs: List<Song>,
     query: String,
     limit: Int = CAR_SEARCH_LIMIT,
-): List<CarSearchSectionGroup> {
+): List<CarSearchSectionGroup> =
+    searchCarSongGroupsScored(songs, query, limit).map {
+        CarSearchSectionGroup(it.category, it.songs)
+    }
+
+/** [searchCarSongGroups] with scores (v4.53 Core 9). */
+internal fun searchCarSongGroupsScored(
+    songs: List<Song>,
+    query: String,
+    limit: Int = CAR_SEARCH_LIMIT,
+): List<CarSearchScoredGroup> {
     val parsed = parseCarQuery(query)
     // Re-fold the surviving tokens with the library
     // search's normaliser (Urdu digits, script variants)
@@ -276,10 +312,61 @@ fun searchCarSongGroups(
         return if (recent.isEmpty()) {
             emptyList()
         } else {
-            listOf(CarSearchSectionGroup(category, recent))
+            listOf(
+                CarSearchScoredGroup(
+                    category, recent,
+                    topScore = 0, exactTitleSongs = emptyList(),
+                ),
+            )
         }
     }
-    fun score(song: Song): Int? {
+    // Score plus exact-title truth (v4.53 Core 9):
+    // relevance 5 is the exact title (cross-script
+    // alias equality included, "dil" for دل), and
+    // a whole exact title carried in the query
+    // with only artist words around it ("Ya Nabi
+    // Artist" from structured extras) is exact
+    // too. The favourite +5 still orders the
+    // browse list, but it never breaks an
+    // exact-title tie for auto-play — see
+    // MediaSearchPolicy.
+    fun exactTitleWithArtist(
+        indexed: LibrarySearchText.IndexedSong,
+    ): Boolean {
+        val titleWords = indexed.titleWords
+        if (titleWords.isEmpty() ||
+            tokens.size <= titleWords.size
+        ) {
+            return false
+        }
+        val artistWords = indexed.normalizedArtist
+            .split(' ').filter { it.isNotEmpty() }
+        if (artistWords.isEmpty()) return false
+        for (start in 0..tokens.size - titleWords.size) {
+            val span = tokens.subList(
+                start, start + titleWords.size,
+            )
+            val titleExact = titleWords.indices.all { i ->
+                titleWords[i] == span[i] ||
+                    titleWords[i] in
+                    LibrarySearchText.expandToken(span[i])
+            }
+            if (!titleExact) continue
+            val rest = tokens.filterIndexed { i, _ ->
+                i !in start until start + titleWords.size
+            }
+            if (rest.isNotEmpty() && rest.all { token ->
+                    LibrarySearchText.matchesToken(
+                        token, artistWords,
+                    )
+                }
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+    fun score(song: Song): Pair<Int, Boolean>? {
         val indexed = LibrarySearchText.indexSong(song)
         val words = indexed.titleWords +
             indexed.normalizedArtist.split(' ')
@@ -288,46 +375,59 @@ fun searchCarSongGroups(
             LibrarySearchText.matchesToken(token, words)
         } || LibrarySearchText.compactMatches(tokens, words)
         if (!matched) return null
-        var points = LibrarySearchText.relevance(indexed, tokens) * 20
+        val relevance =
+            LibrarySearchText.relevance(indexed, tokens)
+        var points = relevance * 20
         if (song.isFavourite) points += 5
-        return points
+        return points to (
+            relevance == 5 || exactTitleWithArtist(indexed)
+            )
     }
     val scored = scoped.mapNotNull { song ->
         val section = ContentCategory.parseStrict(song.category)
             ?: return@mapNotNull null
-        score(song)?.let { Triple(section, song, it) }
+        score(song)?.let { (points, exact) ->
+            CarSearchScoredRow(section, song, points, exact)
+        }
     }
     val groups = scored
-        .groupBy { it.first }
+        .groupBy { it.section }
         .map { (category, rows) ->
             val ordered = rows.sortedWith(
-                compareByDescending<Triple<ContentCategory, Song, Int>> {
-                    it.third
-                }
-                    .thenByDescending { it.second.dateAdded }
-                    .thenByDescending { it.second.id },
+                compareByDescending<CarSearchScoredRow> { it.points }
+                    .thenByDescending { it.song.dateAdded }
+                    .thenByDescending { it.song.id },
             )
-            Triple(
-                category,
-                ordered.map { it.second },
-                ordered.first().third,
+            CarSearchScoredGroup(
+                category = category,
+                songs = ordered.map { it.song },
+                topScore = ordered.first().points,
+                // Distinct rows only: the same row
+                // listed twice is one candidate,
+                // never an ambiguity of itself.
+                exactTitleSongs = ordered
+                    .filter { it.exactTitle }
+                    .map { it.song }
+                    .distinctBy { it.id },
             )
         }
         .sortedWith(
-            compareByDescending<Triple<ContentCategory, List<Song>, Int>> {
-                it.third
-            }.thenBy { it.first.ordinal },
+            compareByDescending<CarSearchScoredGroup> {
+                it.topScore
+            }.thenBy { it.category.ordinal },
         )
     // The limit caps the whole result; later groups are
     // trimmed first so the best section stays complete.
+    // exactTitleSongs stays the pre-cap list, so a
+    // trimmed-away exact rival still blocks a guess.
     var remaining = limit.coerceAtLeast(0)
-    val capped = mutableListOf<CarSearchSectionGroup>()
-    for ((category, groupSongs, _) in groups) {
+    val capped = mutableListOf<CarSearchScoredGroup>()
+    for (group in groups) {
         if (remaining <= 0) break
-        val kept = groupSongs.take(remaining)
+        val kept = group.songs.take(remaining)
         remaining -= kept.size
         if (kept.isNotEmpty()) {
-            capped += CarSearchSectionGroup(category, kept)
+            capped += group.copy(songs = kept)
         }
     }
     return capped

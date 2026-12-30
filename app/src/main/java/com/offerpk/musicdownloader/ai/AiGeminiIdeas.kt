@@ -276,6 +276,17 @@ object AiGeminiIdeasPolicy {
         "full", "song", "songs", "hd", "4k", "mp3",
         "youtube", "feat", "featuring", "ft", "remix",
         "version", "new", "latest",
+        // v4.53 Core 6: Urdu-script upload dressing,
+        // token-exact like the Latin words above —
+        // آفیشل/ویڈیو/آڈیو/ریمکس are the same noise as
+        // official/video/audio/remix. Folded forms
+        // (افیشل، اڈیو) are what normalizeKey sees;
+        // raw forms keep legacyNormalizeKey honest.
+        // گانا is deliberately NOT here: mid-title it
+        // is a real word, only a trailing one strips
+        // (see stripTombstoneNoise).
+        "آفیشل", "افیشل", "ویڈیو", "آڈیو", "اڈیو",
+        "ریمکس",
     )
 
     /**
@@ -394,6 +405,14 @@ object AiGeminiIdeasPolicy {
         // v4.50 Core 7: "(Extended Mix)" must
         // canonicalise to the deleted plain title.
         "mix",
+        // v4.53 Core 6: Urdu-script variant dressing,
+        // token-exact, folded forms (لائیو folds to
+        // لاییو) — a deleted song returning as
+        // "دل لائیو" / "دل کور" / "دل سلو ریورب" is
+        // the same song for the tombstone, exactly
+        // like live/cover/slowed/reverb. Substring
+        // never counts: کورس keeps its identity.
+        "لاییو", "کور", "سلو", "ریورب",
     )
 
     // Tempo-shifting variant marks only (v4.11): these earn
@@ -406,6 +425,11 @@ object AiGeminiIdeasPolicy {
         "unplugged", "mashup", "bassboosted",
         "piano", "guitar", "female", "male", "duet",
         "remastered", "remaster", "extended",
+        // v4.53 Core 6: Urdu variant marks earn the
+        // same wider duration window (folded forms).
+        // آفیشل/ویڈیو/آڈیو/گانا do not — dressing
+        // does not change length.
+        "لاییو", "ریمکس", "کور", "سلو", "ریورب",
     )
 
     private fun stripTombstoneNoise(key: String): String =
@@ -422,6 +446,21 @@ object AiGeminiIdeasPolicy {
             .split(' ')
             .filter {
                 it.isNotBlank() && it !in TOMBSTONE_NOISE_WORDS
+            }
+            // v4.53 Core 6: one TRAILING گانا is upload
+            // dressing ("دل گانا" == "دل"), stripped
+            // after the noise above so "دل گانا لائیو"
+            // canonicalises too. A leading/mid-title
+            // گانا is a real word and stays; a lone
+            // گانا stays for the noise-only bucket.
+            .let { tokens ->
+                if (tokens.size > 1 &&
+                    tokens.last() == "گانا"
+                ) {
+                    tokens.dropLast(1)
+                } else {
+                    tokens
+                }
             }
             .joinToString(" ")
 
@@ -462,7 +501,14 @@ object AiGeminiIdeasPolicy {
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() }
         return tokens.isNotEmpty() && tokens.all {
-            it in NOISE_WORDS || it in TOMBSTONE_NOISE_WORDS
+            it in NOISE_WORDS ||
+                it in TOMBSTONE_NOISE_WORDS ||
+                // v4.53 Core 6: a title that is only
+                // گانا (plus dressing) carries no song
+                // identity, like a lone "Song". With a
+                // real word beside it, it is not
+                // noise-only and keeps that identity.
+                it == "گانا"
         }
     }
 
@@ -901,9 +947,23 @@ object AiGeminiIdeasPolicy {
                 ) {
                     return@mapNotNull null
                 }
+                // v4.53 Core 5: conflicting Naat +
+                // Qawwali evidence is unknown here,
+                // never Qawwali first-wins — and unlike
+                // a plain unknown, a liked artist does
+                // NOT clear it: it is doubtful, so a
+                // taste match holds it for Review and
+                // the user picks the section.
+                val conflict = ContentCategoryClassifier
+                    .hasConflictingStrongEvidence(
+                        result.title, result.artist,
+                    )
                 val detected = ContentCategoryClassifier
-                    .classifyForAi(result.title, result.artist)
+                    .classifyForAiUnambiguous(
+                        result.title, result.artist,
+                    )
                 val doubtful = when {
+                    conflict -> true
                     detected == profile.category -> false
                     detected == null && likedArtist(result) ->
                         false
@@ -1130,9 +1190,22 @@ object AiGeminiIdeasPolicy {
         ) {
             return GateBlock.MUTED_SOURCE
         }
+        // Manual Review pick: the user chose the
+        // section, so even conflicting evidence may
+        // land there — tombstone/mute above still
+        // blocked first (v4.53 Core 5).
         if (userChoseCategory) return null
+        // v4.53 Core 5: conflicting Naat + Qawwali
+        // evidence is unknown, and unknownAllowed
+        // (a queued/index retry) never admits it —
+        // only the user's own pick above does.
+        if (ContentCategoryClassifier
+                .hasConflictingStrongEvidence(title, artist)
+        ) {
+            return GateBlock.UNKNOWN_CATEGORY
+        }
         val detected = ContentCategoryClassifier
-            .classifyForAi(title, artist)
+            .classifyForAiUnambiguous(title, artist)
         return when {
             detected == category -> null
             detected == null && unknownAllowed -> null

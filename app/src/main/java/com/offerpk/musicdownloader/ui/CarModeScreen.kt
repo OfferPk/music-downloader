@@ -222,6 +222,14 @@ fun CarModeScreen(
     onVoiceListeningStart: () -> Unit = {},
     onVoiceListeningEnd: (com.offerpk.musicdownloader.playback
         .VoiceParseResult?) -> Unit = {},
+    /**
+     * Ducked-resume outcome of a named play
+     * resolved here (v4.53 Core 10): true means
+     * resume the ducked track if one was
+     * playing. The caller owns the player and
+     * the was-playing truth.
+     */
+    onVoiceDuckedResumeOverride: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // Playable-only (v3.79): missing-file tracks are not
@@ -632,6 +640,12 @@ fun CarModeScreen(
                             // a plain resume of the
                             // wrong track. Unknown rows
                             // are never candidates.
+                            // A hijack candidate (v4.53
+                            // Core 10) is exact-only in
+                            // this shown/named scope:
+                            // ambiguous denies with no
+                            // fallback, no exact runs
+                            // the original command.
                             val scope = com.offerpk
                                 .musicdownloader.playback
                                 .VoiceNamedPlayPolicy
@@ -641,6 +655,31 @@ fun CarModeScreen(
                                     playingCategory =
                                         currentSong?.category,
                                 ) ?: state.section
+                            // Ducked truth (v4.53
+                            // Core 10) reported to the
+                            // player owner per outcome.
+                            fun reportDucked(
+                                found: Boolean,
+                                ambiguous: Boolean,
+                            ) {
+                                onVoiceDuckedResumeOverride(
+                                    com.offerpk
+                                        .musicdownloader
+                                        .playback
+                                        .VoicePlaybackPolicy
+                                        .shouldResumeDuckedAfterNamed(
+                                            found = found,
+                                            ambiguous =
+                                                ambiguous,
+                                            fallback =
+                                                command.fallback,
+                                            negated =
+                                                command.negated,
+                                            wasPlayingBeforeListening =
+                                                true,
+                                        ),
+                                )
+                            }
                             when (
                                 val found = com.offerpk
                                     .musicdownloader.playback
@@ -650,13 +689,19 @@ fun CarModeScreen(
                                         command.query,
                                         scope,
                                         exactOnly =
-                                            command.negated,
+                                            command.negated ||
+                                                command.fallback !=
+                                                null,
                                     )
                             ) {
                                 is com.offerpk
                                     .musicdownloader.playback
                                     .VoiceNamedPlayPolicy
                                     .Result.Found -> {
+                                    reportDucked(
+                                        found = true,
+                                        ambiguous = false,
+                                    )
                                     val song = found.song
                                     val section =
                                         ContentCategory
@@ -696,27 +741,129 @@ fun CarModeScreen(
                                 is com.offerpk
                                     .musicdownloader.playback
                                     .VoiceNamedPlayPolicy
-                                    .Result.Ambiguous ->
+                                    .Result.Ambiguous -> {
+                                    // No fallback on an
+                                    // ambiguous exact
+                                    // title, and no ducked
+                                    // resume under it.
+                                    reportDucked(
+                                        found = false,
+                                        ambiguous = true,
+                                    )
                                     namedPlayDenialFeedback(
                                         command.query, scope,
                                         ambiguous = true,
                                     )
+                                }
                                 com.offerpk
                                     .musicdownloader.playback
                                     .VoiceNamedPlayPolicy
-                                    .Result.NotFound ->
-                                    if (command.negated) {
-                                        VoiceFeedback(
-                                            R.string
-                                                .voice_refused_negated,
-                                        )
-                                    } else {
-                                        namedPlayDenialFeedback(
-                                            command.query,
-                                            scope,
-                                            ambiguous = false,
-                                        )
+                                    .Result.NotFound -> {
+                                    reportDucked(
+                                        found = false,
+                                        ambiguous = false,
+                                    )
+                                    val fallback =
+                                        command.fallback
+                                    val fallbackCommand =
+                                        (fallback as? com
+                                            .offerpk
+                                            .musicdownloader
+                                            .playback
+                                            .VoiceParseResult
+                                            .Command)?.command
+                                    when {
+                                        // Section /
+                                        // favourites
+                                        // fallbacks
+                                        // switch this
+                                        // dashboard, as
+                                        // the bare
+                                        // commands do
+                                        // above; every
+                                        // other original
+                                        // command runs
+                                        // through the
+                                        // caller's
+                                        // handler
+                                        // unchanged.
+                                        fallbackCommand is
+                                            com.offerpk
+                                                .musicdownloader
+                                                .playback
+                                                .VoiceCommand
+                                                .OpenSection -> {
+                                            sectionName =
+                                                fallbackCommand
+                                                    .category
+                                                    .name
+                                            VoiceFeedback(
+                                                R.string
+                                                    .voice_done_section,
+                                                categoryLabels
+                                                    .getValue(
+                                                        fallbackCommand
+                                                            .category,
+                                                    ),
+                                            )
+                                        }
+                                        fallbackCommand ==
+                                            com.offerpk
+                                                .musicdownloader
+                                                .playback
+                                                .VoiceCommand
+                                                .OpenFavourites -> {
+                                            listKindName =
+                                                CarListKind
+                                                    .FAVOURITES
+                                                    .name
+                                            VoiceFeedback(
+                                                R.string
+                                                    .voice_done_favourites,
+                                            )
+                                        }
+                                        fallbackCommand is
+                                            com.offerpk
+                                                .musicdownloader
+                                                .playback
+                                                .VoiceCommand
+                                                .OpenSectionFavourites -> {
+                                            sectionName =
+                                                fallbackCommand
+                                                    .category
+                                                    .name
+                                            listKindName =
+                                                CarListKind
+                                                    .FAVOURITES
+                                                    .name
+                                            VoiceFeedback(
+                                                R.string
+                                                    .voice_done_section_favourites,
+                                                categoryLabels
+                                                    .getValue(
+                                                        fallbackCommand
+                                                            .category,
+                                                    ),
+                                            )
+                                        }
+                                        fallback != null ->
+                                            onVoiceResult(
+                                                fallback,
+                                            )
+                                        command.negated ->
+                                            VoiceFeedback(
+                                                R.string
+                                                    .voice_refused_negated,
+                                            )
+                                        else ->
+                                            namedPlayDenialFeedback(
+                                                command.query,
+                                                scope,
+                                                ambiguous =
+                                                    false,
+                                            )
                                     }
+                                }
                             }
                         }
                         else -> onVoiceResult(result)

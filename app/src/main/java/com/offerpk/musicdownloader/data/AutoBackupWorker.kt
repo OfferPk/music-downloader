@@ -153,6 +153,19 @@ class AutoBackupWorker(
                     null
                 }
             },
+            // Facebook tab choice rides the
+            // auto-backup too (v4.53 Core 4): read
+            // from the engine's own prefs; strict
+            // enum validation happens in the
+            // snapshot, absent stays absent.
+            facebookOptionsProvider = {
+                val prefs = context.getSharedPreferences(
+                    "facebook_download",
+                    Context.MODE_PRIVATE,
+                )
+                prefs.getString("mode", null) to
+                    prefs.getString("video_quality", null)
+            },
         ).exportJson()
         val now = System.currentTimeMillis()
         val file = tree.createFile(

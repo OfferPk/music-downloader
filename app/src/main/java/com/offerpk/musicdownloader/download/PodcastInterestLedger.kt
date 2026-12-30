@@ -183,6 +183,16 @@ object PodcastInterestLedgerPolicy {
     /** A heard category's weight floor, in minutes. */
     const val MIN_CATEGORY_MINUTES = 0.05
 
+    /**
+     * Skip-only negative bound, in minutes (v4.53
+     * Enh 2): a category Chief only ever quick-skips
+     * carries a signed internal weight down to this
+     * floor — one episode's penalty ceiling — however
+     * many episodes were skipped. Display clamps it
+     * to zero; ranking sinks it below unknown.
+     */
+    const val MAX_NEGATIVE_CATEGORY_MINUTES = 10.0
+
     private const val MAX_ACCRUED_MS =
         7L * 24L * 3_600_000L
     private const val MAX_FILE_CHARS = 1_000_000
@@ -499,7 +509,16 @@ object PodcastInterestLedgerPolicy {
      * with it), else for the category stored at
      * accrual. Quick-skip penalty subtracts, floored
      * so a heard category keeps a positive weight —
-     * it sinks, it never disappears.
+     * it sinks, it never disappears. A SKIP-ONLY
+     * category (no heard minutes, v4.53 Enh 2) reads
+     * signed negative, bounded by
+     * [MAX_NEGATIVE_CATEGORY_MINUTES], instead of
+     * the penalty being ignored at zero: display
+     * percent/bar clamp it to 0 (percents still sum
+     * to 100 over the positive fields), ranking
+     * sinks it below an unknown field, and reset
+     * clears it with every other weight. Phone-only,
+     * like the whole ledger.
      */
     fun weights(
         state: PodcastInterestLedgerState,
@@ -535,7 +554,11 @@ object PodcastInterestLedgerPolicy {
         return PodcastCategory.entries.associateWith { category ->
             val gross = heard[category] ?: 0.0
             if (gross <= 0.0) {
-                0.0
+                // Skip-only signed (v4.53 Enh 2).
+                -minOf(
+                    penalty[category] ?: 0.0,
+                    MAX_NEGATIVE_CATEGORY_MINUTES,
+                )
             } else {
                 maxOf(
                     gross - (penalty[category] ?: 0.0),

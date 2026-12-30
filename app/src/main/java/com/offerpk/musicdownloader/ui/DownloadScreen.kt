@@ -1611,6 +1611,22 @@ fun DownloadScreen(
                             .onSurfaceVariant,
                     )
                 }
+                // v4.53 Core 2: Later snooze truth —
+                // the paused version and its resume
+                // time, never a silent idle row.
+                val laterSnooze by updateViewModel
+                    .laterSnooze.collectAsState()
+                updateLaterSnoozeText(laterSnooze)
+                    ?.let { line ->
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = MaterialTheme
+                                .colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
             }
             IconButton(
                 onClick = { updateViewModel.checkManually() },

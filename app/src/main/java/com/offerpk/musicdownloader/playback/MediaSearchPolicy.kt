@@ -88,6 +88,25 @@ object MediaSearchPolicy {
      * Queue for a voice search over the playable library:
      * top hit first, then only its section. Empty when the
      * query matches nothing playable.
+     *
+     * Exact-title ambiguity (v4.53 Core 9): when more
+     * than one distinct track carries the exact spoken
+     * title — across sections, or inside one section —
+     * the queue is empty and nothing is guessed. The
+     * browse list keeps its old order (score, favourite,
+     * newest; Songs group first on a tie) for a driver
+     * who can see and pick, but auto-play has no eyes:
+     * a favourite flag, a newer date or the Songs-first
+     * tie-break must never silently choose a section
+     * or a track. A spoken section hint narrows the
+     * search first, so a unique exact title inside the
+     * named section still plays; unknown-category rows
+     * are never candidates. Non-exact top hits keep
+     * the old behaviour, and a section-only request
+     * ("play naat") still queues that section's recent
+     * tracks. The scored search runs uncapped here so
+     * an exact rival past the browse limit still
+     * blocks the guess.
      */
     fun queueForSearch(
         songs: List<Song>,
@@ -95,7 +114,21 @@ object MediaSearchPolicy {
         smartShuffleEnabled: Boolean = true,
         seed: Long? = null,
     ): List<Song> {
-        val topHit = searchCarSongs(songs, query).firstOrNull()
+        val groups = searchCarSongGroupsScored(
+            songs, query, Int.MAX_VALUE,
+        )
+        val exactCandidates = groups
+            .flatMap { it.exactTitleSongs }
+            .distinctBy { it.id }
+        if (exactCandidates.size > 1) {
+            return emptyList()
+        }
+        // A unique exact candidate is the top hit
+        // even when browse scoring (favourite,
+        // newest) put another row first — the
+        // spoken title + artist named this track.
+        val topHit = exactCandidates.singleOrNull()
+            ?: groups.firstOrNull()?.songs?.firstOrNull()
             ?: return emptyList()
         return buildLazyQueue(
             songs,

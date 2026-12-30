@@ -129,6 +129,19 @@ data class UpdateLastCheck(
     val versionName: String = "",
 )
 
+/**
+ * A live Later snooze for the Settings row
+ * (v4.53 Core 2): which version Chief put off and
+ * when automatic starts may resume. Null when no
+ * snooze binds — the row then says nothing extra,
+ * exactly as before.
+ */
+data class UpdateLaterSnooze(
+    val versionCode: Long,
+    val versionName: String,
+    val untilMs: Long,
+)
+
 object UpdateTruthPolicy {
 
     /** Mirrors manualInstall()'s own branching. */
@@ -408,6 +421,87 @@ class UpdateViewModel(
     val lastCheck: StateFlow<UpdateLastCheck> =
         _lastCheck.asStateFlow()
 
+    /**
+     * Live Later snooze (v4.53 Core 2), seeded from
+     * the persisted record so the Settings row tells
+     * the truth on the first frame after a relaunch:
+     * this version is paused until then, and no
+     * automatic start will touch it meanwhile.
+     */
+    private val _laterSnooze =
+        MutableStateFlow(currentSnooze())
+    val laterSnooze: StateFlow<UpdateLaterSnooze?> =
+        _laterSnooze.asStateFlow()
+
+    /** The persisted snooze if it still binds now. */
+    private fun currentSnooze(): UpdateLaterSnooze? {
+        val code = settings.updateLaterSnoozeVersionCode
+        val until = settings.updateLaterSnoozeUntilMs
+        return if (UpdateDownloadPolicy.laterSnoozeActive(
+                code, until, code,
+                System.currentTimeMillis(),
+            )
+        ) {
+            UpdateLaterSnooze(
+                versionCode = code,
+                versionName = UpdateTruthPolicy.scrubVersion(
+                    settings.updateLaterSnoozeVersionName,
+                ),
+                untilMs = until,
+            )
+        } else {
+            null
+        }
+    }
+
+    /** True while Later still binds [versionCode]. */
+    private fun snoozed(versionCode: Long): Boolean =
+        settings.updateLaterSnoozed(
+            versionCode, System.currentTimeMillis(),
+        )
+
+    /**
+     * End the snooze (manual tap, newer version,
+     * expiry, pending record gone) and disarm any
+     * wake state that was suppressed by it, so the
+     * next sync arms from the live gate truths.
+     */
+    private fun clearSnooze() {
+        if (settings.updateLaterSnoozeVersionCode <= 0L &&
+            _laterSnooze.value == null
+        ) {
+            return
+        }
+        settings.clearUpdateLaterSnooze()
+        _laterSnooze.value = null
+        runCatching {
+            DownloadScheduleWork.sync(
+                getApplication<Application>(),
+            )
+        }
+    }
+
+    /** Later tapped: pause this version for 24 hours. */
+    private fun setSnooze(
+        versionCode: Long,
+        versionName: String,
+    ) {
+        if (versionCode <= 0L) return
+        val until = UpdateDownloadPolicy
+            .laterSnoozeUntilMs(System.currentTimeMillis())
+        settings.saveUpdateLaterSnooze(
+            versionCode,
+            UpdateTruthPolicy.scrubVersion(versionName),
+            until,
+        )
+        _laterSnooze.value = UpdateLaterSnooze(
+            versionCode = versionCode,
+            versionName =
+                UpdateTruthPolicy.scrubVersion(versionName),
+            untilMs = until,
+        )
+    }
+
     /** Exact action the manual button would take now. */
     fun currentManualAction(): UpdateManualAction =
         UpdateTruthPolicy.manualAction(
@@ -542,6 +636,11 @@ class UpdateViewModel(
                 wifiBlocked = settings.wifiOnlyDownloads &&
                     isMetered(getApplication()),
                 budgetPaused = budgetPaused(),
+                // v4.53 Core 1: name the schedule
+                // blocker too, so its wake arms and
+                // the Wi-Fi wake suppresses on
+                // validated Wi-Fi instead of looping.
+                scheduleBlocked = maintenanceScheduleWait(),
             )
         settings.updateGateParked = true
         runCatching {
@@ -586,6 +685,7 @@ class UpdateViewModel(
             wifiBlocked = settings.wifiOnlyDownloads &&
                 isMetered(getApplication()),
             budgetPaused = budgetPaused(),
+            scheduleBlocked = maintenanceScheduleWait(),
         )
         if (reason == settings.updateGateParkReason) {
             return
@@ -611,12 +711,15 @@ class UpdateViewModel(
             val parked = _state.value as?
                 UpdateState.Available ?: return@launch
             if (parked.release != release) return@launch
+            // v4.53 Core 2: Later outranks the wake.
+            if (snoozed(release.versionCode)) return@launch
             val gate = UpdateDownloadPolicy.launchResumeGate(
                 installing = false,
                 wifiOnlyDownloads =
                     settings.wifiOnlyDownloads,
                 metered = isMetered(getApplication()),
                 budgetPaused = budgetPaused(),
+                scheduleWait = maintenanceScheduleWait(),
             )
             if (gate !=
                 UpdateDownloadPolicy.LaunchResumeGate.RESUME
@@ -659,6 +762,13 @@ class UpdateViewModel(
             is UpdateState.NeedsPermission -> return
             else -> Unit
         }
+        // v4.53 Core 2: a snoozed version never
+        // auto-starts from a wake, whatever armed it.
+        val snoozeTarget = gateWakeRelease?.versionCode
+            ?: settings.updateDownloadVersionCode
+        if (snoozeTarget > 0L && snoozed(snoozeTarget)) {
+            return
+        }
         val release = gateWakeRelease
         if (release != null) {
             recheckGateWake(gateWakeGeneration.get())
@@ -667,15 +777,29 @@ class UpdateViewModel(
         }
     }
 
-    /** Live auto-transfer gate check (v4.32). */
+    /**
+     * Live transfer gate check (v4.32; schedule
+     * v4.53 Core 1). AUTO transfers obey Wi-Fi,
+     * budget and the download schedule at every
+     * attempt and mid-transfer recheck; a manual
+     * tap is exempt from the schedule only, its
+     * Wi-Fi/budget override still earned at tap
+     * time as v4.40 decided.
+     */
     private fun autoGateBlocked(
         manualOverride: Boolean,
+        origin: UpdateDownloadPolicy.TransferOrigin =
+            UpdateDownloadPolicy.TransferOrigin.AUTO,
     ): Boolean =
         UpdateDownloadPolicy.autoTransferGate(
             manualOverride = manualOverride,
             wifiOnlyDownloads = settings.wifiOnlyDownloads,
             metered = isMetered(getApplication()),
             budgetPaused = budgetPaused(),
+            scheduleWait = origin ==
+                UpdateDownloadPolicy.TransferOrigin.AUTO &&
+                maintenanceScheduleWait(),
+            origin = origin,
         ) == UpdateDownloadPolicy.AutoTransferGate.PAUSE_WAIT
 
     /** Internal control flow: gate paused the transfer. */
@@ -1113,13 +1237,38 @@ class UpdateViewModel(
                 is UpdateState.Installing -> return@launch
                 else -> Unit
             }
+            // v4.53 Core 2: a newer version ends an
+            // older version's snooze at once; the
+            // snoozed version itself stays quiet on a
+            // silent check (Later means not now — the
+            // Settings row names the pause, and a
+            // manual check tap still shows it).
+            val newerRelease =
+                (result as? CheckResult.Newer)?.release
+            if (newerRelease != null &&
+                settings.updateLaterSnoozeVersionCode > 0L &&
+                newerRelease.versionCode !=
+                settings.updateLaterSnoozeVersionCode
+            ) {
+                clearSnooze()
+            }
+            if (result is CheckResult.UpToDate) {
+                // Nothing to put off any more.
+                clearSnooze()
+            }
             _state.value = when (result) {
                 is CheckResult.Newer -> {
                     lastRelease = result.release
-                    UpdateState.Available(
-                        result.release,
-                        sizeWarningFor(result.release),
-                    )
+                    if (!manual &&
+                        snoozed(result.release.versionCode)
+                    ) {
+                        UpdateState.Idle
+                    } else {
+                        UpdateState.Available(
+                            result.release,
+                            sizeWarningFor(result.release),
+                        )
+                    }
                 }
                 CheckResult.UpToDate ->
                     if (manual) UpdateState.UpToDate else UpdateState.Idle
@@ -1150,7 +1299,8 @@ class UpdateViewModel(
                 (result as? CheckResult.Newer)?.release
             if (gateWakeRelease != null) {
                 if (checkedRelease != null &&
-                    checkedRelease == gateWakeRelease
+                    checkedRelease == gateWakeRelease &&
+                    !snoozed(checkedRelease.versionCode)
                 ) {
                     registerGateWake(checkedRelease)
                 } else {
@@ -1169,6 +1319,9 @@ class UpdateViewModel(
      * known, else re-check (an untrusted release is never retried
      * as-is — the check must produce a verified one first). */
     fun retry() {
+        // v4.53 Core 2: Retry is a manual tap; it
+        // ends any Later snooze at once.
+        clearSnooze()
         val release = lastRelease
         val kept = keptInstallFile?.takeIf { it.exists() }
         // Stacking guard (v3.92): a young attempt with
@@ -1227,6 +1380,10 @@ class UpdateViewModel(
             _state.value is UpdateState.ReadyToInstall
         ) return
         if (!downloadStarting.compareAndSet(false, true)) return
+        // v4.53 Core 2: the Download tap ends any
+        // Later snooze; the schedule gate is exempt
+        // for this tap (origin MANUAL_TAP below).
+        clearSnooze()
         // v4.44: a proceeding download supersedes an
         // install claim (a refused one must not).
         invalidateInstallClaim()
@@ -1378,6 +1535,24 @@ class UpdateViewModel(
         manualOverride: Boolean,
         manualTap: Boolean = false,
     ) {
+        // v4.53 Core 1+2: origin decides the
+        // schedule gate for the whole transfer, and
+        // an automatic start never runs inside a
+        // Later snooze (callers guard too; this is
+        // the last line). The .part and pending
+        // record stay exactly as they are.
+        val origin = if (manualTap) {
+            UpdateDownloadPolicy.TransferOrigin.MANUAL_TAP
+        } else {
+            UpdateDownloadPolicy.TransferOrigin.AUTO
+        }
+        if (!manualTap && snoozed(release.versionCode)) {
+            _downloadDialogHidden.value = true
+            if (_state.value !is UpdateState.Installing) {
+                _state.value = UpdateState.Idle
+            }
+            return
+        }
         // v4.45: the transfer is leaving the gate park
         // (starting, or parking for foreground) — the
         // Wi-Fi wake disarms so it cannot refire into
@@ -1664,7 +1839,7 @@ class UpdateViewModel(
             try {
                 runResumableDownload(
                     release, file, part, generation,
-                    manualOverride,
+                    manualOverride, origin,
                 )
             } finally {
                 // v4.41: finish, fail, gate park and
@@ -1768,9 +1943,23 @@ class UpdateViewModel(
                     .downloadGlobalSpeedLimitKbPerSec,
                 perDownloadKbPerSec = settings
                     .downloadPerDownloadSpeedLimitKbPerSec,
+                // v4.53 Enh 1: shared count — queue +
+                // podcast + this updater transfer, so
+                // no two denominators can each pretend
+                // the other transfer does not exist.
                 activeDownloads = com.offerpk
                     .musicdownloader.download
-                    .DownloadQueue.activeCount() + 1,
+                    .DownloadDataSaver
+                    .sharedActiveTransferCount(
+                        queueActive = com.offerpk
+                            .musicdownloader.download
+                            .DownloadQueue.activeCount(),
+                        podcastActive = com.offerpk
+                            .musicdownloader.download
+                            .PodcastDownloadManager
+                            .hasActiveTransfer(),
+                        updaterActive = true,
+                    ),
                 metered = isMetered(getApplication()),
                 wifiUnlimited =
                     settings.wifiUnlimitedDataSaver,
@@ -1894,6 +2083,8 @@ class UpdateViewModel(
         part: File,
         generation: Int,
         manualOverride: Boolean,
+        origin: UpdateDownloadPolicy.TransferOrigin =
+            UpdateDownloadPolicy.TransferOrigin.AUTO,
     ) {
         val context = getApplication<Application>()
         var attempt = 0
@@ -1907,7 +2098,11 @@ class UpdateViewModel(
             // v4.32: gate recheck before EVERY attempt
             // (first and each retry) for auto transfers.
             // A complete .part above never parks.
-            if (autoGateBlocked(manualOverride)) {
+            // v4.53 Core 1: the schedule gate is part
+            // of this recheck for AUTO origin, so a
+            // retry after backoff cannot slip outside
+            // the window either.
+            if (autoGateBlocked(manualOverride, origin)) {
                 pauseForGate(release, generation)
                 return
             }
@@ -1916,7 +2111,7 @@ class UpdateViewModel(
                 val (status, retryAfterMs) =
                     transferOnce(
                         release, part, existing, generation,
-                        manualOverride,
+                        manualOverride, origin,
                     )
                 val nowHave = if (part.exists()) part.length() else 0L
                 if (nowHave == release.apkSizeBytes) {
@@ -2095,6 +2290,8 @@ class UpdateViewModel(
         existing: Long,
         generation: Int,
         manualOverride: Boolean,
+        origin: UpdateDownloadPolicy.TransferOrigin =
+            UpdateDownloadPolicy.TransferOrigin.AUTO,
     ): Pair<Int?, Long?> {
         var url = release.apkUrl
         var redirects = 0
@@ -2340,8 +2537,17 @@ class UpdateViewModel(
                                                 done,
                                             )
                                         }
+                                        // v4.53 Core 1:
+                                        // mid-transfer
+                                        // recheck includes
+                                        // the schedule for
+                                        // AUTO origin — the
+                                        // window closing
+                                        // mid-APK parks
+                                        // with .part kept.
                                         if (autoGateBlocked(
                                                 manualOverride,
+                                                origin,
                                             )
                                         ) {
                                             out.flush()
@@ -2617,15 +2823,41 @@ class UpdateViewModel(
             legacyUpdateFile(getApplication()).delete()
         }
         lastRelease = release
+        // v4.53 Core 2: Later snooze — relaunch
+        // never auto-starts the version Chief put
+        // off. Pending record and kept .part stay
+        // exactly as they are; the Settings row
+        // names the pause, and a manual tap (or the
+        // snooze expiring, or a newer version) ends
+        // it. An expired/other-version snooze is
+        // cleared so it cannot bind by accident.
+        if (snoozed(release.versionCode)) {
+            _downloadDialogHidden.value = true
+            // Never clobber a live Installing state
+            // reconcile just published.
+            if (_state.value !is UpdateState.Installing) {
+                _state.value = UpdateState.Idle
+            }
+            return
+        }
+        if (settings.updateLaterSnoozeVersionCode > 0L) {
+            clearSnooze()
+        }
         when (UpdateDownloadPolicy.launchResumeGate(
             installing = _state.value is UpdateState.Installing,
             wifiOnlyDownloads = settings.wifiOnlyDownloads,
             metered = isMetered(getApplication()),
             budgetPaused = budgetPaused(),
+            // v4.53 Core 1: the launch resume obeys
+            // the download schedule like every other
+            // automatic start.
+            scheduleWait = maintenanceScheduleWait(),
         )) {
             UpdateDownloadPolicy.LaunchResumeGate.WAIT_INSTALLING ->
                 return
-            UpdateDownloadPolicy.LaunchResumeGate.WAIT_WIFI -> {
+            UpdateDownloadPolicy.LaunchResumeGate.WAIT_WIFI,
+            UpdateDownloadPolicy.LaunchResumeGate
+                .WAIT_SCHEDULE -> {
                 _downloadDialogHidden.value = false
                 _state.value = UpdateState.Available(
                     release, sizeWarningFor(release),
@@ -2983,7 +3215,13 @@ class UpdateViewModel(
             foregroundParkedRelease = null
             val available = _state.value as?
                 UpdateState.Available
-            if (available?.release == parked) {
+            // v4.53 Core 2: Later outranks the
+            // foreground resume too. Core 1: the
+            // autoGateBlocked recheck below includes
+            // the schedule for this AUTO resume.
+            if (available?.release == parked &&
+                !snoozed(parked.versionCode)
+            ) {
                 if (autoGateBlocked(manualOverride = false)) {
                     registerGateWake(parked)
                 } else {
@@ -3370,6 +3608,9 @@ class UpdateViewModel(
      * published arm64 link.
      */
     fun manualInstall() {
+        // v4.53 Core 2: a manual install tap ends
+        // any Later snooze at once.
+        clearSnooze()
         val kept = keptInstallFile?.takeIf { it.exists() }
         if (kept != null) {
             // Stacking guard (v3.94): manual route must not
@@ -3471,11 +3712,19 @@ class UpdateViewModel(
     }
 
     /**
-     * "Later"/"Hide" — never forced. While downloading this only hides
-     * the dialog (the transfer continues and Settings shows progress);
-     * in every other state it returns to nothing and the check runs
-     * again on a later launch. The downloaded APK is kept on disk
-     * until the next download replaces it, and re-validated before use.
+     * "Later"/"Hide" — never forced. While downloading
+     * or installing this only hides the dialog (Hide:
+     * the transfer/install continues, Settings shows
+     * progress, and no snooze is set). In every other
+     * state it is Later (v4.53 Core 2): the gate wake
+     * disarms AND the version snoozes for 24 hours, so
+     * neither a relaunch nor a wake auto-starts what
+     * Chief just put off — before, dismiss cleared the
+     * park but the pending record remained and the
+     * next launch resumed it anyway. The pending
+     * record, kept .part and downloaded APK stay
+     * exactly as they are; a manual Download tap or a
+     * newer version ends the snooze at once.
      */
     fun dismiss() {
         // v4.44: Later invalidates any install claim
@@ -3484,11 +3733,53 @@ class UpdateViewModel(
         // nothing, deletes nothing, launches nothing.
         synchronized(installClaimLock) {
             installClaimGeneration.incrementAndGet()
-            if (_state.value is UpdateState.Installing) {
-                // Android's confirmation/result is still coming;
-                // hiding must not pretend the install is over.
-                _downloadDialogHidden.value = true
-            } else if (_state.value is UpdateState.Downloading) {
+            // v4.53 Core 2: Hide vs Later decided by
+            // the one pure policy — Downloading and
+            // Installing dismiss is Hide and never
+            // snoozes a transfer already running.
+            val stateKind = when (_state.value) {
+                is UpdateState.Downloading -> "Downloading"
+                is UpdateState.Installing -> "Installing"
+                is UpdateState.Available -> "Available"
+                is UpdateState.ReadyToInstall ->
+                    "ReadyToInstall"
+                is UpdateState.NeedsPermission ->
+                    "NeedsPermission"
+                is UpdateState.Failed -> "Failed"
+                UpdateState.Checking -> "Checking"
+                UpdateState.UpToDate -> "UpToDate"
+                UpdateState.Idle -> "Idle"
+            }
+            val snoozeTarget =
+                (_state.value as? UpdateState.Available)
+                    ?.release?.let {
+                        it.versionCode to it.versionName
+                    } ?: lastRelease?.let {
+                        it.versionCode to it.versionName
+                    } ?: settings.updateDownloadVersionCode
+                        .takeIf { it > 0L }?.let {
+                            it to
+                                settings
+                                    .updateDownloadVersionName
+                        }
+            val action = UpdateDownloadPolicy
+                .dismissAction(
+                    stateKind = stateKind,
+                    hasSnoozeTarget =
+                        snoozeTarget != null &&
+                            snoozeTarget.first > 0L,
+                )
+            if (action ==
+                UpdateDownloadPolicy.DismissAction
+                    .HIDE_INSTALLING ||
+                action ==
+                UpdateDownloadPolicy.DismissAction
+                    .HIDE_DOWNLOADING
+            ) {
+                // Android's confirmation/result or the
+                // transfer is still coming; hiding must
+                // not pretend it is over, and must not
+                // snooze it either.
                 _downloadDialogHidden.value = true
             } else {
                 // v4.20: dismissing Checking cancels its result;
@@ -3514,8 +3805,25 @@ class UpdateViewModel(
                 // gate wake — a network change must not
                 // auto-start a transfer the user just
                 // put off (the kept .part/pending stay
-                // for a manual Download / next launch).
+                // for a manual Download).
                 unregisterGateWake(clearPark = true)
+                // v4.53 Core 2: persist the snooze so
+                // the next launch does not resume the
+                // pending transfer anyway. Set after
+                // the park clears; the sync inside
+                // unregister already disarmed the
+                // wakes, and wake arming also checks
+                // the snooze itself.
+                if (action ==
+                    UpdateDownloadPolicy.DismissAction
+                        .LATER_SNOOZE &&
+                    snoozeTarget != null
+                ) {
+                    setSnooze(
+                        snoozeTarget.first,
+                        snoozeTarget.second,
+                    )
+                }
                 _state.value = UpdateState.Idle
             }
         }
@@ -3574,6 +3882,13 @@ class UpdateViewModel(
     )
 
     private fun clearPendingDownload() {
+        // v4.53 Core 2: no pending record, no snooze
+        // left naming a pause that no longer exists
+        // (finished, cancelled or already installed).
+        // Later never calls this — it keeps the
+        // record and sets the snooze instead.
+        settings.clearUpdateLaterSnooze()
+        _laterSnooze.value = null
         settings.clearUpdateDownload()
         // v4.45: park flag cleared with the record;
         // disarm its Wi-Fi wake at once.

@@ -4,6 +4,7 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.download.PodcastCategory
 import com.offerpk.musicdownloader.download.PodcastCategoryClassifier
+import com.offerpk.musicdownloader.download.PodcastInterestLedgerPolicy
 import com.offerpk.musicdownloader.search.SearchResult
 import java.net.HttpURLConnection
 import java.net.URL
@@ -554,8 +555,12 @@ object PodcastAiPolicy {
                 .distinct(),
             // Local-only interest (v4.48 Core 3):
             // sanitised copy, never sent to Gemini.
+            // Skip-only negative weights survive the
+            // copy (v4.53 Enh 2) so local ranking can
+            // sink that field below unknown; query
+            // steering still reads positives only.
             categoryInterest = categoryInterestWeights
-                .filterValues { it > 0.0 && it.isFinite() },
+                .filterValues { it != 0.0 && it.isFinite() },
         )
     }
 
@@ -609,21 +614,37 @@ object PodcastAiPolicy {
         }
     }
 
+    /** Ranking sink bound for a skip-only field. */
+    const val INTEREST_RANK_SINK = 2.0
+
     /**
      * Local ranking bonus for one candidate in
      * [category]: its interest share scaled to
      * [INTEREST_RANK_BONUS]. No interest recorded =
      * no bonus and no penalty — unknown fields are
-     * never punished for being new.
+     * never punished for being new. A skip-only
+     * negative weight (v4.53 Enh 2) sinks below
+     * unknown, bounded by [INTEREST_RANK_SINK] at
+     * the ledger's negative minute bound, even when
+     * no field has positive interest; topic/channel
+     * evidence can still outrank the sink.
      */
     fun interestBonus(
         category: PodcastCategory,
         weights: Map<PodcastCategory, Double>,
     ): Double {
+        val raw = weights[category] ?: 0.0
+        if (raw < 0.0 && raw.isFinite()) {
+            return -INTEREST_RANK_SINK * minOf(
+                1.0,
+                -raw / PodcastInterestLedgerPolicy
+                    .MAX_NEGATIVE_CATEGORY_MINUTES,
+            )
+        }
         val total = weights.values
             .filter { it > 0.0 && it.isFinite() }.sum()
         if (total <= 0.0) return 0.0
-        val share = (weights[category] ?: 0.0)
+        val share = raw
             .takeIf { it > 0.0 && it.isFinite() }
             ?.div(total) ?: 0.0
         return share * INTEREST_RANK_BONUS

@@ -568,19 +568,42 @@ object PodcastCategoryInterest {
     }
 
     /**
-     * Log-scale rank boost in 0..1: a much-listened
-     * category rises, a little-listened one only sinks —
-     * it is never hidden (boost 0 keeps it in the list).
+     * Negative rank-boost bound (v4.53 Enh 2): a
+     * skip-only category sinks at most this far
+     * below an unknown field (boost 0), so the
+     * queue age anti-starve boost (ceiling 1.5) can
+     * always lift a long-waiting episode of it past
+     * a fresh top-interest one (ceiling 1.0).
+     */
+    const val MAX_NEGATIVE_RANK_BOOST = 0.25
+
+    /**
+     * Log-scale rank boost: a much-listened category
+     * rises towards 1.0, a little-listened one only
+     * sinks — it is never hidden. A skip-only
+     * negative weight (v4.53 Enh 2) sinks BELOW an
+     * unknown field, bounded by
+     * [MAX_NEGATIVE_RANK_BOOST] at the ledger's
+     * negative minute bound, even when no category
+     * has positive weight at all.
      */
     fun rankBoost(
         category: PodcastCategory,
         weights: Map<PodcastCategory, Double>,
     ): Double {
+        val raw = weights[category] ?: 0.0
+        if (raw < 0.0 && raw.isFinite()) {
+            return -MAX_NEGATIVE_RANK_BOOST * minOf(
+                1.0,
+                -raw /
+                    PodcastInterestLedgerPolicy
+                        .MAX_NEGATIVE_CATEGORY_MINUTES,
+            )
+        }
         val maxWeight = PodcastCategory.entries
             .maxOfOrNull { weights[it] ?: 0.0 } ?: 0.0
         if (maxWeight <= 0.0) return 0.0
-        val weight = (weights[category] ?: 0.0)
-            .coerceAtLeast(0.0)
+        val weight = raw.coerceAtLeast(0.0)
         return ln(1.0 + weight) / ln(1.0 + maxWeight)
     }
 }
@@ -868,8 +891,11 @@ object PodcastCategoryPlanner {
  * ceiling is above the interest ceiling, so a
  * long-waiting episode of any field eventually
  * outranks a fresh top-interest one. A field with
- * no listening gets boost 0 — it sinks, it is
- * never excluded. This only orders auto work the
+ * no listening gets boost 0; a skip-only field
+ * sinks a bounded step below that (v4.53 Enh 2) —
+ * neither is ever excluded, and the age ceiling
+ * still wins for a long-waiting episode of either.
+ * This only orders auto work the
  * existing caps already allowed; manual downloads,
  * Wi-Fi / budget / scheduler / storage gates and
  * the flood caps are untouched by it.
@@ -887,13 +913,21 @@ object PodcastInterestQueueRanking {
 
     private const val DAY_MS = 86_400_000.0
 
-    /** Bounded interest boost of [category], 0..1. */
+    /**
+     * Bounded interest boost of [category]: 0..1
+     * positive, down to the negative rank bound for
+     * a skip-only field (v4.53 Enh 2).
+     */
     fun interestBoost(
         category: PodcastCategory,
         weights: Map<PodcastCategory, Double>,
     ): Double = PodcastCategoryInterest
         .rankBoost(category, weights)
-        .coerceIn(0.0, MAX_INTEREST_BOOST)
+        .coerceIn(
+            -PodcastCategoryInterest
+                .MAX_NEGATIVE_RANK_BOOST,
+            MAX_INTEREST_BOOST,
+        )
 
     /**
      * Bounded anti-starve boost for waiting since

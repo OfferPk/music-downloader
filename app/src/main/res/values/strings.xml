@@ -490,7 +490,7 @@
     <string name="data_saver_action_warn">Warn Only</string>
     <string name="data_saver_action_pause">Pause New Downloads</string>
     <string name="data_saver_usage_measured">Measured use — today: %1$s · this month: %2$s</string>
-    <string name="data_saver_usage_note">Measured from download progress (approximate): a resumed download can count its resumed part again. The Downloads screen total is a separate estimate, not measured use.</string>
+    <string name="data_saver_usage_note">Measured from download progress (approximate): only new bytes count — a resumed download does not count its kept part again. The Downloads screen total is a separate estimate, not measured use.</string>
     <string name="data_saver_budget_warning">Mobile data budget is almost used up (80%% or more). Downloads still start.</string>
     <string name="data_saver_budget_paused">Mobile data budget used up — new downloads are paused. They start on Wi-Fi, after the budget period resets, or with Download Now Anyway.</string>
     <string name="data_saver_a11y_choice">Data saver choice: %1$s</string>
@@ -625,6 +625,7 @@
     <string name="err_download_failed_connection">Download failed — try again. Details has the technical reason.</string>
     <string name="err_download_generic">Download could not finish — try again, or try another song. Details has the technical reason.</string>
     <string name="err_download_storage">Phone storage is full or unavailable, so the song could not be saved. Free some space, then try again — your connection is not the problem.</string>
+    <string name="err_download_storage_estimate">Not enough free space for this download: it needs about %1$s, but only %2$s is free. Free some space, then try again — the part already downloaded is kept, and your connection is not the problem.</string>
     <string name="err_download_save_path">The song downloaded but could not be saved in the app folder. Your free space is not the problem — open Details and share that line so the real cause can be fixed.</string>
     <string name="err_update_no_space_detail">Not enough free space for the update: it needs %1$s more, but only %2$s is free. Free some space, then tap Retry — the part already downloaded is kept.</string>
     <string name="err_update_retrying_from">Connection dropped — retrying automatically from %1$s of %2$s. The downloaded part is kept.</string>
@@ -2457,6 +2458,7 @@
     <string name="settings_updates_last_checked_available">Last checked %1$s · version %2$s available</string>
     <string name="settings_updates_last_checked_offline">Last checked %1$s · no internet</string>
     <string name="settings_updates_last_checked_server">Last checked %1$s · server did not answer</string>
+    <string name="settings_updates_later_snoozed">Update %1$s is paused until %2$s because you tapped Later. You can start it any time with the refresh button above.</string>
     <string name="ai_row_queued">In download queue</string>
     <string name="ai_row_missing_library">Downloaded before — not in Library now</string>
     <string name="ai_row_failed">Download failed</string>
@@ -2708,4 +2710,5 @@
     <string name="v452c_car_volume_down">Volume −</string>
     <string name="v452c_car_volume_up">Volume +</string>
     <string name="v452c_car_favourite_already">♥ Already a favourite</string>
+    <string name="v453c_widget_no_previous">No previous track</string>
 </resources>

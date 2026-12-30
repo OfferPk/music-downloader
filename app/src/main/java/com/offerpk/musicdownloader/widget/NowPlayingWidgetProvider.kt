@@ -345,17 +345,29 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 )
                 views.setViewVisibility(R.id.widget_play, View.VISIBLE)
                 views.setViewVisibility(R.id.widget_pause, View.GONE)
-                // Empty-face names (v4.48 Core 9): plain
-                // Play (nothing to resume) and No next
-                // track on the disabled Next — a previous
-                // live face's Resume / Next description
-                // must never linger here.
+                // Empty-face names (v4.48 Core 9, v4.53
+                // Enh4): plain Play (nothing to
+                // resume), No next track on the
+                // disabled Next and No previous track
+                // on the disabled Previous — a
+                // previous live face's Resume / Next /
+                // Previous description must never
+                // linger here. API 26-30 limit:
+                // RemoteViews.setContentDescription
+                // needs API 31, so on older versions
+                // these buttons keep the layout's
+                // static Play / Previous / Next names
+                // (disabled state still shows); the
+                // summary and title stay truthful.
                 setDescription(
                     views, R.id.widget_play,
                     localized.getString(R.string.widget_play),
                 )
                 setNextFace(views, localized, hasNext = false)
-                setPreviousFace(views, localized, hasPrevious = true)
+                setPreviousFace(
+                    views, localized,
+                    hasPrevious = false, hasTrack = false,
+                )
                 views.setViewVisibility(
                     R.id.widget_favourite, View.GONE,
                 )
@@ -654,24 +666,32 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
         }
 
         /**
-         * Previous button face (v4.43): previous icon/label
-         * only when a previous track exists; otherwise the
-         * restart icon/label, because that is what the tap
-         * does. The icon swap works on every API; the
-         * dynamic content description needs API 31
-         * (RemoteViews.setContentDescription), older
-         * versions keep the layout's static label.
+         * Previous button face (v4.43, v4.53 Enh4):
+         * previous icon/label only when a previous
+         * track exists; with a track loaded and no
+         * previous, the restart icon/label, because
+         * that is what the tap does; on the empty
+         * face ([hasTrack] false) the previous icon
+         * with a No previous track name on the
+         * disabled button. The icon swap works on
+         * every API; the dynamic content
+         * description needs API 31
+         * (RemoteViews.setContentDescription), so
+         * API 26-30 keeps the layout's static
+         * "Previous track" label — a platform
+         * limit, noted here rather than hidden.
          */
         private fun setPreviousFace(
             views: RemoteViews,
             localized: Context,
             hasPrevious: Boolean,
+            hasTrack: Boolean = true,
         ) {
-            val restart = NowPlayingWidgetPolicy
-                .previousIsRestart(hasPrevious)
+            val label = NowPlayingWidgetPolicy
+                .previousLabel(hasPrevious, hasTrack)
             views.setImageViewResource(
                 R.id.widget_previous,
-                if (restart) {
+                if (label == WidgetPreviousLabel.RESTART) {
                     R.drawable.ic_widget_restart
                 } else {
                     R.drawable.ic_widget_previous
@@ -681,10 +701,14 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 views,
                 R.id.widget_previous,
                 localized.getString(
-                    if (restart) {
-                        R.string.widget_restart_track
-                    } else {
-                        R.string.widget_previous
+                    when (label) {
+                        WidgetPreviousLabel.PREVIOUS ->
+                            R.string.widget_previous
+                        WidgetPreviousLabel.RESTART ->
+                            R.string.widget_restart_track
+                        WidgetPreviousLabel.NO_PREVIOUS ->
+                            R.string
+                                .v453c_widget_no_previous
                     },
                 ),
             )

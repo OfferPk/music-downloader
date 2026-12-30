@@ -787,7 +787,13 @@ class MusicApp : Application(), ImageLoaderFactory {
         // the same one the activity adopts.
         if (settings.updateGateParked &&
             settings.updateDownloadId != -1L &&
-            settings.updateDownloadId != 0L
+            settings.updateDownloadId != 0L &&
+            // v4.53 Core 2: a Later-snoozed version
+            // is never poked awake.
+            !settings.updateLaterSnoozed(
+                settings.updateDownloadVersionCode,
+                System.currentTimeMillis(),
+            )
         ) {
             runCatching {
                 UpdateViewModel.shared(this, settings)

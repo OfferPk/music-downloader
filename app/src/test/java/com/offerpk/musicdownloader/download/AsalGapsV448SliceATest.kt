@@ -455,9 +455,10 @@ class AsalGapsV448SliceATest {
         assertTrue(vm.contains("updateSpeedCapKbPerSec()"))
         assertTrue(vm.contains(".delayMs("))
         // Global share counts this transfer beside
-        // the queue's active downloads.
+        // queue + podcast transfers (v4.53 shared
+        // count replaced activeCount() + 1).
         assertTrue(
-            vm.contains("activeCount() + 1"),
+            vm.contains("sharedActiveTransferCount("),
         )
     }
 

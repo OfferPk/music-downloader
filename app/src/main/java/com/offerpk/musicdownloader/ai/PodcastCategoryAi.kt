@@ -609,6 +609,23 @@ object PodcastCategoryAiPolicy {
         )
 
     /**
+     * Anything left to classify after scrubbing
+     * (v4.53 Core 7)? A title/show that is only a
+     * link, email, phone number or token scrubs to
+     * blank on BOTH fields — Gemini would be asked
+     * about nothing, and every such row shares one
+     * blank fingerprint, so one answer would spread
+     * over unrelated rows. Such an episode is never
+     * eligible, never batched, never ledgered; one
+     * surviving field classifies normally.
+     */
+    fun hasClassifiableText(episode: PodcastEpisode): Boolean =
+        cleanField(episode.title, MAX_TITLE_CHARS)
+            .isNotBlank() ||
+            cleanField(episode.show, MAX_SHOW_CHARS)
+                .isNotBlank()
+
+    /**
      * One-way fingerprint of the scrubbed title+show
      * exactly as Gemini would see them (v4.47 Core
      * 4/5): SHA-256, first 128 bits as hex. Case and
@@ -738,8 +755,13 @@ object PodcastCategoryAiPolicy {
     fun isEligible(episode: PodcastEpisode): Boolean =
         (episode.categorySource == PodcastCategorySource.NONE ||
             episode.categorySource == PodcastCategorySource.LOCAL) &&
-            (episode.title.isNotBlank() ||
-                episode.show.isNotBlank())
+            // v4.53 Core 7: scrubbed truth, not raw
+            // truth — a link/phone-only title+show is
+            // not blank raw, but Gemini would see two
+            // empty fields. No call, no ledger row,
+            // and a manual tap over only such rows
+            // truthfully reads NothingLeft.
+            hasClassifiableText(episode)
 
     /**
      * Next batch, newest first, at most [MAX_BATCH]
@@ -803,9 +825,16 @@ object PodcastCategoryAiPolicy {
         }
         val byFingerprint =
             mutableMapOf<String, PodcastCategory>()
+        // v4.53 Core 7: the blank-material fingerprint
+        // is shared by every scrub-blank row; an
+        // answer keyed to it (a stale/forged batch)
+        // must never spread over them.
+        val blankFingerprint = fingerprint("", "")
         results.forEach { (index, category) ->
             batch.getOrNull(index)?.let { item ->
-                byFingerprint[item.fingerprint] = category
+                if (item.fingerprint != blankFingerprint) {
+                    byFingerprint[item.fingerprint] = category
+                }
             }
         }
         var applied = 0
@@ -813,6 +842,7 @@ object PodcastCategoryAiPolicy {
             val category =
                 byFingerprint[fingerprintOf(episode)]
             if (category == null ||
+                !hasClassifiableText(episode) ||
                 episode.categorySource ==
                 PodcastCategorySource.MANUAL ||
                 episode.categorySource ==
@@ -953,13 +983,14 @@ object PodcastCategoryAiPolicy {
         // — a plain refresh of an unchanged row the
         // user returned to Auto is not flipped back.
         // Blank title+show has no fingerprint worth
-        // matching — it stays unclassified.
+        // matching — it stays unclassified. Scrub-blank
+        // counts as blank (v4.53 Core 7): a Gemini twin
+        // whose title+show scrub away must not spread
+        // its category over every other scrub-blank row
+        // sharing the blank fingerprint.
         val twinApplies = before == null ||
             fingerprintChanged || result.category == null
-        if (twinApplies &&
-            (result.title.isNotBlank() ||
-                result.show.isNotBlank())
-        ) {
+        if (twinApplies && hasClassifiableText(result)) {
             val fingerprint = fingerprintOf(result)
             val twinCategory = allAfter.firstOrNull {
                 twin ->

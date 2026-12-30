@@ -1127,16 +1127,34 @@ class DownloadEngine(
                     settings.downloadGlobalSpeedLimitKbPerSec,
                 perDownloadKbPerSec =
                     settings.downloadPerDownloadSpeedLimitKbPerSec,
+                // v4.53 Enh 1: one shared count —
+                // queue + podcast + updater. The
+                // podcast counts once whether it is
+                // this caller (extraActive) or running
+                // beside a song; the updater lane
+                // counts too, so no denominator can
+                // pretend another transfer is absent.
                 activeDownloads =
-                    DownloadQueue.activeCount() + extraActive +
-                        // v4.18: a podcast episode outside the
-                        // queue still shares the global cap.
-                        if (extraActive == 0 &&
-                            (_podcastDownloadState.value is
-                                DownloadState.FetchingInfo ||
-                                _podcastDownloadState.value is
-                                DownloadState.Downloading)
-                        ) 1 else 0,
+                    DownloadDataSaver
+                        .sharedActiveTransferCount(
+                            queueActive =
+                                DownloadQueue.activeCount(),
+                            podcastActive =
+                                extraActive > 0 ||
+                                    _podcastDownloadState
+                                        .value is
+                                        DownloadState
+                                            .FetchingInfo ||
+                                    _podcastDownloadState
+                                        .value is
+                                        DownloadState
+                                            .Downloading,
+                            updaterActive =
+                                com.offerpk
+                                    .musicdownloader.update
+                                    .UpdateViewModel
+                                    .laneStatus.value != null,
+                        ),
                 metered = isMeteredConnection(),
                 wifiUnlimited = settings.wifiUnlimitedDataSaver,
             )
@@ -3312,6 +3330,27 @@ class DownloadEngine(
                     )
                 val title = info.fulltitle ?: info.title ?: "Podcast"
                 val format = settings.audioFormat
+                // v4.53 Core 3: episode estimate
+                // preflight in the podcast folder
+                // itself (no library rescue — episodes
+                // never land in a category folder).
+                // M4A best / unknown duration skip.
+                // The DownloadFailure lands in the
+                // shared catch below: Error state +
+                // onError, episode stays retryable.
+                storageEstimateOrThrow(
+                    durationSec = info.duration.toLong(),
+                    bitrateKbps = SaveFolderPolicy
+                        .bitrateKbps(qualityBitrate()),
+                    identity = DownloadIntegrity
+                        .OutputIdentity.prefix(
+                            PodcastEpisodePlanner
+                                .PODCAST_FILE_PREFIX +
+                                videoId,
+                        ),
+                    dir = podcastDir,
+                    allowRescue = false,
+                )
                 val request = applyDataSaverSpeedLimit(
                     YoutubeDLRequest(url)
                         .addOption("--no-playlist")
@@ -3841,6 +3880,93 @@ class DownloadEngine(
         }
     }
 
+    /** Kept .part bytes for one exact output identity. */
+    private fun keptPartBytes(
+        dirs: List<File>,
+        identity: DownloadIntegrity.OutputIdentity?,
+    ): Long {
+        val kept = dirs
+            .distinctBy { it.absolutePath }
+            .flatMap { dir ->
+                dir.listFiles()?.toList().orEmpty()
+            }
+            .filter { it.isFile }
+            .map { it.name to it.length() }
+        return DownloadIntegrity.keptPartialSeedBytes(
+            kept, identity,
+        )
+    }
+
+    /**
+     * Storage estimate preflight (v4.53 Core 3):
+     * once info names a duration and the job's
+     * bitrate is fixed, a download that provably
+     * cannot fit (measured free below estimated
+     * remainder + margin, kept .part already
+     * subtracted) fails BEFORE the transfer with
+     * needed-vs-free truth, instead of dying
+     * mid-write after spending the data. Unknown
+     * duration (live), unknown/native bitrate and
+     * unmeasured free space all skip — only
+     * proven-impossible blocks. The internal
+     * rescue folder earns the download first when
+     * the estimate fits there (its own kept .part
+     * counted); nothing is deleted either way and
+     * the kept .part stays for the retry.
+     */
+    private fun storageEstimateOrThrow(
+        durationSec: Long,
+        bitrateKbps: Int?,
+        identity: DownloadIntegrity.OutputIdentity?,
+        dir: File,
+        allowRescue: Boolean = true,
+    ) {
+        val block = SaveFolderPolicy.estimateBlock(
+            durationSec = durationSec,
+            bitrateKbps = bitrateKbps ?: 0,
+            keptPartBytes = keptPartBytes(
+                listOf(dir), identity,
+            ),
+            freeBytes = freeBytesIn(dir),
+        ) ?: return
+        if (allowRescue) {
+            val rescue = rescueSaveDir()
+            if (rescue != null &&
+                SaveFolderPolicy.estimateBlock(
+                    durationSec = durationSec,
+                    bitrateKbps = bitrateKbps ?: 0,
+                    keptPartBytes = keptPartBytes(
+                        listOf(rescue), identity,
+                    ),
+                    freeBytes = freeBytesIn(rescue),
+                ) == null
+            ) {
+                musicDirOverride = rescue
+                SaveFolderPolicy.recordSaveEvent(
+                    context, OWNER, currentSaveKind(),
+                    freeBytesIn(rescue), "rescue",
+                )
+                return
+            }
+        }
+        throw DownloadFailure(
+            context.getString(
+                R.string.err_download_storage_estimate,
+                com.offerpk.musicdownloader.update
+                    .UpdateLogic.formatBytes(
+                        block.neededBytes,
+                    ),
+                com.offerpk.musicdownloader.update
+                    .UpdateLogic.formatBytes(
+                        block.freeBytes,
+                    ),
+            ),
+            SaveFolderPolicy.ESTIMATE_MARKER +
+                " neededBytes=${block.neededBytes}" +
+                " freeBytes=${block.freeBytes}",
+        )
+    }
+
     private fun beginSharedAudioDownload(
         url: String,
         sourceLabel: String,
@@ -3898,6 +4024,17 @@ context.getString(R.string.err_link_unreadable),
                 // The job's snapshot format/quality (v3.40),
                 // not whatever the global setting says now.
                 val format = snapshot.quality.audioFormat
+                // v4.53 Core 3: same estimate preflight
+                // as a song, snapshot bitrate, kept
+                // .part subtracted, unknown skips.
+                storageEstimateOrThrow(
+                    durationSec = info.duration.toLong(),
+                    bitrateKbps = SaveFolderPolicy
+                        .bitrateKbps(snapshot.quality.bitrate),
+                    identity = DownloadIntegrity
+                        .OutputIdentity.prefix(libraryId),
+                    dir = musicDir,
+                )
                 val request = YoutubeDLRequest(url)
                     .addOption("--no-playlist")
                     .addOption("-f", "bestaudio/best")
@@ -4757,7 +4894,15 @@ context.getString(R.string.err_link_unreadable),
                         classifyDownloadError(raw),
                         saveRescueTried,
                         rescueDir != null,
-                    )
+                    ) &&
+                    // v4.53 Core 3: an estimate block
+                    // already proved the rescue folder
+                    // cannot fit it either; the plain/
+                    // native rescue try would only
+                    // bypass the estimate and die
+                    // mid-write. The honest needed-vs-
+                    // free failure stands, .part kept.
+                    SaveFolderPolicy.ESTIMATE_MARKER !in raw
                 ) {
                     saveRescueTried = true
                     musicDirOverride = rescueDir
@@ -4982,6 +5127,24 @@ context.getString(R.string.err_link_unreadable),
             )
         }
         val title = info.fulltitle ?: info.title ?: "Unknown song"
+        // v4.53 Core 3: estimate preflight with the
+        // job snapshot's fixed bitrate. Native mode
+        // (original stream, unknown size) and M4A
+        // best ("0") skip; live/unknown duration
+        // skips inside the policy.
+        storageEstimateOrThrow(
+            durationSec = info.duration.toLong(),
+            bitrateKbps = if (native) {
+                null
+            } else {
+                SaveFolderPolicy.bitrateKbps(
+                    snapshot.quality.bitrate,
+                )
+            },
+            identity = DownloadIntegrity
+                .OutputIdentity.prefix(videoId),
+            dir = musicDir,
+        )
         val request = requestWithSafeCookies()
             .addOption("--no-playlist")
             .apply {
