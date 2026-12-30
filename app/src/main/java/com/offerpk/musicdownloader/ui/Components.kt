@@ -111,6 +111,9 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.CustomArtwork
+import com.offerpk.musicdownloader.data.ListeningLedgerPolicy
+import com.offerpk.musicdownloader.data.ListeningLedgerStore
+import com.offerpk.musicdownloader.data.ListeningTotals
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.search.SearchResult
@@ -243,6 +246,15 @@ fun SongRow(
      * one-section rows exactly as before.
      */
     showSectionPill: Boolean = false,
+    /**
+     * Ledger plays + listened time (v4.55), set
+     * only by the Smart Most / Recently lists. It
+     * joins the meta line below the title — the
+     * title keeps its own two lines, so at 360dp
+     * the title is never cut for it. Null (every
+     * other caller) keeps the row as before.
+     */
+    listeningMeta: String? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -294,6 +306,9 @@ fun SongRow(
     // meta, number and AI tag in one TalkBack stop;
     // heart/delete/remove/menu stay separate buttons.
     val metaText = listOfNotNull(
+        // Ledger meta first (v4.55) so it survives
+        // the meta line's ellipsis at 360dp.
+        listeningMeta?.takeIf { it.isNotBlank() },
         song.durationSec.takeIf { it > 0 }
             ?.let { formatDuration(it) },
         song.album?.takeIf { it.isNotBlank() },
@@ -313,6 +328,7 @@ fun SongRow(
             RowMergedLabel.userText(shownUploader),
             song.durationSec.takeIf { it > 0 }
                 ?.let { formatDuration(it) },
+            listeningMeta?.takeIf { it.isNotBlank() },
             RowMergedLabel.userText(song.album),
             song.qualityLabel,
             libraryNumber?.takeIf { it > 0 }?.let {
@@ -986,9 +1002,41 @@ fun SongInfoSheet(
             probeSongFile(context, song.filePath)
         }
     }
+    // This song's listening ledger totals (v4.55):
+    // real recorded time only, this song in its own
+    // section. Null while loading or on any failure
+    // — the rows then simply stay hidden, exactly
+    // like an unknown probed value.
+    var ledgerTotals by remember(song.id) {
+        mutableStateOf<ListeningTotals?>(null)
+    }
+    LaunchedEffect(song.id) {
+        ledgerTotals = withContext(Dispatchers.IO) {
+            runCatching {
+                val records =
+                    ListeningLedgerStore(context).records()
+                ListeningLedgerPolicy.totals(
+                    ListeningHistoryReportPolicy.forSong(
+                        records,
+                        song.id,
+                        ContentCategory
+                            .parseStrict(song.category),
+                    ),
+                )
+            }.getOrNull()
+        }
+    }
     val dateFormat = remember {
         java.text.DateFormat.getDateInstance(
             java.text.DateFormat.MEDIUM,
+            EffectiveAppLanguage.locale(),
+        )
+    }
+    // Last played carries date AND time (v4.55).
+    val dateTimeFormat = remember {
+        java.text.DateFormat.getDateTimeInstance(
+            java.text.DateFormat.MEDIUM,
+            java.text.DateFormat.SHORT,
             EffectiveAppLanguage.locale(),
         )
     }
@@ -1143,13 +1191,50 @@ fun SongInfoSheet(
                 value = song.playCount
                     .coerceAtLeast(0).toString(),
             )
+            // Ledger rows (v4.55): each hidden while
+            // its real recorded time is zero — the
+            // same honesty rule as every row here.
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_listened_total,
+                ),
+                value = ledgerTotals?.listenedMs
+                    ?.takeIf { it > 0L }
+                    ?.let { formatTotalDuration(it / 1000L) },
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_listened_app,
+                ),
+                value = ledgerTotals?.appMs
+                    ?.takeIf { it > 0L }
+                    ?.let { formatTotalDuration(it / 1000L) },
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_listened_car,
+                ),
+                value = ledgerTotals?.carMs
+                    ?.takeIf { it > 0L }
+                    ?.let { formatTotalDuration(it / 1000L) },
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_listened_unknown,
+                ),
+                value = ledgerTotals?.unknownMs
+                    ?.takeIf { it > 0L }
+                    ?.let { formatTotalDuration(it / 1000L) },
+            )
             SongInfoRow(
                 label = stringResource(
                     R.string.song_info_field_last_played,
                 ),
                 value = song.lastPlayedAt
                     ?.takeIf { it > 0L }
-                    ?.let { dateFormat.format(java.util.Date(it)) },
+                    ?.let {
+                        dateTimeFormat.format(java.util.Date(it))
+                    },
             )
             SongInfoRow(
                 label = stringResource(

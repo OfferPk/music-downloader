@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.EffectiveAppLanguage
+import com.offerpk.musicdownloader.data.ListeningLedgerStore
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.ai.AiBatchPhase
 import com.offerpk.musicdownloader.ai.AiDailySongsManager
@@ -843,7 +844,17 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                                         AiRecordStore(context)
                                             .reset() &&
                                         AiIndexStore(context)
-                                            .resetDeleted().ok
+                                            .resetDeleted().ok &&
+                                        // v4.55: the per-song
+                                        // listening ledger is
+                                        // taste/history too —
+                                        // learning reset forgets
+                                        // it with the rest. Goal
+                                        // seconds and the library
+                                        // are not touched.
+                                        ListeningLedgerStore(
+                                            context,
+                                        ).clear()
                                 statusRes = if (resetOk) {
                                     R.string.ai_reset_done
                                 } else {

@@ -47,6 +47,8 @@ import com.offerpk.musicdownloader.ai.AiSongsStore
 import com.offerpk.musicdownloader.ai.AiTagPolicy
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ListeningGoals
+import com.offerpk.musicdownloader.data.ListeningLedgerStore
+import com.offerpk.musicdownloader.data.ListeningSource
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.download.PodcastDownloadManager
@@ -229,12 +231,32 @@ class PlaybackService : MediaLibraryService() {
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>) {
             refreshRouteAndApply()
+            flushListeningOnRouteChange()
         }
 
         override fun onAudioDevicesRemoved(
             removedDevices: Array<AudioDeviceInfo>,
         ) {
             refreshRouteAndApply()
+            flushListeningOnRouteChange()
+        }
+    }
+
+    /**
+     * Route changed mid-track (v4.55): close the current
+     * listening segment under the source it was heard on
+     * and restart the clock, so car time and app time
+     * split at the change instead of blending. Runs on
+     * the service (main) scope like every other flush;
+     * when nothing is playing the flush/restart are both
+     * no-ops, and a disconnect that pauses playback still
+     * ends with the clock stopped (the pause edge flushes
+     * last, or the restart sees not-playing and stays off).
+     */
+    private fun flushListeningOnRouteChange() {
+        if (listeningStartedAtMs == 0L) return
+        serviceScope.launch {
+            flushListeningTime(restart = true)
         }
     }
 
@@ -692,6 +714,54 @@ class PlaybackService : MediaLibraryService() {
         if (!player.isPlaying) return
         val songId = playCountTracker.onPlaying(currentSongId()) ?: return
         serviceScope.launch { app.repository.recordPlay(songId) }
+        // Listening ledger (v4.55): the same one-count-per-
+        // instance play also lands in the phone-only
+        // per-song ledger, in the section stamped on the
+        // item. Preview/podcast/radio carry no section
+        // (and no numeric song id), so they record
+        // nothing here, exactly like the goal clock.
+        val category = categoryOfItem(player.currentMediaItem)
+            ?: return
+        val stampedVideoId = loudnessBySongId[songId]?.videoId
+        launchLedgerWrite {
+            // The row cache may not be loaded on the very
+            // first play; fall back to the repository so
+            // the ledger key carries the real videoId,
+            // never an invented one. A song deleted in
+            // between still records its play by songId.
+            val videoId = stampedVideoId ?: runCatching {
+                app.repository.getSongById(songId)?.videoId
+            }.getOrNull().orEmpty()
+            listeningLedgerStore.recordPlay(
+                songId, videoId, category,
+            )
+        }
+    }
+
+    /**
+     * Phone-only per-song listening ledger (v4.55). Lazy
+     * so the service context exists; the store itself is
+     * synchronized process-wide and writes only its own
+     * noBackup file.
+     */
+    private val listeningLedgerStore: ListeningLedgerStore by lazy {
+        ListeningLedgerStore(applicationContext)
+    }
+
+    /**
+     * Ledger writes run on a detached IO scope (the
+     * MusicApp fire-and-forget pattern), never the main
+     * thread and never [serviceScope]: the onDestroy
+     * flush must still land after the service scope is
+     * cancelled, and a slow disk must not stall playback
+     * callbacks. The store lock serialises every write,
+     * so play/listened order between writes cannot
+     * corrupt or double-count a row.
+     */
+    private fun launchLedgerWrite(block: suspend () -> Unit) {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { block() }
+        }
     }
 
     /**
@@ -708,6 +778,18 @@ class PlaybackService : MediaLibraryService() {
     private var listeningCategory: ContentCategory? = null
     private var listeningFlushJob: Job? = null
 
+    // Ledger stamp for the running segment (v4.55): which
+    // song, in which section, heard where, and the wall
+    // clock it started at (for the midnight split). All
+    // stamped at segment start, so a track transition,
+    // route change or category move mid-segment can
+    // never re-credit the segment to the wrong row.
+    private var listeningSongId: Long? = null
+    private var listeningVideoId: String = ""
+    private var listeningSource: ListeningSource =
+        ListeningSource.APP
+    private var listeningStartedWallMs = 0L
+
     /** Start the clock if a section track is really playing. */
     private fun startListeningClock() {
         if (!::player.isInitialized || !player.isPlaying) return
@@ -715,22 +797,54 @@ class PlaybackService : MediaLibraryService() {
         val category = categoryOfItem(player.currentMediaItem)
             ?: return
         listeningCategory = category
+        listeningSongId = currentSongId()
+        listeningVideoId = listeningSongId
+            ?.let { loudnessBySongId[it]?.videoId }
+            .orEmpty()
+        // Car only on a recognised car output; earbuds,
+        // headphones and speakers are APP, never CAR.
+        listeningSource = if (
+            runCatching {
+                BluetoothReceiver.isCarAudioConnected(this)
+            }.getOrDefault(false)
+        ) {
+            ListeningSource.CAR
+        } else {
+            ListeningSource.APP
+        }
+        listeningStartedWallMs = System.currentTimeMillis()
         listeningStartedAtMs = SystemClock.elapsedRealtime()
     }
 
     /**
-     * Credit the elapsed playing seconds to the section that was
-     * playing, then optionally restart the clock for whatever is
-     * playing now (periodic flush / track transition).
+     * Credit the elapsed playing time to the section (and
+     * song) that was playing, then optionally restart the
+     * clock for whatever is playing now (periodic flush /
+     * track transition / route change).
+     *
+     * The section-seconds goal history is credited
+     * exactly as before (whole seconds, flush day). The
+     * per-song ledger additionally gets the same segment
+     * at millisecond precision, split at local midnight
+     * so each part lands on the day it was heard.
      */
     private fun flushListeningTime(restart: Boolean) {
         val startedAt = listeningStartedAtMs
         val category = listeningCategory
+        val songId = listeningSongId
+        val stampedVideoId = listeningVideoId
+        val source = listeningSource
+        val startedWallMs = listeningStartedWallMs
         listeningStartedAtMs = 0L
         listeningCategory = null
+        listeningSongId = null
+        listeningVideoId = ""
+        listeningSource = ListeningSource.APP
+        listeningStartedWallMs = 0L
         if (startedAt != 0L && category != null) {
-            val seconds =
-                (SystemClock.elapsedRealtime() - startedAt) / 1000L
+            val elapsedMs =
+                SystemClock.elapsedRealtime() - startedAt
+            val seconds = elapsedMs / 1000L
             if (seconds > 0L) {
                 val now = Calendar.getInstance()
                 val today = ListeningGoals.epochDay(
@@ -754,8 +868,87 @@ class PlaybackService : MediaLibraryService() {
                         today,
                     )
             }
+            if (elapsedMs > 0L && songId != null) {
+                // Resolve a videoId the row cache had not
+                // loaded at segment start; blank stays
+                // blank rather than invented.
+                val videoId = stampedVideoId.ifBlank {
+                    loudnessBySongId[songId]?.videoId.orEmpty()
+                }
+                val chunks = splitSegmentByDay(
+                    startedWallMs, elapsedMs,
+                )
+                launchLedgerWrite {
+                    for ((epochDay, chunkMs) in chunks) {
+                        listeningLedgerStore.addListened(
+                            songId, videoId, category,
+                            chunkMs, source, epochDay,
+                        )
+                    }
+                }
+            }
         }
         if (restart) startListeningClock()
+    }
+
+    /**
+     * Split one segment into (epochDay, ms) parts at
+     * local midnight. Duration comes from the monotonic
+     * clock; the wall start only decides which day each
+     * part was heard on. Bounded loop: the 20-second
+     * flush monitor means a segment normally crosses at
+     * most one midnight.
+     */
+    private fun splitSegmentByDay(
+        startedWallMs: Long,
+        elapsedMs: Long,
+    ): List<Pair<Long, Long>> {
+        if (elapsedMs <= 0L) return emptyList()
+        if (startedWallMs <= 0L) {
+            val now = Calendar.getInstance()
+            return listOf(
+                ListeningGoals.epochDay(
+                    now.get(Calendar.YEAR),
+                    now.get(Calendar.MONTH) + 1,
+                    now.get(Calendar.DAY_OF_MONTH),
+                ) to elapsedMs,
+            )
+        }
+        val chunks = mutableListOf<Pair<Long, Long>>()
+        var cursorMs = startedWallMs
+        var remainingMs = elapsedMs
+        var guard = 0
+        while (remainingMs > 0L && guard < 500) {
+            guard++
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = cursorMs
+            }
+            val epochDay = ListeningGoals.epochDay(
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH) + 1,
+                cal.get(Calendar.DAY_OF_MONTH),
+            )
+            cal.set(Calendar.HOUR_OF_DAY, 0)
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+            val untilMidnightMs = cal.timeInMillis - cursorMs
+            val chunkMs = if (untilMidnightMs > 0L) {
+                minOf(remainingMs, untilMidnightMs)
+            } else {
+                remainingMs
+            }
+            chunks += epochDay to chunkMs
+            cursorMs += chunkMs
+            remainingMs -= chunkMs
+        }
+        if (remainingMs > 0L && chunks.isNotEmpty()) {
+            val last = chunks.last()
+            chunks[chunks.lastIndex] =
+                last.first to last.second + remainingMs
+        }
+        return chunks
     }
 
     /**

@@ -32,6 +32,10 @@ import android.content.SharedPreferences
  *   (Songs / Naat / Qawwali stay separate keys, as always).
  * - The Gemini key, AI taste and tombstone never live in this
  *   preferences file at all, so no group can reach them.
+ * - The per-song listening ledger (v4.55) likewise lives
+ *   outside this file (noBackupFilesDir): a settings group
+ *   reset never clears listening history; only the AI
+ *   learning reset forgets it, with the rest of taste.
  *
  * The pure policy below works on plain maps (no Android
  * types) so every rule is unit-tested; [SettingsResetStore]
