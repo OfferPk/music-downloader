@@ -244,6 +244,13 @@ fun LibraryScreen(
     onVoiceListeningStart: () -> Unit = {},
     onVoiceListeningEnd: (com.offerpk.musicdownloader.playback
         .VoiceParseResult?) -> Unit = {},
+    /**
+     * Shown section report (v4.52 Core 7): the
+     * caller scopes a library voice named play
+     * named > shown > playing, so it needs the
+     * section actually on screen.
+     */
+    onShownSectionChange: (ContentCategory) -> Unit = {},
     /** Default 100 card Preview/Download (v3.67). */
     onDefault100Preview: suspend (
         com.offerpk.musicdownloader.data.Default100Entry,
@@ -312,6 +319,12 @@ fun LibraryScreen(
     var showBulkMetadata by remember { mutableStateOf(false) }
     var section by rememberSaveable {
         mutableStateOf(com.offerpk.musicdownloader.data.ContentCategory.SONGS)
+    }
+    // Report the shown section (v4.52 Core 7) for
+    // voice named-play scoping; reporting only,
+    // nothing plays or moves.
+    LaunchedEffect(section) {
+        onShownSectionChange(section)
     }
     // A launcher shortcut lands on its own section's list (the All
     // filter, so the tracks themselves show), then hands control

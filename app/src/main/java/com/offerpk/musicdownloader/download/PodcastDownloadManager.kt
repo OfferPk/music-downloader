@@ -636,8 +636,21 @@ object PodcastDownloadManager {
         // wake too, not only schedule-held ones.
         // v4.51 Core 1: a Wi-Fi-held episode arms the
         // UNMETERED wake the same way.
+        // v4.52 Core 2: a schedule/budget-stamped (or
+        // queued) episode the Wi-Fi gate also blocks
+        // arms it too — stranded stamp, no wake left
+        // when Wi-Fi arrives after process death.
         if (scheduleBlocked || budgetPaused ||
-            hasWifiWaitingEpisode()
+            hasWifiWaitingEpisode() ||
+            GateWakePolicy.podcastStrandedWifiWakeNeeded(
+                episodes = episodeWakeStates(
+                    meteredNow = eng.isMetered(),
+                    globalWifiOnly = eng.wifiOnlyEnabled(),
+                ),
+                budgetPausedNow = budgetPaused,
+                meteredNow = eng.isMetered(),
+                scheduleBlockedNow = scheduleBlocked,
+            )
         ) {
             syncGateWakes()
         }
@@ -705,6 +718,30 @@ object PodcastDownloadManager {
     /** Episode statuses for the wake policy (v4.51). */
     fun episodeStatuses(): List<PodcastDownloadStatus> =
         _episodes.value.map { it.status }
+
+    /**
+     * Episodes as the wake arming sees them (v4.52
+     * Core 2): status plus whether the Wi-Fi gate
+     * blocks the episode right now — global Wi-Fi-only
+     * or its own auto/forced rule, on a metered
+     * connection. A WAITING_SCHEDULE / WAITING_BUDGET
+     * / QUEUED episode with wifiGated true arms the
+     * Wi-Fi wake (stranded stamp); episodes stay in
+     * this queue and every gate re-checks on the poke.
+     */
+    fun episodeWakeStates(
+        meteredNow: Boolean,
+        globalWifiOnly: Boolean,
+    ): List<GateWakePolicy.PodcastWakeEpisode> =
+        _episodes.value.map { episode ->
+            GateWakePolicy.PodcastWakeEpisode(
+                status = episode.status,
+                wifiGated = meteredNow &&
+                    (globalWifiOnly ||
+                        episode.autoWifiOnly ||
+                        episode.forcedWifiOnly),
+            )
+        }
 
     /** Re-check Wi-Fi gating and start the next queued episode. */
     fun refreshEpisodeQueue() {

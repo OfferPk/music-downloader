@@ -3009,6 +3009,10 @@ private fun PodcastCategoryClassifyCard(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                     )
+                    Column(
+                        verticalArrangement =
+                        Arrangement.spacedBy(4.dp),
+                    ) {
                     Text(
                         // Real done/total (v4.47 Core 6);
                         // a total the engine has not
@@ -3034,6 +3038,24 @@ private fun PodcastCategoryClassifyCard(
                             liveRegion = LiveRegionMode.Polite
                         },
                     )
+                    // Pending manual sach (v4.52
+                    // Enh 4): the saved tap is said
+                    // out loud, never silently held.
+                    if (state.pendingManual) {
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .v452b_classify_pending_manual,
+                            ),
+                            style = MaterialTheme
+                                .typography.bodyMedium,
+                            modifier = Modifier.semantics {
+                                liveRegion =
+                                    LiveRegionMode.Polite
+                            },
+                        )
+                    }
+                    }
                 }
                 is PodcastCategoryClassifyState.Done -> Text(
                     // Done(0) is "nothing left", said
@@ -3124,11 +3146,19 @@ private fun PodcastCategoryClassifyCard(
                         )
                     }
                 }
-                val running = state is
+                // During an AUTOMATIC run the button
+                // stays usable (v4.52 Enh 4): the tap
+                // queues as pending manual and runs
+                // when the automatic run ends. During
+                // a manual run, or once a tap is
+                // already pending, it rests.
+                val runningState = state as?
                     PodcastCategoryClassifyState.Running
                 Button(
                     onClick = onClassify,
-                    enabled = !running,
+                    enabled = runningState == null ||
+                        (!runningState.manualRun &&
+                            !runningState.pendingManual),
                 ) {
                     Text(
                         stringResource(

@@ -179,6 +179,7 @@ class AsalGapsV448SliceBTest {
             )
         val decoded = PodcastCategoryAiPolicy.decodeLedger(
             PodcastCategoryAiPolicy.encodeLedger(withOmitted),
+            now,
         )
         assertEquals(
             withOmitted.attempts, decoded.attempts,
@@ -188,7 +189,7 @@ class AsalGapsV448SliceBTest {
         val legacy = "#lastFailure\t0\n" +
             "$row\t$now\t1\t0"
         val legacyDecoded =
-            PodcastCategoryAiPolicy.decodeLedger(legacy)
+            PodcastCategoryAiPolicy.decodeLedger(legacy, now)
         assertEquals(
             1, legacyDecoded.attempts[row]!!.autoFailures,
         )

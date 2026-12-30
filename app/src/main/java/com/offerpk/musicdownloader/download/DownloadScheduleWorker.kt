@@ -89,6 +89,14 @@ class DownloadScheduleWorker(
  *   validated Wi-Fi with the budget still paused is
  *   suppressed the same way and arms the boundary
  *   wake below instead (v4.51),
+ * - a WIFI-stamp song job (or WAITING_WIFI episode)
+ *   the schedule also holds arms the scheduler wake
+ *   too (v4.52), and on validated Wi-Fi with a
+ *   budget/schedule blocker the Wi-Fi wake is
+ *   suppressed instead of looping its 60-second
+ *   backstop into that blocker; a podcast episode
+ *   stamped schedule/budget/queued but Wi-Fi-blocked
+ *   arms the Wi-Fi wake so it cannot strand (v4.52),
  * - budget-boundary wake (next releasing midnight /
  *   month-start + 5s) for a BUDGET-stamp held/waiting
  *   or podcast job, or a budget/both/legacy
@@ -127,11 +135,30 @@ object DownloadScheduleWork {
         // a budget park still pauses, the boundary
         // wake which budgets are full.
         val budgetStatus = budgetStatus(context, settings)
-        syncScheduleWake(context, settings, workManager)
+        // One schedule evaluation per kind for both
+        // wakes (v4.52): the schedule wake arms for a
+        // WIFI-stamp job the schedule also holds, the
+        // Wi-Fi wake suppresses on validated Wi-Fi
+        // while that blocker stands — same truth.
+        val songSchedule = scheduleStatus(
+            context, settings, ScheduleKind.SONG,
+        )
+        val podcastSchedule = scheduleStatus(
+            context, settings, ScheduleKind.PODCAST,
+        )
+        syncScheduleWake(
+            context, settings, workManager, savedJobs, nowMs,
+            songSchedule, podcastSchedule,
+        )
         syncWifiWake(
             context, settings, workManager, savedJobs, nowMs,
             budgetPausedNow = budgetStatus.decision ==
                 BudgetDecision.PAUSE,
+            songScheduleBlocked = songSchedule.decision ==
+                ScheduleDecision.WAIT,
+            podcastScheduleBlocked =
+                podcastSchedule.decision ==
+                    ScheduleDecision.WAIT,
         )
         syncBudgetWake(
             settings, workManager, savedJobs, nowMs,
@@ -160,14 +187,48 @@ object DownloadScheduleWork {
         )
     }
 
-    /** Scheduler-window wake (v2.74), unchanged rules. */
+    /** Live schedule standing for [kind], engine-identical. */
+    private fun scheduleStatus(
+        context: Context,
+        settings: SettingsStore,
+        kind: ScheduleKind,
+    ): ScheduleStatus {
+        val config = settings.downloadScheduleConfig()
+        // Disabled scheduler blocks nothing; skip the
+        // network/battery readings entirely.
+        if (!config.enabled) {
+            return ScheduleStatus(
+                ScheduleDecision.ALLOW, null, 0,
+            )
+        }
+        val now = Calendar.getInstance()
+        return DownloadScheduler.evaluate(
+            config = config,
+            kind = kind,
+            minuteOfDay = now.get(Calendar.HOUR_OF_DAY) * 60 +
+                now.get(Calendar.MINUTE),
+            unmeteredInternet = hasUnmeteredInternet(context),
+            charging = isCharging(context),
+        )
+    }
+
+    /** Scheduler-window wake (v2.74; v4.52 WIFI-stamp too). */
     private fun syncScheduleWake(
         context: Context,
         settings: SettingsStore,
         workManager: WorkManager,
+        savedJobs: List<DownloadQueueUx.PendingJob>,
+        nowMs: Long,
+        songSchedule: ScheduleStatus,
+        podcastSchedule: ScheduleStatus,
     ) {
         val config = settings.downloadScheduleConfig()
-        if (!config.enabled || !hasHeldJobs(settings, config)) {
+        if (!config.enabled ||
+            !hasHeldJobs(
+                settings, config, savedJobs, nowMs,
+                songSchedule, podcastSchedule,
+            )
+        ) {
             workManager.cancelUniqueWork(UNIQUE_WORK)
             return
         }
@@ -236,26 +297,53 @@ object DownloadScheduleWork {
         savedJobs: List<DownloadQueueUx.PendingJob>,
         nowMs: Long,
         budgetPausedNow: Boolean,
+        songScheduleBlocked: Boolean,
+        podcastScheduleBlocked: Boolean,
     ) {
+        val meteredNow = isMetered(context)
         val wifiBlockedNow = settings.wifiOnlyDownloads &&
-            isMetered(context)
-        val needed = GateWakePolicy.needsWifiWake(
-            savedJobs, nowMs,
-        ) || (wifiBlockedNow &&
-            GateWakePolicy.anyUngrantedHeldJob(
-                savedJobs, nowMs,
-            )) || GateWakePolicy.podcastWifiWakeNeeded(
-            // v4.51 Core 1: a WAITING_WIFI episode wakes
-            // on Wi-Fi after process death, gates
-            // re-checked by the podcast queue on the
-            // poke. On validated Wi-Fi with the budget
-            // still paused the policy suppresses this
-            // wake (no 60-second loop); the boundary
-            // wake below carries that episode.
-            statuses = PodcastDownloadManager
-                .episodeStatuses(),
+            meteredNow
+        // v4.52 Core 1: proven validated Wi-Fi is the
+        // same reading the delay below uses; with a
+        // budget/schedule blocker still holding the
+        // job, the song term suppresses instead of
+        // looping the 60-second backstop into it.
+        val capsNow = activeCaps(context)
+        val validatedWifiNow = capsNow != null &&
+            capsNow.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET,
+            ) && capsNow.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+            ) && capsNow.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+            )
+        val needed = GateWakePolicy.songWifiWakeNeeded(
+            jobs = savedJobs,
+            nowMs = nowMs,
+            wifiBlockedNow = wifiBlockedNow,
+            validatedWifiNow = validatedWifiNow,
             budgetPausedNow = budgetPausedNow,
-            meteredNow = isMetered(context),
+            scheduleBlockedNow = songScheduleBlocked,
+        ) || GateWakePolicy.podcastStrandedWifiWakeNeeded(
+            // v4.51 Core 1 + v4.52 Core 2: a
+            // WAITING_WIFI episode wakes on Wi-Fi after
+            // process death, and so does an episode
+            // stamped schedule/budget/queued that the
+            // Wi-Fi gate also blocks (stranded stamp).
+            // Gates re-check on the poke. On validated
+            // Wi-Fi with the budget still paused (or
+            // the schedule still waiting) the policy
+            // suppresses this wake (no 60-second loop);
+            // the boundary / schedule wake carries it.
+            episodes = PodcastDownloadManager
+                .episodeWakeStates(
+                    meteredNow = meteredNow,
+                    globalWifiOnly =
+                        settings.wifiOnlyDownloads,
+                ),
+            budgetPausedNow = budgetPausedNow,
+            meteredNow = meteredNow,
+            scheduleBlockedNow = podcastScheduleBlocked,
         ) || GateWakePolicy.updaterWifiWakeNeeded(
             gateParked = settings.updateGateParked,
             hasPendingRecord =
@@ -269,7 +357,7 @@ object DownloadScheduleWork {
             workManager.cancelUniqueWork(WIFI_WORK)
             return
         }
-        val caps = activeCaps(context)
+        val caps = capsNow
         val unmeteredPresent = caps != null &&
             caps.hasCapability(
                 NetworkCapabilities.NET_CAPABILITY_INTERNET,
@@ -377,6 +465,10 @@ object DownloadScheduleWork {
     private fun hasHeldJobs(
         settings: SettingsStore,
         config: ScheduleConfig,
+        savedJobs: List<DownloadQueueUx.PendingJob>,
+        nowMs: Long,
+        songSchedule: ScheduleStatus,
+        podcastSchedule: ScheduleStatus,
     ): Boolean {
         // v4.18: overflow schedule-held links live in
         // heldDownloads, not pendingDownloads; missing them
@@ -385,13 +477,35 @@ object DownloadScheduleWork {
         // counts — any non-blank mirror (Wi-Fi/budget
         // held, active, queued) used to keep the wake
         // loop firing for a window not holding it.
+        // v4.52 Core 1: a WIFI-stamp job the schedule
+        // ALSO holds (window/quiet/charging, not the
+        // schedule's own Wi-Fi wait) counts too — its
+        // Wi-Fi wake is suppressed on validated Wi-Fi
+        // while that blocker stands, so this wake is
+        // its only release after process death. The
+        // policy check keeps the v4.42 loop closed:
+        // schedule open, or waiting only for Wi-Fi,
+        // arms nothing here.
         val songHeld = DownloadQueueUx.hasScheduleHeldJob(
             settings.pendingDownloads,
             settings.heldDownloads,
+        ) || GateWakePolicy.wifiHeldNeedsScheduleWake(
+            savedJobs, nowMs, songSchedule,
         )
+        // v4.52: same for a WAITING_WIFI episode the
+        // schedule also holds (its Wi-Fi wake is
+        // suppressed on validated Wi-Fi while the
+        // schedule waits); WAITING_SCHEDULE as before.
+        val podcastHeld = PodcastDownloadManager
+            .hasScheduleWaitingEpisode() ||
+            (PodcastDownloadManager
+                .hasWifiWaitingEpisode() &&
+                podcastSchedule.decision ==
+                ScheduleDecision.WAIT &&
+                podcastSchedule.reason !=
+                ScheduleWaitReason.WAITING_WIFI)
         return DownloadScheduler.heldInScope(
-            config, songHeld,
-            PodcastDownloadManager.hasScheduleWaitingEpisode(),
+            config, songHeld, podcastHeld,
         )
     }
 
@@ -447,10 +561,15 @@ object DownloadScheduleWork {
         val intent = context.registerReceiver(
             null, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
         )
-        val status = intent?.getIntExtra(
-            BatteryManager.EXTRA_STATUS, -1,
-        ) ?: -1
-        status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
+        // v4.52 Core 9: shared truth — FULL unplugged
+        // is not charging (ChargingPolicy).
+        ChargingPolicy.isCharging(
+            plugged = intent?.getIntExtra(
+                BatteryManager.EXTRA_PLUGGED, 0,
+            ) ?: 0,
+            status = intent?.getIntExtra(
+                BatteryManager.EXTRA_STATUS, -1,
+            ) ?: -1,
+        )
     } catch (_: Exception) { false }
 }

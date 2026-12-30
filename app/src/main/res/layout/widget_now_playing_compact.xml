@@ -126,16 +126,17 @@
 
     </LinearLayout>
 
-    <!-- Set-only favourite bar (v4.51 Extra): full
-         width under the controls, library track
-         only; the provider hides it on streams,
-         unknown rows and too-short widgets so the
-         title is never crushed. It can only add a
+    <!-- Set-only favourite bar (v4.51 Extra, 48dp
+         compact touch height v4.52): full width
+         under the controls, library track only;
+         the provider hides it on streams, unknown
+         rows and too-short widgets so the title is
+         never crushed. It can only add a
          favourite, never remove one. -->
     <Button
         android:id="@+id/widget_favourite"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
+        android:layout_height="48dp"
         android:layout_marginTop="6dp"
         android:background="@drawable/widget_favourite_background"
         android:contentDescription="@string/v451c_widget_favourite_add_a11y"

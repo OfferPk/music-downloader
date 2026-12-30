@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.playback
 
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.ui.LibrarySearchText
 
 /**
  * Voice control (v2.86): the pure command parser behind the big
@@ -109,6 +110,16 @@ sealed interface VoiceCommand {
     data class PlayNamed(
         val query: String,
         val category: ContentCategory?,
+        /**
+         * The utterance carried a negation word
+         * (v4.52 Core 6): "koi nahi chalao" may be a
+         * title that contains "nahi", or a plain
+         * "do not play". The handler resolves an
+         * exact-full title only; no exact title
+         * means the negation stands and nothing
+         * plays.
+         */
+        val negated: Boolean = false,
     ) : VoiceCommand
 
     /**
@@ -130,6 +141,15 @@ sealed interface VoiceCommand {
      * quietest instead of pretending it moved.
      */
     data class Volume(val up: Boolean) : VoiceCommand
+
+    /**
+     * Mute / unmute the music stream (v4.52
+     * Core 8): "awaz band karo" mutes and remembers
+     * the level it muted from; "awaz kholo"
+     * restores that level. Muting never pauses
+     * playback and never touches the library.
+     */
+    data class Mute(val muted: Boolean) : VoiceCommand
 }
 
 /** Repeat modes voice can name (v4.50 Core 8). */
@@ -287,12 +307,61 @@ object VoiceCommandParser {
         "decrease", "lower", "کم", "گھٹاؤ", "نیچے",
     )
 
+    // Timed band (v4.52 Core 8): "10 minute baad
+    // band karo" / "ek ghanta baad band" is a sleep
+    // timer, never an immediate Pause. The baad +
+    // band phrase plus a minute / hour count is
+    // required; a bare "band karo" stays Pause.
+    private val MINUTE_UNITS = listOf(
+        "minute", "minutes", "minat", "minit", "منٹ",
+    )
+    private val HOUR_UNITS = listOf(
+        "ghanta", "ghante", "ghantay", "ghnata",
+        "hour", "hours", "گھنٹہ", "گھنٹے",
+    )
+    private val BAAD_BAND_PHRASES = listOf(
+        "baad band", "baad mein band",
+        "بعد بند", "بعد میں بند",
+    )
+    private val HALF_WORDS = listOf(
+        "aadha", "adha", "آدھا", "ادھا",
+    )
+
+    // Small spoken counts, only read immediately
+    // before a unit ("do minute", "ek ghanta",
+    // "teen second") so a stray "kar do" can never
+    // become a count (v4.52 Core 8).
+    private val SMALL_NUMBER_WORDS = mapOf(
+        "one" to 1, "two" to 2, "three" to 3,
+        "four" to 4, "six" to 6, "seven" to 7,
+        "eight" to 8, "nine" to 9,
+        "ek" to 1, "do" to 2, "teen" to 3,
+        "chaar" to 4, "char" to 4, "chhe" to 6,
+        "chhay" to 6, "saat" to 7, "aath" to 8,
+        "nau" to 9,
+        "ایک" to 1, "دو" to 2, "تین" to 3,
+        "چار" to 4, "چھ" to 6, "سات" to 7,
+        "آٹھ" to 8, "نو" to 9,
+    )
+
+    // Mute / unmute (v4.52 Core 8): a volume noun
+    // plus a band / kholo word. "awaz band karo"
+    // mutes (it used to read as Pause); "awaz
+    // kholo" restores the remembered level.
+    private val MUTE_WORDS = listOf(
+        "band", "off", "mute", "بند",
+    )
+    private val UNMUTE_WORDS = listOf(
+        "kholo", "khol", "kholain", "on", "unmute",
+        "کھولو", "کھولیں",
+    )
+
     // Named-play filler (v4.51 Core 7): words that
     // frame a request but are never part of the
     // title the driver named. Removing them leaves
     // the title tokens; nothing left means the bare
     // "chalao" / "gana chalao" plain Play of before.
-    private val NAMED_FILLER = setOf(
+    internal val NAMED_FILLER = setOf(
         "gana", "song", "track", "this", "ye", "yeh",
         "woh", "wo", "wala", "wali", "ko", "ka", "ki",
         "ke", "mein", "me", "se", "par", "bhi", "ek",
@@ -311,6 +380,10 @@ object VoiceCommandParser {
     private val PREVIOUS = listOf(
         "previous", "pichla", "pichli", "peeche", "peechay",
         "back", "پچھلا", "پچھلی",
+        // Bare پیچھے is Previous (v4.52 Core 8),
+        // exactly like bare "peeche"; only a named
+        // second / minute count makes it a seek.
+        "پیچھے",
     )
 
     private val PAUSE = listOf(
@@ -348,7 +421,24 @@ object VoiceCommandParser {
             return VoiceParseResult.Refused(VoiceRefusal.DESTRUCTIVE)
         }
         if (NEGATION.any { hasPhrase(text, it) }) {
-            return VoiceParseResult.Refused(VoiceRefusal.NEGATED)
+            // Negation only when it is not an exact
+            // title (v4.52 Core 6): "koi nahi chalao"
+            // carries title tokens beyond the
+            // negation, so it goes to the handler as
+            // a negated named play — an exact-full
+            // title plays, anything else keeps the
+            // negation refusal. "mat chalao" /
+            // "nahi chalao" name no title and refuse
+            // here, exactly as before. Destructive
+            // above still wins over every title.
+            val candidate = negatedNamedCandidate(text)
+            return if (candidate != null) {
+                command(candidate)
+            } else {
+                VoiceParseResult.Refused(
+                    VoiceRefusal.NEGATED,
+                )
+            }
         }
         if (AUTO_DJ.any { hasPhrase(text, it) }) {
             val named = SECTION_WORDS.firstOrNull {
@@ -404,6 +494,19 @@ object VoiceCommandParser {
         // pauses what is sounding ("podcast band
         // karo"); shuffle/repeat/sleep read their own
         // on/off words instead.
+        // Timed band (v4.52 Core 8) before the
+        // pause reading: "10 minute baad band
+        // karo" sets the sleep timer instead of
+        // pausing now. A bare "band karo" has no
+        // baad phrase and stays Pause below.
+        timedBandCommand(text)?.let { return it }
+        // Mute / unmute (v4.52 Core 8) before the
+        // pause reading too: "awaz band karo" is
+        // a mute with a remembered level, and
+        // "awaz kholo" restores it. With a play
+        // word ("awaz band chalao") it is not a
+        // mute order and reads as before.
+        muteCommand(text)?.let { return it }
         val pauseIntent = PAUSE.any { hasPhrase(text, it) } &&
             PLAY.none { hasPhrase(text, it) }
         if (PODCAST_WORDS.any { hasPhrase(text, it) }) {
@@ -471,8 +574,15 @@ object VoiceCommandParser {
                 "بند", "پر", "ہونے",
             ).any { hasPhrase(text, it) })
         ) {
-            val minutes = sleepMinutes(text)
+            val minutes = sleepUnitMinutes(text)
+                ?: sleepMinutes(text)
             return when {
+                // An explicit cancel wins over any
+                // stray count word ("sleep cancel
+                // kar do" never sets a timer).
+                hasPhrase(text, "cancel") -> command(
+                    VoiceCommand.SleepTimer(cancel = true),
+                )
                 sleepEndPhrase -> command(
                     VoiceCommand.SleepTimer(
                         endOfTrack = true,
@@ -559,13 +669,16 @@ object VoiceCommandParser {
         // no title still just opens the section, and
         // a bare "chalao" / "gana chalao" is still
         // the plain Play of before.
-        val namedQuery = namedTitleQuery(text)
-        val wantsPlay = PLAY.any { hasPhrase(text, it) } ||
-            listOf("lagao", "lagayein", "sunao", "sunayein")
-                .any { hasPhrase(text, it) } ||
-            listOf("لگاؤ", "سناؤ", "سنائیں")
-                .any { hasPhrase(text, it) }
-        if (wantsPlay && namedQuery.isNotEmpty()) {
+        // The query carries the FULL title tokens
+        // (v4.52 Core 6), filler included, so
+        // "Dil Ka Rishta" / "Ek Villain" can match
+        // exact-full first; whether a track was
+        // named at all still reads the stripped
+        // tokens, so "gana chalao" stays Play.
+        val namedQuery = fullTitleQuery(text)
+        if (wantsPlay(text) &&
+            strippedTitleTokens(namedQuery).isNotEmpty()
+        ) {
             return command(
                 VoiceCommand.PlayNamed(namedQuery, section),
             )
@@ -613,12 +726,56 @@ object VoiceCommandParser {
         val hasSeconds = SECOND_WORDS.any {
             hasPhrase(text, it)
         }
+        val minuteCount = countBeforeUnit(text, MINUTE_UNITS)
+        val hourCount = countBeforeUnit(text, HOUR_UNITS)
+        val hasMinuteUnit = MINUTE_UNITS.any {
+            hasPhrase(text, it)
+        } || HOUR_UNITS.any { hasPhrase(text, it) }
         val explicit = hasPhrase(text, "seek") ||
             hasPhrase(text, "rewind") ||
             hasPhrase(text, "fast forward")
-        if (!hasSeconds && !explicit) return null
-        val seconds = sleepMinutes(text) ?: 10
-        if (seconds !in 1..600) {
+        if (!hasSeconds && !hasMinuteUnit && !explicit) {
+            return null
+        }
+        // Minute seek (v4.52 Core 8): "ek minute
+        // peeche" / "2 minute aage" seeks that many
+        // minutes, clamped to the same ten-minute
+        // ceiling a second count already had — a
+        // huge spoken count lands at the clamp,
+        // never past the track (the handler clamps
+        // to the duration again). A bare minute
+        // unit with no count seeks one minute.
+        if (hasMinuteUnit) {
+            val minutes = (minuteCount ?: 0) +
+                (hourCount ?: 0) * 60
+            val named = minuteCount != null ||
+                hourCount != null
+            if (named && minutes <= 0) {
+                return VoiceParseResult.Refused(
+                    VoiceRefusal.UNSUPPORTED,
+                )
+            }
+            val secondPart = if (hasSeconds) {
+                countBeforeUnit(text, SECOND_WORDS) ?: 0
+            } else {
+                0
+            }
+            val totalSeconds = (
+                (if (named) minutes else 1) * 60 +
+                    secondPart
+                ).coerceAtMost(MAX_SEEK_SECONDS)
+            val delta = totalSeconds * 1_000L
+            return command(
+                VoiceCommand.SeekBy(
+                    if (back) -delta else delta,
+                ),
+            )
+        }
+        val seconds = countBeforeUnit(text, SECOND_WORDS)
+            ?: text.split(" ")
+                .firstNotNullOfOrNull { it.toIntOrNull() }
+            ?: sleepMinutes(text) ?: 10
+        if (seconds !in 1..MAX_SEEK_SECONDS) {
             return VoiceParseResult.Refused(
                 VoiceRefusal.UNSUPPORTED,
             )
@@ -628,6 +785,9 @@ object VoiceCommandParser {
             VoiceCommand.SeekBy(if (back) -delta else delta),
         )
     }
+
+    /** Ten minutes: the seek ceiling, seconds or minutes. */
+    private const val MAX_SEEK_SECONDS = 600
 
     /**
      * Volume order in [text] (v4.51 Core 9), or
@@ -647,21 +807,201 @@ object VoiceCommandParser {
         return command(VoiceCommand.Volume(up))
     }
 
+    /** A play word in [text], lagao / sunao included. */
+    private fun wantsPlay(text: String): Boolean =
+        PLAY.any { hasPhrase(text, it) } ||
+            listOf("lagao", "lagayein", "sunao", "sunayein")
+                .any { hasPhrase(text, it) } ||
+            listOf("لگاؤ", "سناؤ", "سنائیں")
+                .any { hasPhrase(text, it) }
+
+    /** The section [text] names, or null. */
+    private fun sectionOf(text: String): ContentCategory? =
+        SECTION_WORDS.firstOrNull { (_, words) ->
+            words.any { hasPhrase(text, it) }
+        }?.first
+
     /**
-     * Title tokens left in [text] once play words,
-     * section words and request filler are lifted
-     * out (v4.51 Core 7). Empty means no track was
-     * named: the bare transport / section reading
-     * of before decides.
+     * Full title tokens in [text] (v4.52 Core 6):
+     * play words and the named section word are
+     * lifted out, request filler stays — "Dil Ka
+     * Rishta" and "Ek Villain" keep their ka / ek
+     * so the resolver can match exact-full first
+     * and only then fall back to the stripped
+     * reading.
      */
-    private fun namedTitleQuery(text: String): String {
+    private fun fullTitleQuery(text: String): String {
         val drop = HashSet<String>()
         drop += PLAY
-        drop += NAMED_FILLER
+        drop += listOf(
+            "lagao", "lagayein", "sunao", "sunayein",
+            "لگاؤ", "سناؤ", "سنائیں",
+        )
         for ((_, words) in SECTION_WORDS) drop += words
         return text.split(" ")
             .filter { it.isNotEmpty() && it !in drop }
             .joinToString(" ")
+    }
+
+    /**
+     * [query] with request filler lifted out: the
+     * stripped reading of a named title, and the
+     * test for whether a track was named at all.
+     */
+    internal fun strippedTitleTokens(
+        query: String,
+    ): List<String> = query.split(" ")
+        .filter { it.isNotEmpty() && it !in NAMED_FILLER }
+
+    /**
+     * A negated utterance that may name an exact
+     * title (v4.52 Core 6), or null when it is a
+     * plain negation: a play word plus title
+     * tokens beyond the negation and filler
+     * ("koi nahi chalao"). The query keeps the
+     * negation word, because it may be part of
+     * the title itself.
+     */
+    private fun negatedNamedCandidate(
+        text: String,
+    ): VoiceCommand.PlayNamed? {
+        if (!wantsPlay(text)) return null
+        val query = fullTitleQuery(text)
+        // Beyond the negation there must be a real
+        // title token: command nouns alone
+        // ("podcast mat chalao", "shuffle nahi
+        // chalao") and the negation's own words
+        // ("don't play") are a plain negation,
+        // refused exactly as before.
+        val notTitle = HashSet<String>()
+        notTitle += NEGATION.flatMap { it.split(" ") }
+        notTitle += listOf("don", "t")
+        notTitle += PODCAST_WORDS
+        notTitle += RADIO_WORDS
+        notTitle += SHUFFLE_WORDS
+        notTitle += REPEAT_WORDS
+        notTitle += SLEEP_WORDS
+        notTitle += FAVOURITE_WORDS
+        notTitle += VOLUME_NOUNS
+        notTitle += AUTO_DJ.flatMap { it.split(" ") }
+        val beyond = strippedTitleTokens(query)
+            .filter { it !in notTitle }
+        if (beyond.isEmpty()) return null
+        return VoiceCommand.PlayNamed(
+            query, sectionOf(text), negated = true,
+        )
+    }
+
+    /**
+     * Count named immediately before a unit word
+     * (v4.52 Core 8): "das minute", "2 ghante",
+     * "forty five minute", "دس منٹ". Null when no
+     * count sits before the unit — a count word
+     * elsewhere in the sentence never counts.
+     */
+    private fun countBeforeUnit(
+        text: String,
+        units: List<String>,
+    ): Int? {
+        val tokens = text.split(" ")
+            .filter { it.isNotEmpty() }
+        val at = tokens.indexOfFirst { it in units }
+        if (at <= 0) return null
+        if (at >= 2) {
+            val two = tokens[at - 2] + " " + tokens[at - 1]
+            MINUTE_WORDS[two]?.let { return it }
+        }
+        val before = tokens[at - 1]
+        return before.toIntOrNull()
+            ?: MINUTE_WORDS[before]
+            ?: SMALL_NUMBER_WORDS[before]
+    }
+
+    /** Minute total from a minute / hour unit, or null. */
+    private fun sleepUnitMinutes(text: String): Int? {
+        val minutes = countBeforeUnit(text, MINUTE_UNITS)
+        val hours = countBeforeUnit(text, HOUR_UNITS)
+        if (minutes == null && hours == null) return null
+        return (minutes ?: 0) + (hours ?: 0) * 60
+    }
+
+    /**
+     * Timed band (v4.52 Core 8): "N minute baad
+     * band" / "N ghanta baad band" is a sleep
+     * timer. Null when the baad + band phrase is
+     * absent (a bare "band karo" stays Pause), or
+     * when a play word names a title instead and
+     * no unit was spoken. A baad + band phrase
+     * with a unit but no readable count, or a
+     * count outside the timer range, is refused
+     * out loud — never an immediate pause the
+     * driver did not ask for. End-of-track sleep
+     * ("gana khatam honay ke baad band") keeps
+     * its own reading below.
+     */
+    private fun timedBandCommand(
+        text: String,
+    ): VoiceParseResult? {
+        if (BAAD_BAND_PHRASES.none { hasPhrase(text, it) }) {
+            return null
+        }
+        if (SLEEP_END_PHRASES.any { hasPhrase(text, it) }) {
+            return null
+        }
+        val hasUnit = MINUTE_UNITS.any {
+            hasPhrase(text, it)
+        } || HOUR_UNITS.any { hasPhrase(text, it) }
+        if (!hasUnit) {
+            return if (wantsPlay(text)) {
+                null
+            } else {
+                VoiceParseResult.Refused(
+                    VoiceRefusal.UNSUPPORTED,
+                )
+            }
+        }
+        // "aadha ghanta baad band" is thirty minutes.
+        val tokens = text.split(" ")
+            .filter { it.isNotEmpty() }
+        val hourAt = tokens.indexOfFirst { it in HOUR_UNITS }
+        val halfHour = hourAt > 0 &&
+            tokens[hourAt - 1] in HALF_WORDS
+        val minutes = if (halfHour) {
+            30 + (countBeforeUnit(text, MINUTE_UNITS) ?: 0)
+        } else {
+            sleepUnitMinutes(text)
+        }
+        return if (minutes != null && minutes in 1..1440) {
+            command(
+                VoiceCommand.SleepTimer(minutes = minutes),
+            )
+        } else {
+            VoiceParseResult.Refused(
+                VoiceRefusal.UNSUPPORTED,
+            )
+        }
+    }
+
+    /**
+     * Mute / unmute order in [text] (v4.52
+     * Core 8), or null: a volume noun plus a
+     * band / kholo word. A play word means it
+     * is not a mute order ("awaz band chalao");
+     * both directions at once is no order.
+     */
+    private fun muteCommand(
+        text: String,
+    ): VoiceParseResult? {
+        if (VOLUME_NOUNS.none { hasPhrase(text, it) }) {
+            return null
+        }
+        if (wantsPlay(text)) return null
+        val mute = MUTE_WORDS.any { hasPhrase(text, it) }
+        val unmute = UNMUTE_WORDS.any {
+            hasPhrase(text, it)
+        }
+        if (mute == unmute) return null
+        return command(VoiceCommand.Mute(mute))
     }
 
     /**
@@ -738,32 +1078,54 @@ object VoicePlaybackPolicy {
         // denial the ducked track must NOT resume
         // underneath, or the wrong track sounds
         // exactly as if the request had been obeyed.
+        // A negated named candidate (v4.52 Core 6)
+        // resumes: either the exact title started
+        // (play is a no-op over it) or it was a
+        // plain "do not play" and the ducked track
+        // was never asked to stop.
+        val namedDenial = command is
+            VoiceCommand.PlayNamed && !command.negated
         return command != VoiceCommand.Pause &&
             command != VoiceCommand.OpenPodcast &&
             command != VoiceCommand.OpenRadio &&
-            command !is VoiceCommand.PlayNamed
+            !namedDenial
     }
 }
 
 /**
- * Named-play resolution (v4.51 Core 7): the exact
- * library match behind "Dil Dil Pakistan chalao".
+ * Named-play resolution (v4.51 Core 7, v4.52
+ * Core 6/7): the exact library match behind
+ * "Dil Dil Pakistan chalao".
  *
- * A candidate must sit in one known section (unknown
- * rows are never candidates, so an unknown track can
- * never be dressed as Songs to satisfy a request),
- * must not be trashed, and its normalised title must
- * carry the spoken tokens exactly and contiguously —
- * a full-title equality beats a title that merely
- * contains the phrase. [scope] pins the search to
- * one section when the driver named it or a section
- * is already shown / playing; unscoped, the same
- * title in two sections is ambiguous and refused,
- * because picking one would play a section the
- * driver did not ask for. Exactly one match plays;
- * zero or many is a spoken denial. The queue the
- * caller builds from the found track stays inside
- * that track's own section, as every queue does.
+ * A candidate must sit in one known section
+ * (unknown rows are never candidates, so an
+ * unknown track can never be dressed as Songs
+ * to satisfy a request), must not be trashed,
+ * and must match in exactly one stage, in this
+ * order:
+ *  1. exact-full — the whole title, filler
+ *     included ("Dil Ka Rishta", "Ek Villain",
+ *     a title carrying "nahi");
+ *  2. the full phrase contained contiguously
+ *     in a longer title;
+ *  3. the stripped reading (filler lifted),
+ *     exact then contained;
+ *  4. cross-script alias of the full, then the
+ *     stripped, reading — token-exact through
+ *     [LibrarySearchText] ("dil" finds دل, never
+ *     Dilbar), with the voice function words
+ *     (ka / ek / nahi and kin) paired locally.
+ * The first stage with any match decides:
+ * exactly one plays, more than one is an
+ * ambiguous denial — a later, looser stage
+ * never rescues an ambiguous exact one.
+ * [scope] pins the search to one section (see
+ * [scopeFor]); unscoped, the same title in two
+ * sections is ambiguous and refused, because
+ * picking one would play a section the driver
+ * did not ask for. The queue the caller builds
+ * from the found track stays inside that
+ * track's own section, as every queue does.
  */
 object VoiceNamedPlayPolicy {
 
@@ -773,13 +1135,36 @@ object VoiceNamedPlayPolicy {
         data class Ambiguous(val count: Int) : Result
     }
 
+    /**
+     * Section scope for a named play (v4.52
+     * Core 7): the section the driver named wins,
+     * then the section already shown, then the
+     * playing track's strict section. An unknown
+     * playing category scopes nothing — it is
+     * never read as Songs.
+     */
+    fun scopeFor(
+        named: ContentCategory?,
+        shown: ContentCategory?,
+        playingCategory: String?,
+    ): ContentCategory? = named ?: shown
+        ?: ContentCategory.parseStrict(playingCategory)
+
+    /**
+     * Resolve [query] inside [scope]. With
+     * [exactOnly] (a negated candidate, v4.52
+     * Core 6) only an exact-full title — plain
+     * or cross-script — may play; contained and
+     * stripped readings never turn a "do not
+     * play" into playback.
+     */
     fun resolve(
         songs: List<Song>,
         query: String,
         scope: ContentCategory?,
+        exactOnly: Boolean = false,
     ): Result {
-        val wanted = VoiceCommandParser.normalize(query)
-            .split(" ").filter { it.isNotEmpty() }
+        val wanted = LibrarySearchText.tokens(query)
         if (wanted.isEmpty()) return Result.NotFound
         val candidates = songs.filter { song ->
             song.trashedAt == null &&
@@ -787,16 +1172,55 @@ object VoiceNamedPlayPolicy {
                     ?.let { scope == null || it == scope }
                     ?: false
         }
-        val full = candidates.filter { song ->
-            titleTokens(song.title) == wanted
+        val titled = candidates.map { song ->
+            song to LibrarySearchText.tokens(song.title)
         }
-        val matches = full.ifEmpty {
-            candidates.filter { song ->
-                containsContiguous(
-                    titleTokens(song.title), wanted,
-                )
-            }
+        val stripped = VoiceCommandParser
+            .strippedTitleTokens(wanted.joinToString(" "))
+        val stages: List<List<Song>> = if (exactOnly) {
+            listOf(
+                titled.filter { (_, title) ->
+                    title == wanted
+                }.map { it.first },
+                titled.filter { (_, title) ->
+                    aliasEquals(title, wanted)
+                }.map { it.first },
+            )
+        } else {
+            listOf(
+                titled.filter { (_, title) ->
+                    title == wanted
+                }.map { it.first },
+                titled.filter { (_, title) ->
+                    containsContiguous(title, wanted)
+                }.map { it.first },
+                titled.filter { (_, title) ->
+                    stripped.isNotEmpty() &&
+                        title == stripped
+                }.map { it.first },
+                titled.filter { (_, title) ->
+                    stripped.isNotEmpty() &&
+                        containsContiguous(title, stripped)
+                }.map { it.first },
+                titled.filter { (_, title) ->
+                    aliasEquals(title, wanted)
+                }.map { it.first },
+                titled.filter { (_, title) ->
+                    aliasContains(title, wanted)
+                }.map { it.first },
+                titled.filter { (_, title) ->
+                    stripped.isNotEmpty() &&
+                        aliasEquals(title, stripped)
+                }.map { it.first },
+                titled.filter { (_, title) ->
+                    stripped.isNotEmpty() &&
+                        aliasContains(title, stripped)
+                }.map { it.first },
+            )
         }
+        val matches = stages.firstOrNull {
+            it.isNotEmpty()
+        }.orEmpty()
         return when (matches.size) {
             0 -> Result.NotFound
             1 -> Result.Found(matches.single())
@@ -804,9 +1228,73 @@ object VoiceNamedPlayPolicy {
         }
     }
 
-    private fun titleTokens(title: String): List<String> =
-        VoiceCommandParser.normalize(title)
-            .split(" ").filter { it.isNotEmpty() }
+    // Voice words paired across scripts (v4.52
+    // Core 6): the shared alias map does not
+    // carry ka / ek / nahi (or rishta / villain /
+    // pakistan), and widening it would move
+    // search and tombstone keys, so the pairing
+    // lives here, token-exact, over
+    // LibrarySearchText-folded tokens (کے folds
+    // to کی, سے to سی, کوئی to کویی).
+    private val FUNCTION_ALIASES = mapOf(
+        "ka" to setOf("کا"),
+        "ki" to setOf("کی"),
+        "ke" to setOf("کی"),
+        "ek" to setOf("ایک"),
+        "nahi" to setOf("نہیں", "نہی"),
+        "mein" to setOf("میں"),
+        "se" to setOf("سی"),
+        "par" to setOf("پر"),
+        "wala" to setOf("والا"),
+        "wali" to setOf("والی"),
+        "ye" to setOf("یہ"),
+        "yeh" to setOf("یہ"),
+        "woh" to setOf("وہ"),
+        "wo" to setOf("وہ"),
+        "bhi" to setOf("بھی"),
+        "ko" to setOf("کو"),
+        "koi" to setOf("کوئی", "کویی"),
+        "rishta" to setOf("رشتہ"),
+        "villain" to setOf("ولن", "ویلن"),
+        "pakistan" to setOf("پاکستان"),
+    )
+
+    private fun tokenAliases(token: String): Set<String> =
+        LibrarySearchText.expandToken(token) +
+            FUNCTION_ALIASES[token].orEmpty() +
+            FUNCTION_ALIASES.entries
+                .filter { token in it.value }
+                .map { it.key }
+
+    /** Token-exact cross-script equality, same length. */
+    private fun aliasEquals(
+        title: List<String>,
+        wanted: List<String>,
+    ): Boolean = title.size == wanted.size &&
+        title.indices.all { index ->
+            title[index] == wanted[index] ||
+                title[index] in tokenAliases(wanted[index])
+        }
+
+    /** Alias reading contained contiguously in [title]. */
+    private fun aliasContains(
+        title: List<String>,
+        wanted: List<String>,
+    ): Boolean {
+        if (wanted.isEmpty() || wanted.size > title.size) {
+            return false
+        }
+        for (start in 0..title.size - wanted.size) {
+            if (aliasEquals(
+                    title.subList(start, start + wanted.size),
+                    wanted,
+                )
+            ) {
+                return true
+            }
+        }
+        return false
+    }
 
     private fun containsContiguous(
         title: List<String>,
@@ -844,5 +1332,60 @@ object VolumeStepPolicy {
         up && current >= max -> Outcome.AT_MAX
         !up && current <= 0 -> Outcome.AT_MIN
         else -> Outcome.STEPPED
+    }
+}
+
+/**
+ * Mute / restore truth (v4.52 Core 8): muting
+ * remembers the level it muted from, unmuting
+ * restores exactly that level (or a plainly
+ * audible half when nothing was remembered,
+ * e.g. the phone buttons muted first). Already
+ * muted / already on is said out loud, and a
+ * remembered level is never overwritten by a
+ * second mute at zero.
+ */
+object MutePolicy {
+
+    enum class Outcome {
+        MUTED, ALREADY_MUTED, RESTORED,
+        ALREADY_ON, UNAVAILABLE,
+    }
+
+    data class Decision(
+        val outcome: Outcome,
+        /** Level to set, or null to leave it. */
+        val targetVolume: Int? = null,
+        /** Level to remember, or null to keep. */
+        val saveVolume: Int? = null,
+        /** Forget the remembered level. */
+        val clearSaved: Boolean = false,
+    )
+
+    fun decide(
+        current: Int,
+        max: Int,
+        saved: Int?,
+        muted: Boolean,
+    ): Decision = when {
+        max <= 0 -> Decision(Outcome.UNAVAILABLE)
+        muted && current <= 0 ->
+            Decision(Outcome.ALREADY_MUTED)
+        muted -> Decision(
+            Outcome.MUTED,
+            targetVolume = 0,
+            saveVolume = current,
+        )
+        current > 0 -> Decision(
+            Outcome.ALREADY_ON,
+            clearSaved = true,
+        )
+        else -> Decision(
+            Outcome.RESTORED,
+            targetVolume = saved
+                ?.takeIf { it in 1..max }
+                ?: (max / 2).coerceAtLeast(1),
+            clearSaved = true,
+        )
     }
 }

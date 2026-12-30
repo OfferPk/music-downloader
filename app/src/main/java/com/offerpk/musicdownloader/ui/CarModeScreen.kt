@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
+import android.content.Context
+import android.media.AudioManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -200,6 +203,15 @@ fun CarModeScreen(
      */
     durationMs: Long = 0L,
     onSeekBy: (Long) -> Unit = {},
+    /**
+     * Set-only favourite on the card (v4.52
+     * Extra): fresh favourite truth for the
+     * playing library track plus the set-only
+     * action. Already favourite shows disabled;
+     * nothing here can unfavourite.
+     */
+    isCurrentFavourite: Boolean = false,
+    onFavouriteCurrent: () -> Unit = {},
     /** One-tap Auto-DJ for the shown section (v3.60). */
     onAutoDj: (List<Song>) -> Unit = {},
     /** Voice control (v2.86): result, ducking start and end. */
@@ -340,6 +352,8 @@ fun CarModeScreen(
             positionMs = positionMs,
             durationMs = durationMs,
             onSeekBy = onSeekBy,
+            isCurrentFavourite = isCurrentFavourite,
+            onFavouriteCurrent = onFavouriteCurrent,
             isAiDownload = currentSong?.let { song ->
                 com.offerpk.musicdownloader.ai.AiTagPolicy
                     .isAiDownload(song, aiTaggedKeys)
@@ -618,8 +632,15 @@ fun CarModeScreen(
                             // a plain resume of the
                             // wrong track. Unknown rows
                             // are never candidates.
-                            val scope = command.category
-                                ?: state.section
+                            val scope = com.offerpk
+                                .musicdownloader.playback
+                                .VoiceNamedPlayPolicy
+                                .scopeFor(
+                                    named = command.category,
+                                    shown = state.section,
+                                    playingCategory =
+                                        currentSong?.category,
+                                ) ?: state.section
                             when (
                                 val found = com.offerpk
                                     .musicdownloader.playback
@@ -628,6 +649,8 @@ fun CarModeScreen(
                                         songs,
                                         command.query,
                                         scope,
+                                        exactOnly =
+                                            command.negated,
                                     )
                             ) {
                                 is com.offerpk
@@ -674,20 +697,26 @@ fun CarModeScreen(
                                     .musicdownloader.playback
                                     .VoiceNamedPlayPolicy
                                     .Result.Ambiguous ->
-                                    VoiceFeedback(
-                                        R.string
-                                            .v451c_voice_named_ambiguous,
-                                        command.query,
+                                    namedPlayDenialFeedback(
+                                        command.query, scope,
+                                        ambiguous = true,
                                     )
                                 com.offerpk
                                     .musicdownloader.playback
                                     .VoiceNamedPlayPolicy
                                     .Result.NotFound ->
-                                    VoiceFeedback(
-                                        R.string
-                                            .v451c_voice_named_not_found,
-                                        command.query,
-                                    )
+                                    if (command.negated) {
+                                        VoiceFeedback(
+                                            R.string
+                                                .voice_refused_negated,
+                                        )
+                                    } else {
+                                        namedPlayDenialFeedback(
+                                            command.query,
+                                            scope,
+                                            ambiguous = false,
+                                        )
+                                    }
                             }
                         }
                         else -> onVoiceResult(result)
@@ -1143,6 +1172,9 @@ private fun CarNowPlayingCard(
     /** Car seek (v4.51 Core 9): duration + ±10s jump. */
     durationMs: Long = 0L,
     onSeekBy: (Long) -> Unit = {},
+    /** Set-only favourite (v4.52 Extra). */
+    isCurrentFavourite: Boolean = false,
+    onFavouriteCurrent: () -> Unit = {},
     /** AI mark for the playing track (v4.50 Core 9). */
     isAiDownload: Boolean = false,
 ) {
@@ -1351,6 +1383,90 @@ private fun CarNowPlayingCard(
                     durationMs = durationMs,
                     onSeekBy = onSeekBy,
                 )
+                // Elapsed / remaining truth (v4.52
+                // Extra): elapsed on the start side,
+                // "-remaining" once the length is
+                // known, "--:--" while it is not.
+                MediaLtr {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment =
+                            Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = formatDurationMillis(
+                                positionMs,
+                            ),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = SeekBarPolicy
+                                .endTimeLabel(
+                                    positionMs, durationMs,
+                                ) {
+                                    formatDurationMillis(it)
+                                },
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme
+                                .colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                }
+                // Set-only favourite (v4.52 Extra):
+                // one big target that only ever
+                // adds; already favourite is shown
+                // disabled, never an unfavourite.
+                val favouriteLabel = if (
+                    isCurrentFavourite
+                ) {
+                    stringResource(
+                        R.string
+                            .v452c_car_favourite_already,
+                    )
+                } else {
+                    "♡ " + stringResource(
+                        R.string.queue_favourite,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onFavouriteCurrent,
+                    enabled = !isCurrentFavourite,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(
+                            min = CarControlSizes
+                                .MIN_TOUCH_DP.dp,
+                        )
+                        .semantics {
+                            contentDescription =
+                                favouriteLabel
+                            selected = isCurrentFavourite
+                        },
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Favorite,
+                        contentDescription = null,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Text(
+                        text = favouriteLabel,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .padding(start = 8.dp),
+                    )
+                }
+                // Volume -/+ row (v4.52 Extra): one
+                // music-stream step each way, the
+                // limit end disabled by the same
+                // VolumeStepPolicy voice uses.
+                CarVolumeRow()
             } else if (streamFace != null) {
                 // Stream face (v4.49 Core 10): the live
                 // podcast / radio / preview names itself
@@ -1675,8 +1791,11 @@ private fun CarSeekRow(
                         modifier = Modifier.size(36.dp),
                     )
                     Text(
-                        text = "-10s",
-                        fontSize = 20.sp,
+                        // Localized visible label
+                        // (v4.52 Extra), not a bare
+                        // "-10s" in an Urdu app.
+                        text = backLabel,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .padding(start = 8.dp),
@@ -1703,8 +1822,8 @@ private fun CarSeekRow(
                         modifier = Modifier.size(36.dp),
                     )
                     Text(
-                        text = "+10s",
-                        fontSize = 20.sp,
+                        text = forwardLabel,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .padding(start = 8.dp),
@@ -1732,6 +1851,121 @@ private fun CarSeekRow(
                     liveRegion = LiveRegionMode.Polite
                 },
             )
+        }
+    }
+}
+
+/**
+ * Car volume -/+ row (v4.52 Extra): two large
+ * thumb targets stepping the music stream,
+ * media order LTR in RTL too, each named in
+ * full for TalkBack. The end the phone is
+ * already at is disabled by [com.offerpk
+ * .musicdownloader.playback.VolumeStepPolicy],
+ * the same truth voice volume speaks.
+ */
+@Composable
+private fun CarVolumeRow() {
+    val context = LocalContext.current
+    val audio = remember(context) {
+        context.getSystemService(
+            Context.AUDIO_SERVICE,
+        ) as? AudioManager
+    }
+    var level by remember(audio) {
+        mutableStateOf(
+            audio?.getStreamVolume(
+                AudioManager.STREAM_MUSIC,
+            ) ?: 0,
+        )
+    }
+    val max = audio?.getStreamMaxVolume(
+        AudioManager.STREAM_MUSIC,
+    ) ?: 0
+    val downLabel = stringResource(
+        R.string.v452c_car_volume_down,
+    )
+    val upLabel = stringResource(
+        R.string.v452c_car_volume_up,
+    )
+    fun step(up: Boolean) {
+        val manager = audio ?: return
+        val outcome = com.offerpk.musicdownloader
+            .playback.VolumeStepPolicy.decide(
+                level, max, up,
+            )
+        if (outcome == com.offerpk.musicdownloader
+                .playback.VolumeStepPolicy.Outcome
+                .STEPPED
+        ) {
+            manager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                if (up) {
+                    AudioManager.ADJUST_RAISE
+                } else {
+                    AudioManager.ADJUST_LOWER
+                },
+                0,
+            )
+            level = manager.getStreamVolume(
+                AudioManager.STREAM_MUSIC,
+            )
+        }
+    }
+    MediaLtr {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement =
+                Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(
+                onClick = { step(up = false) },
+                enabled = com.offerpk.musicdownloader
+                    .playback.VolumeStepPolicy.decide(
+                        level, max, up = false,
+                    ) == com.offerpk.musicdownloader
+                    .playback.VolumeStepPolicy.Outcome
+                    .STEPPED,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(
+                        min = CarControlSizes
+                            .MIN_TOUCH_DP.dp,
+                    )
+                    .semantics {
+                        contentDescription = downLabel
+                    },
+            ) {
+                Text(
+                    text = downLabel,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            OutlinedButton(
+                onClick = { step(up = true) },
+                enabled = com.offerpk.musicdownloader
+                    .playback.VolumeStepPolicy.decide(
+                        level, max, up = true,
+                    ) == com.offerpk.musicdownloader
+                    .playback.VolumeStepPolicy.Outcome
+                    .STEPPED,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(
+                        min = CarControlSizes
+                            .MIN_TOUCH_DP.dp,
+                    )
+                    .semantics {
+                        contentDescription = upLabel
+                    },
+            ) {
+                Text(
+                    text = upLabel,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
     }
 }

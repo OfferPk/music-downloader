@@ -29,6 +29,7 @@ import com.offerpk.musicdownloader.search.SearchEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -95,6 +96,20 @@ sealed interface PodcastCategoryClassifyState {
     data class Running(
         val done: Int,
         val total: Int,
+
+        /**
+         * The user's own tap is running (v4.52
+         * Enh 4); an automatic run instead leaves
+         * the button usable to queue a manual tap.
+         */
+        val manualRun: Boolean = false,
+
+        /**
+         * A manual tap is saved behind this
+         * automatic run and runs by itself when it
+         * ends, gate-fail included (v4.52 Enh 4).
+         */
+        val pendingManual: Boolean = false,
     ) : PodcastCategoryClassifyState
     data class Done(
         val classifiedCount: Int,
@@ -352,6 +367,54 @@ class PodcastViewModel(
 
     private var classifyJob: Job? = null
 
+    /** Is the in-flight classify run the user's tap? */
+    private var classifyRunManual: Boolean = false
+
+    /**
+     * Manual tap saved during an automatic run
+     * (v4.52 Enh 4): it runs by itself the moment
+     * that run ends — gate-fail, failure, no-key or
+     * done — instead of being silently dropped.
+     */
+    private var pendingManualClassify: Boolean = false
+
+    /**
+     * Running status with the pending-manual sach
+     * carried through every progress tick, so a
+     * saved tap never flickers away (v4.52 Enh 4).
+     */
+    private fun setClassifyRunning(
+        done: Int,
+        total: Int,
+        manual: Boolean,
+    ) {
+        _podcastCategoryClassifyStatus.value =
+            PodcastCategoryClassifyStatus.Running(
+                done = done,
+                total = total,
+                manualRun = manual,
+                pendingManual = pendingManualClassify,
+            )
+    }
+
+    /**
+     * Clock clamp normalise (v4.52 Enh 3): a
+     * future-stamped ledger loads/waits clamped to
+     * now and persists in that form, so the
+     * cooldown really ends one window later.
+     */
+    private fun clampClassifyLedger() {
+        val clamped = PodcastCategoryAiPolicy
+            .clampedLedger(
+                classifyLedger,
+                System.currentTimeMillis(),
+            )
+        if (clamped !== classifyLedger) {
+            classifyLedger = clamped
+            persistClassifyLedger()
+        }
+    }
+
     /**
      * Attempted/cooldown ledger store (v4.47 Core 4):
      * noBackupFilesDir like the key store, so it is
@@ -548,9 +611,65 @@ class PodcastViewModel(
     }
 
     private fun launchClassifyWithGemini(manual: Boolean) {
-        if (classifyJob?.isActive == true) return
+        if (classifyJob?.isActive == true) {
+            // Pending manual (v4.52 Enh 4): a tap
+            // during an automatic run is saved, not
+            // dropped — it runs by itself when the
+            // automatic run ends, gate-fail included
+            // (the manual run is not gate-bound). A
+            // tap during a manual run is already
+            // being served and queues nothing.
+            if (manual &&
+                PodcastCategoryAiPolicy.pendingManualTap(
+                    running = true,
+                    runningManual = classifyRunManual,
+                ) == PodcastCategoryAiPolicy
+                    .PendingManualTap.QUEUE
+            ) {
+                pendingManualClassify = true
+                val status =
+                    _podcastCategoryClassifyStatus.value
+                if (status is
+                    PodcastCategoryClassifyStatus.Running
+                ) {
+                    _podcastCategoryClassifyStatus.value =
+                        status.copy(pendingManual = true)
+                }
+            }
+            return
+        }
+        classifyRunManual = manual
         classifyJob = viewModelScope.launch {
-            runClassifyWithGemini(manual)
+            var cancelled = false
+            try {
+                runClassifyWithGemini(manual)
+            } catch (e: CancellationException) {
+                cancelled = true
+                throw e
+            } finally {
+                val runPending = PodcastCategoryAiPolicy
+                    .shouldRunPendingManual(
+                        pendingManual =
+                        pendingManualClassify,
+                        finishedManual = manual,
+                        cancelled = cancelled,
+                    )
+                pendingManualClassify = false
+                classifyJob = null
+                // A complete Done (nothing remaining)
+                // already served the tap: running the
+                // pending manual would only overwrite
+                // the Done sach with NothingLeft.
+                val doneComplete =
+                    (_podcastCategoryClassifyStatus.value
+                        as? PodcastCategoryClassifyStatus
+                        .Done)?.remaining == 0
+                if (runPending && !doneComplete &&
+                    viewModelScope.isActive
+                ) {
+                    launchClassifyWithGemini(manual = true)
+                }
+            }
         }
     }
 
@@ -590,8 +709,7 @@ class PodcastViewModel(
         var batchesAsked = 0
         var cappedBacklog = false
         val triedThisRun = mutableSetOf<String>()
-        _podcastCategoryClassifyStatus.value =
-            PodcastCategoryClassifyStatus.Running(0, total)
+        setClassifyRunning(0, total, manual)
         try {
             while (true) {
                 val candidates = eligibleEpisodes()
@@ -676,9 +794,7 @@ class PodcastViewModel(
                 if (done + batchEpisodeCount > total) {
                     total = done + batchEpisodeCount
                 }
-                _podcastCategoryClassifyStatus.value =
-                    PodcastCategoryClassifyStatus
-                        .Running(done, total)
+                setClassifyRunning(done, total, manual)
                 batchesAsked++
                 when (
                     val result =
@@ -737,10 +853,7 @@ class PodcastViewModel(
                                 )
                         persistClassifyLedger()
                         done += batchEpisodeCount
-                        _podcastCategoryClassifyStatus
-                            .value =
-                            PodcastCategoryClassifyStatus
-                                .Running(done, total)
+                        setClassifyRunning(done, total, manual)
                     }
                     is PodcastCategoryAiService.Result
                         .Failed -> {
@@ -753,8 +866,15 @@ class PodcastViewModel(
                                         .currentTimeMillis(),
                                     // Manual failure never
                                     // eats the auto cap
-                                    // (v4.48 Core 1).
+                                    // (v4.48 Core 1); a
+                                    // config failure
+                                    // (key/permission/
+                                    // model/429) burns no
+                                    // cap either, only
+                                    // the cooldown
+                                    // (v4.52 Core 4).
                                     manual = manual,
+                                    reason = result.reason,
                                 )
                         persistClassifyLedger()
                         _podcastCategoryClassifyStatus
@@ -844,6 +964,7 @@ class PodcastViewModel(
         current: List<PodcastEpisode>,
     ) {
         if (classifyJob?.isActive == true) return
+        clampClassifyLedger()
         val eligible = current.filter {
             PodcastCategoryAiPolicy.isEligible(it)
         }
@@ -964,6 +1085,9 @@ class PodcastViewModel(
                 is PodcastCategoryClassifyStatus.Running ->
                     PodcastCategoryClassifyState.Running(
                         status.done, status.total,
+                        manualRun = status.manualRun,
+                        pendingManual =
+                        status.pendingManual,
                     )
                 is PodcastCategoryClassifyStatus.Done ->
                     PodcastCategoryClassifyState.Done(

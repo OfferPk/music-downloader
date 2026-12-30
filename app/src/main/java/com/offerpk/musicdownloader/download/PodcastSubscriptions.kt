@@ -142,6 +142,19 @@ object PodcastSubscriptionPlanner {
      * is exactly what it was before backoff existed.
      */
     /**
+     * Background feed-check gate (v4.52 Enh 2): the
+     * unattended listing defers while the data budget
+     * pauses or the schedule waits. Deferring records
+     * nothing — no stamp, no streak — so the same due
+     * shows check at the next in-gate run. Manual
+     * taps never ask this.
+     */
+    fun backgroundFeedCheckDeferred(
+        budgetPaused: Boolean,
+        scheduleBlocked: Boolean,
+    ): Boolean = budgetPaused || scheduleBlocked
+
+    /**
      * Background-check Wi-Fi rule (v3.83): a subscription's
      * autoWifiOnly only defers the check when auto-download
      * is actually on. With auto-download off the check only
