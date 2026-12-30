@@ -329,9 +329,13 @@ class AsalGapsV441SliceATest {
         // Accumulator truth the updater now shares:
         // buffered tail flushes exactly once.
         val acc = UsageAccumulator()
-        assertEquals(0L, acc.add(64L * 1024L, 1_000L))
-        assertEquals(64L * 1024L, acc.flush())
-        assertEquals(0L, acc.flush())
+        assertEquals(
+            0L,
+            acc.add(64L * 1024L, 1_000L, "2026-12-30", "2026-12")
+                .sumOf { it.bytes },
+        )
+        assertEquals(64L * 1024L, acc.flush().sumOf { it.bytes })
+        assertEquals(0L, acc.flush().sumOf { it.bytes })
         val vm = source("update/UpdateViewModel.kt")
         assertTrue(vm.contains("UsageAccumulator()"))
         assertTrue(vm.contains("fun flushUpdateUsage()"))

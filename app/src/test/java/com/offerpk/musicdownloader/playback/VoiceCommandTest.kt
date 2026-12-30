@@ -195,8 +195,11 @@ class VoiceCommandTest {
             VoiceParseResult.Unknown,
             VoiceCommandParser.parse("what is the weather"),
         )
+        // v4.51 Core 9: volume is a real command now.
         assertEquals(
-            VoiceParseResult.Unknown,
+            VoiceParseResult.Command(
+                VoiceCommand.Volume(up = true),
+            ),
             VoiceCommandParser.parse("volume up"),
         )
     }

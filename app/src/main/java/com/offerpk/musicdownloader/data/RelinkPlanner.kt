@@ -183,8 +183,17 @@ object RelinkPlanner {
         val matches = mutableListOf<RelinkMatch>()
 
         fun sectionAllows(song: Song, orphan: OrphanFile): Boolean {
+            // Unknown section (v4.51 Core 8): never
+            // relinked. Reading it as Songs could pair
+            // a Songs-folder (or neutral-root) file
+            // onto a row whose real section is not
+            // known, mixing sections by guesswork. The
+            // row stays listed as unmatched instead.
+            val section =
+                ContentCategory.parseStrict(song.category)
+                    ?: return false
             val folder = orphan.folderCategory ?: return true
-            return folder == ContentCategory.fromName(song.category)
+            return folder == section
         }
 
         // Pass 1: exact videoId in the file name. Same-section
@@ -216,11 +225,15 @@ object RelinkPlanner {
         // that could serve it; otherwise nothing is paired.
         val remaining = missing.filter { it.id !in matchedSongIds }
         val titleCounts = remaining.groupingBy { song ->
-            ContentCategory.fromName(song.category) to
+            ContentCategory.parseStrict(song.category) to
                 LibraryImportPlanner.normalize(song.title)
         }.eachCount()
         for (song in remaining.sortedBy { it.title.lowercase() }) {
-            val category = ContentCategory.fromName(song.category)
+            // Unknown section skips title relink too
+            // (v4.51 Core 8), same rule as exact id.
+            val category =
+                ContentCategory.parseStrict(song.category)
+                    ?: continue
             val wanted = LibraryImportPlanner.normalize(song.title)
             if (wanted.isEmpty()) continue
             if ((titleCounts[category to wanted] ?: 0) != 1) continue

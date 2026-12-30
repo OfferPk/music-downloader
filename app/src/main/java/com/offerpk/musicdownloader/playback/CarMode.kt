@@ -727,3 +727,40 @@ object CarAutoDjPolicy {
         else -> null
     }
 }
+
+/**
+ * Car seek truth (v4.51 Core 9): the ±10s buttons
+ * (and the matching voice SeekBy) work only on a
+ * library track whose duration is known. A live
+ * stream face (podcast / radio / preview) and an
+ * unknown duration disable them with the reason
+ * spoken, never a live-looking dead tap and never
+ * a blind seek past an end nobody knows. The jump
+ * itself is [SeekSkipPolicy]'s clamp, shared with
+ * Now Playing.
+ */
+object CarSeekPolicy {
+
+    enum class DisabledReason { STREAM, UNKNOWN_DURATION }
+
+    fun disabledReason(
+        hasLibrarySong: Boolean,
+        hasStreamFace: Boolean,
+        durationMs: Long,
+    ): DisabledReason? = when {
+        !hasLibrarySong && hasStreamFace ->
+            DisabledReason.STREAM
+        !hasLibrarySong ->
+            DisabledReason.UNKNOWN_DURATION
+        durationMs <= 0L -> DisabledReason.UNKNOWN_DURATION
+        else -> null
+    }
+
+    fun isEnabled(
+        hasLibrarySong: Boolean,
+        hasStreamFace: Boolean,
+        durationMs: Long,
+    ): Boolean = disabledReason(
+        hasLibrarySong, hasStreamFace, durationMs,
+    ) == null
+}

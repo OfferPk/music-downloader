@@ -84,26 +84,29 @@ object YtdlpUpdatePolicy {
 
     /** Why an automatic/in-download update must wait. */
     enum class ExtractorUpdateGate {
-        ALLOW, WIFI, BUDGET, SPEED,
+        ALLOW, SCHEDULE, WIFI, BUDGET, SPEED,
     }
 
     /**
      * Gate truth for an extractor update nobody tapped
      * for directly (v4.48 Core 4): the daily auto check
      * and the update a download triggers by itself obey
-     * the same Wi-Fi-only, budget-pause and speed-cap
-     * gates as the song. A Download Now Anyway grant is
-     * for that song only — it never authorises the
-     * update's own metered spend, and the update's
-     * bytes are not measured into the usage ledger, so
-     * running it past a closed gate would make both
-     * the gate and the ledger lie. The library offers
-     * no rate limit for its update transfer, so a live
-     * speed cap defers the update instead of letting
-     * it run unthrottled beside the cap; an explicit
-     * "Update downloader now" tap stays the user's own
-     * way through every gate here. Order matches the
-     * download gates: Wi-Fi, then budget, then speed.
+     * the same schedule (v4.51), Wi-Fi-only,
+     * budget-pause and speed-cap gates as the song. A
+     * Download Now Anyway grant is for that song only —
+     * it never authorises the update's own metered
+     * spend, and the update's bytes are not measured
+     * into the usage ledger, so running it past a
+     * closed gate would make both the gate and the
+     * ledger lie. The library offers no rate limit for
+     * its update transfer, so a live speed cap defers
+     * the update instead of letting it run unthrottled
+     * beside the cap; an explicit "Update downloader
+     * now" tap stays the user's own way through every
+     * gate here, and deferring consumes neither stamp,
+     * so the next gate-open launch/download retries.
+     * Order matches the download gates: schedule, then
+     * Wi-Fi, then budget, then speed.
      * [speedCapKbPerSec] is the effective cap for this
      * connection (0 = unlimited, e.g. unmetered Wi-Fi
      * with Wi-Fi-unlimited on). Pure function.
@@ -113,7 +116,9 @@ object YtdlpUpdatePolicy {
         metered: Boolean,
         budgetPaused: Boolean,
         speedCapKbPerSec: Int,
+        scheduleWait: Boolean = false,
     ): ExtractorUpdateGate = when {
+        scheduleWait -> ExtractorUpdateGate.SCHEDULE
         wifiOnlyEnabled && metered ->
             ExtractorUpdateGate.WIFI
         budgetPaused -> ExtractorUpdateGate.BUDGET

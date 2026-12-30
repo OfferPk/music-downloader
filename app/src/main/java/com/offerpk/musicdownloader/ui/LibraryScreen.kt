@@ -519,6 +519,32 @@ fun LibraryScreen(
             base, debouncedQuery, sort, libraryNumbers,
         )
     }
+    // Cross-section hint (v4.51 Enh5): only when the
+    // shown list is empty under a real query — the
+    // other sections' counts, unknown apart, and
+    // (under Favourites) this section's All count.
+    // The list itself never mixes; a hint button
+    // only switches section/filter, query kept.
+    val crossHints = remember(
+        source, songs, section, debouncedQuery,
+        libraryNumbers, filter, shown.isEmpty(),
+    ) {
+        if (shown.isEmpty() &&
+            debouncedQuery.isNotBlank()
+        ) {
+            LibraryListLogic.crossSectionHints(
+                source = source,
+                allSongs = songs,
+                current = section,
+                query = debouncedQuery,
+                numbersById = libraryNumbers,
+                favouritesOnly =
+                    filter == LibraryFilter.FAVOURITES,
+            )
+        } else {
+            LibraryCrossHints(emptyList(), 0, 0)
+        }
+    }
     // Select-all uses the branch's displayed list (v4.09).
     var displayedForSelectAll by remember {
         mutableStateOf<List<Song>>(emptyList())
@@ -1541,27 +1567,54 @@ fun LibraryScreen(
                     }
                 }
 
-                if (shown.isEmpty() && base.isNotEmpty()) {
-                    // Songs exist, the search just matched none of them.
-                    EmptyState(
-                        icon = Icons.Filled.Search,
-                        text = stringResource(R.string.library_no_match, debouncedQuery.trim()),
-                        actionLabel = stringResource(R.string.content_clear_search),
-                        onAction = { searchQuery = "" },
-                        live = true,
-                    )
-                } else if (shown.isEmpty()) {
-                    EmptyState(
-                        icon = if (filter == LibraryFilter.FAVOURITES) {
-                            Icons.Filled.Favorite
-                        } else {
-                            Icons.Filled.MusicNote
-                        },
-                        text = stringResource(
-                            if (filter == LibraryFilter.FAVOURITES) R.string.library_empty_favourites
-                            else R.string.library_empty,
-                        ),
-                    )
+                if (shown.isEmpty()) {
+                    // No match here (v4.51 Enh5): the
+                    // empty face, plus the cross-
+                    // section hint when another section
+                    // (or All, under Favourites) holds
+                    // the match. Switching keeps the
+                    // query; lists never mix.
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (base.isNotEmpty()) {
+                                EmptyState(
+                                    icon = Icons.Filled.Search,
+                                    text = stringResource(R.string.library_no_match, debouncedQuery.trim()),
+                                    actionLabel = stringResource(R.string.content_clear_search),
+                                    onAction = { searchQuery = "" },
+                                    live = true,
+                                )
+                            } else {
+                                EmptyState(
+                                    icon = if (filter == LibraryFilter.FAVOURITES) {
+                                        Icons.Filled.Favorite
+                                    } else {
+                                        Icons.Filled.MusicNote
+                                    },
+                                    text = stringResource(
+                                        if (filter == LibraryFilter.FAVOURITES) R.string.library_empty_favourites
+                                        else R.string.library_empty,
+                                    ),
+                                )
+                            }
+                        }
+                        if (!crossHints.isEmpty) {
+                            CrossSectionHintBlock(
+                                hints = crossHints,
+                                favouritesOnly =
+                                    filter ==
+                                        LibraryFilter
+                                            .FAVOURITES,
+                                onOpenSection = { target ->
+                                    section = target
+                                },
+                                onOpenAll = {
+                                    filter =
+                                        LibraryFilter.ALL
+                                },
+                            )
+                        }
+                    }
                 } else {
                     // v2.66: responsive grid — one column on a
                     // phone, 2-3 on a tablet/landscape. Rows are
@@ -3589,6 +3642,97 @@ private fun LibrarySortChips(
                 onClick = { onSort(choice) },
                 label = { Text(stringResource(labelRes)) },
                 modifier = chipModifier(index),
+            )
+        }
+    }
+}
+
+/**
+ * Cross-section hint block (v4.51 Enh5): full-width
+ * buttons naming the other section and its match
+ * count; tapping switches section (or Favourites to
+ * All) with the search query kept, so the match is
+ * one tap away and the lists still never mix. An
+ * unknown-section match is named as unknown with no
+ * button — there is no section to open for it. One
+ * TalkBack stop per button, count inside the name;
+ * 360dp and RTL keep full-width targets.
+ */
+@Composable
+private fun CrossSectionHintBlock(
+    hints: LibraryCrossHints,
+    favouritesOnly: Boolean,
+    onOpenSection: (ContentCategory) -> Unit,
+    onOpenAll: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        hints.other.forEach { hint ->
+            val label = stringResource(
+                if (favouritesOnly) {
+                    R.string
+                        .v451c_library_cross_favourites_button
+                } else {
+                    R.string.v451c_library_cross_button
+                },
+                stringResource(hint.section.labelRes),
+                hint.count,
+            )
+            OutlinedButton(
+                onClick = { onOpenSection(hint.section) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .semantics {
+                        contentDescription = label
+                    },
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography
+                        .bodyLarge,
+                )
+            }
+        }
+        if (favouritesOnly &&
+            hints.sameSectionAllCount > 0
+        ) {
+            val label = stringResource(
+                R.string.v451c_library_cross_all_button,
+                hints.sameSectionAllCount,
+            )
+            OutlinedButton(
+                onClick = onOpenAll,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .semantics {
+                        contentDescription = label
+                    },
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography
+                        .bodyLarge,
+                )
+            }
+        }
+        if (hints.unknownCount > 0) {
+            Text(
+                text = stringResource(
+                    R.string.v451c_library_cross_unknown,
+                    hints.unknownCount,
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
         }
     }

@@ -334,7 +334,6 @@ class PodcastViewModel(
         generate = { key, prompt ->
             GeminiPodcastClient.classifyCategories(key, prompt)
         },
-        lastOutcome = { GeminiPodcastClient.lastGenerateOutcome },
     )
 
     private val _podcastCategoryClassifyStatus =
@@ -368,7 +367,7 @@ class PodcastViewModel(
     /**
      * Ledger as loaded at cold start and kept current
      * in memory; every change is persisted at once.
-     * The file is bounded (500 short lines), so the
+     * The file is short fingerprint lines, so the
      * one read here is cheap and the auto trigger's
      * first decision already honours past attempts.
      */
@@ -567,7 +566,15 @@ class PodcastViewModel(
      * Auto runs skip ledger-exhausted fingerprints;
      * manual runs ask about every eligible row. A
      * fingerprint is never asked twice in one run, so
-     * a partial answer can never loop.
+     * a partial answer can never loop. One run asks
+     * at most [PodcastCategoryAiPolicy
+     * .MAX_BATCHES_PER_RUN] batches (v4.51 Core 4),
+     * auto or manual: a restore/subscribe backlog
+     * cannot burn the key quota on one trigger. The
+     * remaining backlog is reported in Done, an auto
+     * run's backlog is picked up at the next paced
+     * recheck, and a manual retry tap is always
+     * available for the rest.
      */
     private suspend fun runClassifyWithGemini(manual: Boolean) {
         var total = eligibleEpisodes().size
@@ -580,6 +587,8 @@ class PodcastViewModel(
         }
         var done = 0
         var appliedTotal = 0
+        var batchesAsked = 0
+        var cappedBacklog = false
         val triedThisRun = mutableSetOf<String>()
         _podcastCategoryClassifyStatus.value =
             PodcastCategoryClassifyStatus.Running(0, total)
@@ -599,6 +608,16 @@ class PodcastViewModel(
                 val batch = PodcastCategoryAiPolicy
                     .selectBatch(candidates)
                 if (batch.isEmpty()) break
+                if (!PodcastCategoryAiPolicy
+                        .runMayAskAnotherBatch(batchesAsked)
+                ) {
+                    // v4.51 Core 4 run cap: stop here,
+                    // report the remaining backlog in
+                    // Done below, never burn more quota
+                    // on this trigger.
+                    cappedBacklog = true
+                    break
+                }
                 if (!manual) {
                     // Gate recheck before EVERY batch
                     // (v4.49 Core 3): Wi-Fi lost or the
@@ -660,6 +679,7 @@ class PodcastViewModel(
                 _podcastCategoryClassifyStatus.value =
                     PodcastCategoryClassifyStatus
                         .Running(done, total)
+                batchesAsked++
                 when (
                     val result =
                         categoryAiService.classify(batch)
@@ -774,7 +794,22 @@ class PodcastViewModel(
                         .fingerprintOf(episode),
                 ]?.autoExhausted != true
             }
-            if (retryable.isNotEmpty()) {
+            // A capped AUTO backlog joins the same
+            // paced recheck (v4.51 Core 4): emissions
+            // of the same set cannot immediately start
+            // the next run and defeat the cap, and the
+            // scheduled recheck picks the backlog up.
+            // A capped MANUAL run schedules nothing —
+            // Done shows the remaining count and the
+            // retry tap stays available.
+            val omittedRetryable = retryable.any {
+                PodcastCategoryAiPolicy.fingerprintOf(it) in
+                    triedThisRun
+            }
+            if (retryable.isNotEmpty() &&
+                (omittedRetryable ||
+                    (cappedBacklog && !manual))
+            ) {
                 omittedFingerprints = retryable.map {
                     PodcastCategoryAiPolicy.fingerprintOf(it)
                 }.toSet()

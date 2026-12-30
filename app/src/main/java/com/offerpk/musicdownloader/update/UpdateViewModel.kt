@@ -811,6 +811,11 @@ class UpdateViewModel(
 
     override fun onCleared() {
         flushUpdateUsage()
+        // v4.51: flushed above, so nothing buffered
+        // leaves the registry with this ViewModel.
+        com.offerpk.musicdownloader.download
+            .PendingUsageRegistry
+            .unregister(updateUsageAccumulator)
         // Park flag stays: the wake remains armed.
         unregisterGateWake()
         synchronized(sharedLock) {
@@ -937,6 +942,15 @@ class UpdateViewModel(
     /**
      * Silent launch check: at most once every 6 hours. A failure stays
      * silent — no error popup for a failed background check, ever.
+     *
+     * v4.51 Enh 2 + maintenance schedule: the silent
+     * check defers while Wi-Fi-only blocks a metered
+     * connection, the data budget pauses, or the
+     * download schedule window is closed. Deferring
+     * consumes no stamp (lastUpdateCheck is only set
+     * by a check that actually ran), so the next
+     * gate-open launch still checks. The manual
+     * refresh tap below is exempt from all three.
      */
     fun checkOnLaunch() {
         if (!UpdateDownloadPolicy.autoCheckDue(
@@ -947,7 +961,78 @@ class UpdateViewModel(
         ) {
             return
         }
+        if (UpdateDownloadPolicy.autoCheckGate(
+                wifiOnlyDownloads =
+                    settings.wifiOnlyDownloads,
+                metered = isMetered(getApplication()),
+                budgetPaused = budgetPaused(),
+            ) != UpdateDownloadPolicy.AutoCheckGate.RUN
+        ) {
+            return
+        }
+        if (maintenanceScheduleWait()) return
         check(manual = false)
+    }
+
+    /**
+     * Download-schedule wait for automatic maintenance
+     * (v4.51), read fresh exactly as the download
+     * engines read it: local minute, validated
+     * unmetered internet, charging. Fail-closed on
+     * the network reading (captive/unknown is not
+     * unmetered internet).
+     */
+    private fun maintenanceScheduleWait(): Boolean {
+        val context = getApplication<Application>()
+        val now = java.util.Calendar.getInstance()
+        val caps = try {
+            val manager = context.getSystemService(
+                Context.CONNECTIVITY_SERVICE,
+            ) as? ConnectivityManager
+            manager?.activeNetwork?.let {
+                manager.getNetworkCapabilities(it)
+            }
+        } catch (_: Exception) {
+            null
+        }
+        val unmeteredInternet = caps != null &&
+            caps.hasCapability(
+                android.net.NetworkCapabilities
+                    .NET_CAPABILITY_INTERNET,
+            ) && caps.hasCapability(
+                android.net.NetworkCapabilities
+                    .NET_CAPABILITY_NOT_METERED,
+            ) && caps.hasCapability(
+                android.net.NetworkCapabilities
+                    .NET_CAPABILITY_VALIDATED,
+            )
+        val charging = try {
+            val intent = context.registerReceiver(
+                null,
+                android.content.IntentFilter(
+                    Intent.ACTION_BATTERY_CHANGED,
+                ),
+            )
+            val status = intent?.getIntExtra(
+                android.os.BatteryManager.EXTRA_STATUS,
+                -1,
+            ) ?: -1
+            status == android.os.BatteryManager
+                .BATTERY_STATUS_CHARGING ||
+                status == android.os.BatteryManager
+                    .BATTERY_STATUS_FULL
+        } catch (_: Exception) {
+            false
+        }
+        return com.offerpk.musicdownloader.download
+            .DownloadScheduler.maintenanceScheduleWait(
+                config = settings.downloadScheduleConfig(),
+                minuteOfDay = now.get(
+                    java.util.Calendar.HOUR_OF_DAY,
+                ) * 60 + now.get(java.util.Calendar.MINUTE),
+                unmeteredInternet = unmeteredInternet,
+                charging = charging,
+            )
     }
 
     /** The visible refresh button: shows Checking / Up to date / Failed. */
@@ -1509,23 +1594,39 @@ class UpdateViewModel(
 
             // Space first, honestly: the old flow discovered a
             // full disk at 56% and called it "could not save".
+            // v4.51 Core 2: the check counts the remainder
+            // PLUS Android's install copy of the whole APK.
+            // An automatic start parks quietly as Available
+            // (warning showing, .part + pending kept, no
+            // data spent on an install that cannot fit);
+            // a manual tap saw that warning and is not
+            // blocked — it proceeds, and any real ENOSPC
+            // or install-copy shortage fails honestly with
+            // the kept bytes safe. A complete .part
+            // (remaining 0) always starts: finishing is a
+            // rename.
             if (generation != downloadGeneration.get()) {
                 return@launch
             }
             val available = availableBytes(context)
-            if (!UpdateDownloadPolicy.hasSpaceFor(available, remaining)) {
-                setStateIfCurrent(
-                    generation,
-                    UpdateState.Failed(
-                        context.getString(
-                            R.string
-                                .err_update_no_space_detail,
-                            UpdateLogic.formatBytes(remaining),
-                            UpdateLogic.formatBytes(available),
+            if (UpdateDownloadPolicy.spaceStartDecision(
+                    availableBytes = available,
+                    remainingBytes = remaining,
+                    apkBytes = release.apkSizeBytes,
+                    manualTap = manualTap,
+                ) == UpdateDownloadPolicy
+                    .SpaceStartDecision.PARK_AUTO
+            ) {
+                if (setStateIfCurrent(
+                        generation,
+                        UpdateState.Available(
+                            release,
+                            sizeWarningFor(release),
                         ),
-                        canRetry = true,
-                    ),
-                )
+                    )
+                ) {
+                    flushUpdateUsage()
+                }
                 return@launch
             }
 
@@ -1625,7 +1726,9 @@ class UpdateViewModel(
      * its bytes never reached the usage ledger.
      */
     private fun budgetPaused(): Boolean {
-        val usage = settings.dataUsageLedger()
+        // v4.51 Core 3: buffered measured bytes (the
+        // songs' and this updater's) count already.
+        val usage = settings.dataUsageLedgerWithPending()
         return com.offerpk.musicdownloader.download
             .DownloadDataSaver.evaluateBudget(
                 metered = isMetered(getApplication()),
@@ -1677,9 +1780,16 @@ class UpdateViewModel(
      * chunk on this connection; terminal paths
      * (park / finish / fail / cancel) flush whole.
      */
+    // v4.51 Core 3: registered so every budget gate
+    // sees the updater's buffered bytes before they
+    // are written; unregistered in onCleared after
+    // the terminal flush.
     private val updateUsageAccumulator =
         com.offerpk.musicdownloader.download
-            .UsageAccumulator()
+            .UsageAccumulator().also {
+                com.offerpk.musicdownloader.download
+                    .PendingUsageRegistry.register(it)
+            }
     private val updateUsageLock = Any()
 
     /** Record transferred APK bytes in the usage ledger. */
@@ -1695,12 +1805,17 @@ class UpdateViewModel(
             return
         }
         val toWrite = synchronized(updateUsageLock) {
+            // v4.51: bytes keep their spend day, so a
+            // flush after midnight charges correctly.
+            val (dayKey, monthKey) =
+                settings.usageKeysNow()
             updateUsageAccumulator.add(
                 bytes, System.currentTimeMillis(),
+                dayKey, monthKey,
             )
         }
-        if (toWrite > 0L) {
-            settings.recordDownloadUsage(toWrite)
+        for (bucket in toWrite) {
+            settings.recordDownloadUsage(bucket)
         }
     }
 
@@ -1708,12 +1823,19 @@ class UpdateViewModel(
      * Write whatever usage is buffered right now
      * (v4.41 terminal flush). Empty writes
      * nothing; a second flush never double-counts.
+     * v4.51: the terminal write commits, so process
+     * death right after park/cancel/finish cannot
+     * lose the tail behind an unflushed apply().
      */
     private fun flushUpdateUsage() {
-        val bytes = synchronized(updateUsageLock) {
+        val buckets = synchronized(updateUsageLock) {
             updateUsageAccumulator.flush()
         }
-        if (bytes > 0L) settings.recordDownloadUsage(bytes)
+        for (bucket in buckets) {
+            settings.recordDownloadUsage(
+                bucket, commit = true,
+            )
+        }
     }
 
     /** True on a metered (mobile data) connection. */

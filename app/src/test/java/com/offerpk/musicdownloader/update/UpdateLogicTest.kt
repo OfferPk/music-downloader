@@ -109,15 +109,18 @@ class UpdateLogicTest {
 
     @Test
     fun sizeWarning_lowSpaceUsesSameMarginAsDownload() {
+        // v4.51: needed = remainder + install copy of
+        // the whole APK, plus the same margin.
         val remaining = 31L * mb
+        val needed = remaining + 71L * mb
         val tight = UpdateLogic.sizeWarning(
             71L * mb, 40L * mb,
-            remaining + UpdateDownloadPolicy.SPACE_MARGIN_BYTES - 1L,
+            needed + UpdateDownloadPolicy.SPACE_MARGIN_BYTES - 1L,
             metered = false, wifiOnlyDownloads = false,
         )
         val enough = UpdateLogic.sizeWarning(
             71L * mb, 40L * mb,
-            remaining + UpdateDownloadPolicy.SPACE_MARGIN_BYTES,
+            needed + UpdateDownloadPolicy.SPACE_MARGIN_BYTES,
             metered = false, wifiOnlyDownloads = false,
         )
         val unknown = UpdateLogic.sizeWarning(

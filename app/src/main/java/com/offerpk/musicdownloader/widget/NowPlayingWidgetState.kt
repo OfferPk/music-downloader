@@ -31,6 +31,9 @@ enum class WidgetAction {
     PLAY_PAUSE,
     NEXT,
     PREVIOUS,
+
+    /** Set-only favourite (v4.51 Extra). */
+    FAVOURITE,
 }
 
 /** What a tap is allowed to do to the existing session. */
@@ -46,6 +49,26 @@ enum class WidgetCommand {
      * previous (the player's own seek-to-previous behaviour).
      */
     PREVIOUS_OR_RESTART,
+
+    /**
+     * Set (never clear) the favourite flag on the
+     * playing library track (v4.51 Extra). There is
+     * deliberately no unfavourite command: a widget
+     * tap can only add, exactly like voice.
+     */
+    SET_FAVOURITE,
+}
+
+/** Favourite-button face (v4.51 Extra). */
+enum class WidgetFavouriteFace {
+    /** Stream / unknown / no session: no button. */
+    HIDDEN,
+
+    /** Library track, not yet a favourite: tappable. */
+    ADD,
+
+    /** Already a favourite: shown, disabled. */
+    ALREADY,
 }
 
 /**
@@ -117,6 +140,13 @@ data class NowPlayingWidgetState(
      * track, and every stream, stays unmarked.
      */
     val isAiDownload: Boolean = false,
+    /**
+     * Favourite truth (v4.51 Extra): true only on a
+     * known-section library track the library row
+     * calls a favourite. Streams and unknown rows
+     * always read false and show no button.
+     */
+    val isFavourite: Boolean = false,
 )
 
 object NowPlayingWidgetPolicy {
@@ -167,6 +197,8 @@ object NowPlayingWidgetPolicy {
          * it reads unmarked, never AI.
          */
         aiDownloadExtra: Boolean = false,
+        /** Favourite stamp / live row truth (v4.51). */
+        favouriteExtra: Boolean = false,
     ): NowPlayingWidgetState? {
         val id = mediaId?.trim().orEmpty()
         if (id.isEmpty() || queueSize <= 0 || playerIdle) return null
@@ -190,6 +222,9 @@ object NowPlayingWidgetPolicy {
             isAiDownload = aiDownloadFor(
                 category, aiDownloadExtra,
             ),
+            isFavourite = favouriteFor(
+                category, favouriteExtra,
+            ),
         )
     }
 
@@ -200,6 +235,59 @@ object NowPlayingWidgetPolicy {
      * radio / preview stream. Unknown stays unknown
      * with its AI mark — never dressed as Songs.
      */
+    /**
+     * Favourite guard (v4.51 Extra): kept only on a
+     * known-section library face. A stream or an
+     * unknown-section row carrying the stamp reads
+     * not-favourite and shows no button, so a
+     * favourite can never be set on content whose
+     * section is unproven.
+     */
+    fun favouriteFor(
+        category: WidgetCategory,
+        favouriteExtra: Boolean,
+    ): Boolean = favouriteExtra && when (category) {
+        WidgetCategory.SONGS, WidgetCategory.NAAT,
+        WidgetCategory.QAWWALI,
+        -> true
+        WidgetCategory.PODCAST, WidgetCategory.RADIO,
+        WidgetCategory.PREVIEW, WidgetCategory.UNKNOWN,
+        -> false
+    }
+
+    /** Favourite-button face for [state] (v4.51). */
+    fun favouriteFace(
+        state: NowPlayingWidgetState?,
+    ): WidgetFavouriteFace = when {
+        state == null -> WidgetFavouriteFace.HIDDEN
+        state.category !in setOf(
+            WidgetCategory.SONGS, WidgetCategory.NAAT,
+            WidgetCategory.QAWWALI,
+        ) -> WidgetFavouriteFace.HIDDEN
+        state.isFavourite -> WidgetFavouriteFace.ALREADY
+        else -> WidgetFavouriteFace.ADD
+    }
+
+    /**
+     * Favourite-bar visibility (v4.51 Extra): the
+     * full-width bar shows on a library face only
+     * when the widget is tall enough to hold it
+     * without crushing the title / controls. A
+     * known short height hides it; an unknown
+     * height (0, options not reported) keeps it,
+     * as the default face renders.
+     */
+    const val FAVOURITE_BAR_MIN_HEIGHT_DP = 104
+
+    fun showFavouriteBar(
+        state: NowPlayingWidgetState?,
+        minHeightDp: Int,
+    ): Boolean =
+        favouriteFace(state) !=
+            WidgetFavouriteFace.HIDDEN &&
+            (minHeightDp == 0 ||
+                minHeightDp >= FAVOURITE_BAR_MIN_HEIGHT_DP)
+
     fun aiDownloadFor(
         category: WidgetCategory,
         aiDownloadExtra: Boolean,
@@ -277,6 +365,17 @@ object NowPlayingWidgetPolicy {
             WidgetAction.NEXT ->
                 if (state.hasNext) WidgetCommand.NEXT else WidgetCommand.NONE
             WidgetAction.PREVIOUS -> WidgetCommand.PREVIOUS_OR_RESTART
+            // Set-only (v4.51 Extra): only the ADD
+            // face acts. ALREADY is a no-op (never
+            // an unfavourite), HIDDEN never acts.
+            WidgetAction.FAVOURITE ->
+                if (favouriteFace(state) ==
+                    WidgetFavouriteFace.ADD
+                ) {
+                    WidgetCommand.SET_FAVOURITE
+                } else {
+                    WidgetCommand.NONE
+                }
         }
     }
 

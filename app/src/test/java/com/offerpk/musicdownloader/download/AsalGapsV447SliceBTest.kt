@@ -1,6 +1,5 @@
 package com.offerpk.musicdownloader.download
 
-import com.offerpk.musicdownloader.ai.GeminiGenerateOutcome
 import com.offerpk.musicdownloader.ai.PodcastCategoryAiPolicy
 import com.offerpk.musicdownloader.ai.PodcastCategoryAiService
 import com.offerpk.musicdownloader.ai.PodcastCategoryAutoDecision
@@ -153,7 +152,10 @@ class AsalGapsV447SliceBTest {
     }
 
     @Test
-    fun `ledger is bounded to newest entries`() {
+    fun `answered ledger rows are prune protected`() {
+        // v4.51 Enh 3 supersedes the old newest-500
+        // bound for settled rows: pruning an answered
+        // fingerprint would re-spend key quota on it.
         val attempts = (0 until 600).associate { i ->
             val fp = "%032x".format(i)
             fp to PodcastClassifyAttempt(
@@ -164,21 +166,13 @@ class AsalGapsV447SliceBTest {
         }
         val pruned = PodcastCategoryAiPolicy
             .pruneAttempts(attempts)
-        assertEquals(
-            PodcastCategoryAiPolicy.MAX_LEDGER_ENTRIES,
-            pruned.size,
-        )
-        // Oldest pruned, newest kept.
-        assertFalse(pruned.containsKey("%032x".format(0)))
+        assertEquals(600, pruned.size)
+        assertTrue(pruned.containsKey("%032x".format(0)))
         assertTrue(pruned.containsKey("%032x".format(599)))
-        // Encode enforces the same bound.
         val encoded = PodcastCategoryAiPolicy.encodeLedger(
             PodcastClassifyLedger(attempts = attempts),
         )
-        assertEquals(
-            PodcastCategoryAiPolicy.MAX_LEDGER_ENTRIES + 1,
-            encoded.lines().size,
-        )
+        assertEquals(601, encoded.lines().size)
     }
 
     @Test
@@ -754,7 +748,6 @@ class AsalGapsV447SliceBTest {
                 generate = { _, _ ->
                     throw IllegalStateException("boom")
                 },
-                lastOutcome = { GeminiGenerateOutcome.OK },
             )
             assertEquals(
                 PodcastCategoryAiService.Result.Failed(

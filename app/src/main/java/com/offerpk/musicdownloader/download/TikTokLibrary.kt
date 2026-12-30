@@ -103,9 +103,14 @@ object TikTokLibrary {
         uploader: String,
     ): ContentCategory =
         explicit
+            // Strict (v4.51 Core 8): only a known
+            // Naat/Qawwali row keeps its section; an
+            // unknown stored value falls to the
+            // classifier instead of reading as Songs
+            // through a lenient parse.
             ?: existingCategoryName
-                ?.takeIf { it != ContentCategory.SONGS.name }
-                ?.let { ContentCategory.fromName(it) }
+                ?.let { ContentCategory.parseStrict(it) }
+                ?.takeIf { it != ContentCategory.SONGS }
             ?: ContentCategoryClassifier.classify(title, uploader)
 
     /**

@@ -284,6 +284,15 @@ object PodcastInterestLedgerPolicy {
         if (!EPISODE_ID.matches(accrual.episodeId)) {
             return state
         }
+        // v4.51 Enh 4 reset sach: accrual from at/before
+        // the reset (a queued tick landing late) is
+        // pre-reset listening — dropped, never
+        // resurrecting the bars the user just cleared.
+        if (state.resetAtMs > 0L &&
+            accrual.atMs <= state.resetAtMs
+        ) {
+            return state
+        }
         val delta = accrual.deltaMs
             .coerceIn(0L, MAX_STEP_MS)
         if (delta <= 0L) return state
@@ -322,6 +331,14 @@ object PodcastInterestLedgerPolicy {
         if (!EPISODE_ID.matches(skip.episodeId) ||
             skip.sessionListenedMs >
             QUICK_SKIP_MAX_SESSION_MS
+        ) {
+            return state
+        }
+        // v4.51 Enh 4: a quick-skip from at/before the
+        // reset is pre-reset history, dropped the same
+        // way as pre-reset accrual.
+        if (state.resetAtMs > 0L &&
+            skip.atMs <= state.resetAtMs
         ) {
             return state
         }
@@ -1048,6 +1065,14 @@ class PodcastInterestLedgerStore internal constructor(
         pending[accrual.episodeId] = PendingAccrual(
             episodeId = accrual.episodeId,
             category = accrual.category,
+            // v4.51 Enh 4: each step keeps its own
+            // atMs. Merging into one total stamped with
+            // the LAST step's time would let pre-reset
+            // listening ride in under a post-reset
+            // stamp and resurrect cleared bars.
+            chunks = (prior?.chunks ?: emptyList()) +
+                (accrual.atMs.coerceAtLeast(0L) to
+                    accrual.deltaMs),
             totalDeltaMs = (prior?.totalDeltaMs ?: 0L) +
                 accrual.deltaMs,
             lastAtMs = maxOf(
@@ -1113,27 +1138,36 @@ class PodcastInterestLedgerStore internal constructor(
                 anyKnown = true
                 knownIds += it
             }
-            // Apply the buffered total in full, chunked
-            // under the per-step clamp so throttling
-            // can never shrink listened time.
-            var remaining = entry.totalDeltaMs
-            while (remaining > 0L) {
-                val chunk = minOf(
-                    remaining,
-                    PodcastInterestLedgerPolicy.MAX_STEP_MS,
-                )
-                state = PodcastInterestLedgerPolicy
-                    .recordDelta(
-                        state,
-                        PodcastInterestAccrual(
-                            episodeId = entry.episodeId,
-                            category = entry.category,
-                            deltaMs = chunk,
-                            atMs = entry.lastAtMs,
-                            durationMs = entry.durationMs,
-                        ),
+            // Apply every buffered step in full, in
+            // order, chunked under the per-step clamp
+            // so throttling can never shrink listened
+            // time. Each step carries its own atMs
+            // (v4.51 Enh 4), so the policy drops the
+            // pre-reset steps and keeps the post-reset
+            // ones exactly.
+            for ((chunkAtMs, chunkDeltaMs) in
+                entry.chunks) {
+                var remaining = chunkDeltaMs
+                while (remaining > 0L) {
+                    val chunk = minOf(
+                        remaining,
+                        PodcastInterestLedgerPolicy
+                            .MAX_STEP_MS,
                     )
-                remaining -= chunk
+                    state = PodcastInterestLedgerPolicy
+                        .recordDelta(
+                            state,
+                            PodcastInterestAccrual(
+                                episodeId = entry.episodeId,
+                                category = entry.category,
+                                deltaMs = chunk,
+                                atMs = chunkAtMs,
+                                durationMs =
+                                entry.durationMs,
+                            ),
+                        )
+                    remaining -= chunk
+                }
             }
         }
         val writeOk = saveLocked(
@@ -1284,6 +1318,8 @@ class PodcastInterestLedgerStore internal constructor(
     private data class PendingAccrual(
         val episodeId: String,
         val category: PodcastCategory,
+        /** (atMs, deltaMs) per buffered step, in order. */
+        val chunks: List<Pair<Long, Long>>,
         val totalDeltaMs: Long,
         val lastAtMs: Long,
         val durationMs: Long,

@@ -162,6 +162,15 @@ fun Song.toMediaItem(
                     if (aiDownload) {
                         putBoolean(EXTRA_AI_DOWNLOAD, true)
                     }
+                    // Favourite stamp (v4.51 Extra):
+                    // present only when the row is a
+                    // favourite, for the widget's
+                    // set-only button face. The service
+                    // also reads the live row, so a
+                    // toggle while playing stays true.
+                    if (isFavourite) {
+                        putBoolean(EXTRA_FAVOURITE, true)
+                    }
                 })
                 .build(),
         )
@@ -189,6 +198,15 @@ const val EXTRA_CATEGORY = "category"
  * streams (podcast/radio/preview) never carry it.
  */
 const val EXTRA_AI_DOWNLOAD = "ai_download"
+
+/**
+ * MediaMetadata extras key carrying the favourite
+ * stamp (v4.51 Extra): true only on a favourite
+ * library row, absent otherwise. Read by the
+ * home-screen widget's set-only favourite button;
+ * streams never carry it.
+ */
+const val EXTRA_FAVOURITE = "favourite"
 
 /**
  * A preview as a Media3 item. The uri is a REMOTE stream URL — this is

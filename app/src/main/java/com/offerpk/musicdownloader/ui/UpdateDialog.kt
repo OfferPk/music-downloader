@@ -135,8 +135,12 @@ fun UpdateDialog(
                                 UpdateLogic.formatBytes(
                                     s.warning.freeBytes,
                                 ),
+                                // v4.51: quote download +
+                                // install copy, the real
+                                // need — not the remainder
+                                // alone.
                                 UpdateLogic.formatBytes(
-                                    s.warning.remainingBytes,
+                                    s.warning.neededBytes,
                                 ),
                             ),
                             style = MaterialTheme.typography.bodyMedium,
