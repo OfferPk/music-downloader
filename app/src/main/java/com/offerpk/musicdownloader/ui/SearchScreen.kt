@@ -265,6 +265,12 @@ fun SearchScreen(
 
     // Saved-search dialogs (save / rename / delete). Delete asks
     // first and says plainly that only the saved entry goes.
+    // Pre-download metadata preview (v4.63 slice B): the
+    // download tap opens the preview first; nothing is
+    // submitted until Save & Download in the dialog.
+    var metadataPreview by remember {
+        mutableStateOf<Pair<SearchResult, ContentCategory>?>(null)
+    }
     var showSaveDialog by rememberSaveable { mutableStateOf(false) }
     var renameTargetId by rememberSaveable { mutableStateOf("") }
     var deleteTargetId by rememberSaveable { mutableStateOf("") }
@@ -384,6 +390,18 @@ fun SearchScreen(
                     )
                 }
             }
+        }
+        metadataPreview?.let { (result, section) ->
+            SongsMetadataPreviewDialog(
+                result = result,
+                initialSection = section,
+                onSaveAndDownload = { edit ->
+                    downloadViewModel.downloadWithMetadata(
+                        result.watchUrl, edit,
+                    )
+                },
+                onDismiss = { metadataPreview = null },
+            )
         }
         if (showSaveDialog) {
             SaveSearchDialog(
@@ -911,15 +929,15 @@ fun SearchScreen(
                                 },
                                 onPreview = { viewModel.preview(result) },
                                 onDownload = {
-                                    // Into the category shown on
+                                    // Metadata preview first
+                                    // (v4.63 slice B), opening
+                                    // in the category shown on
                                     // the row (v3.14): a Naat
-                                    // result never lands in Songs.
-                                    downloadViewModel.download(
-                                        result.watchUrl, resultCategory,
-                                        // v4.57: known title
-                                        // names the held card.
-                                        heldLabel = result.title,
-                                    )
+                                    // result never lands in
+                                    // Songs unless the user
+                                    // moves it in the preview.
+                                    metadataPreview =
+                                        result to resultCategory
                                 },
                                 // Category badge: which isolated
                                 // library (Songs / Naat / Qawwali)
@@ -1128,14 +1146,13 @@ fun SearchScreen(
                                     },
                                     onPreview = { viewModel.preview(result) },
                                     onDownload = {
-                                        // Cached row: download into
-                                        // the category on its badge
-                                        // (v3.14), never a re-guess.
-                                        downloadViewModel.download(
-                                            result.watchUrl,
-                                            resultCategory,
-                                            heldLabel = result.title,
-                                        )
+                                        // Cached row: metadata
+                                        // preview first (v4.63
+                                        // slice B), opening in
+                                        // the category on its
+                                        // badge (v3.14).
+                                        metadataPreview =
+                                            result to resultCategory
                                     },
                                     badges = buildList {
                                         if (downloaded) {

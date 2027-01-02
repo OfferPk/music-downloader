@@ -123,6 +123,9 @@ import com.offerpk.musicdownloader.download.PodcastRepairBackup
 import com.offerpk.musicdownloader.download.PodcastRepairItem
 import com.offerpk.musicdownloader.download.PodcastRepairReason
 import com.offerpk.musicdownloader.download.PodcastState
+import com.offerpk.musicdownloader.download.PodcastStorageBudgetLevel
+import com.offerpk.musicdownloader.download.PodcastStorageBudgetStore
+import com.offerpk.musicdownloader.download.PodcastStoragePlanner
 import com.offerpk.musicdownloader.download.PodcastSubscription
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.PodcastUpNextPlanner
@@ -256,6 +259,15 @@ fun PodcastScreen(
     // phone-only, never backup/Gemini.
     val showPrefsStore = remember {
         PodcastShowPrefsStore.fromContext(context)
+    }
+
+    // Podcast storage budget (v4.63 slice A):
+    // phone-only store, never backup/Gemini.
+    val storageBudgetStore = remember {
+        PodcastStorageBudgetStore.fromContext(context)
+    }
+    var storageBudgetMb by remember {
+        mutableStateOf(storageBudgetStore.readMb())
     }
 
     // Speed / jump transport + Urdu controller are owned by
@@ -467,6 +479,14 @@ fun PodcastScreen(
     // C): ticked ids snapshot when the dialog opens
     // (all candidates ticked); confirm revalidates.
     var cleanupSelected by remember {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+    // Purani-suni review (v4.63 slice A): ticked
+    // ids snapshot when the dialog opens (all old
+    // listened ticked); nothing deletes until the
+    // explicit delete tap, revalidated then.
+    var oldPlayedConfirm by remember { mutableStateOf(false) }
+    var oldPlayedSelected by remember {
         mutableStateOf<Set<String>>(emptySet())
     }
     var unsubscribeConfirmUrl by remember { mutableStateOf<String?>(null) }
@@ -2539,51 +2559,259 @@ fun PodcastScreen(
                 )
             }
         }
-        val episodeStorage = PodcastEpisodePlanner
-            .storageByShow(episodes)
-        if (episodeStorage.isNotEmpty()) item(
+        // Podcast storage detail (v4.63 slice A):
+        // per show MB + episodes, suni/unplayed
+        // split, phone-local budget warning and the
+        // purani-suni review entry. Whole list, like
+        // cleanup — filters stay display-only. The
+        // card also stays when a budget is set but
+        // nothing is downloaded, so Chief can always
+        // turn the budget off again.
+        val showStorage = PodcastStoragePlanner
+            .byShow(episodes)
+        val storageTotal = PodcastStoragePlanner
+            .total(episodes)
+        val budgetStatus = PodcastStoragePlanner
+            .budgetStatus(
+                storageTotal.totalBytes, storageBudgetMb,
+            )
+        val oldPlayed = PodcastStoragePlanner
+            .oldPlayedReview(
+                episodes, System.currentTimeMillis(),
+            )
+        if (showStorage.isNotEmpty() ||
+            storageBudgetMb > 0
+        ) item(
             key = "episodeStorage",
         ) {
-            val storage = episodeStorage
-            if (storage.isNotEmpty()) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement =
+                        Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.pc_storage_title,
+                        ),
+                        style = MaterialTheme
+                            .typography.titleMedium,
+                    )
+                    showStorage.forEach { show ->
                         Text(
                             text = stringResource(
-                                R.string.pc_storage_title,
+                                R.string.pc_storage_show,
+                                show.show.ifBlank {
+                                    stringResource(
+                                        R.string
+                                            .pc_episode_unknown_show,
+                                    )
+                                },
+                                formatFileSize(show.totalBytes),
                             ),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme
+                                .typography.bodyMedium,
                         )
-                        storage.forEach { (show, bytes) ->
-                            Text(
-                                text = stringResource(
-                                    R.string.pc_storage_show,
-                                    show.ifBlank {
-                                        stringResource(
-                                            R.string
-                                                .pc_episode_unknown_show,
-                                        )
-                                    },
-                                    formatFileSize(bytes),
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
                         Text(
                             text = stringResource(
-                                R.string.pc_storage_total,
+                                R.string
+                                    .pc_storage_show_detail,
+                                show.downloadedEpisodes,
+                                show.playedEpisodes,
+                                formatFileSize(show.playedBytes),
+                                show.unplayedEpisodes,
                                 formatFileSize(
-                                    PodcastEpisodePlanner
-                                        .totalDownloadedBytes(episodes),
+                                    show.unplayedBytes,
                                 ),
                             ),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme
+                                .typography.bodySmall,
                             color = MaterialTheme.colorScheme
                                 .onSurfaceVariant,
                         )
+                    }
+                    Text(
+                        text = stringResource(
+                            R.string.pc_storage_total,
+                            formatFileSize(
+                                storageTotal.totalBytes,
+                            ),
+                        ),
+                        style = MaterialTheme
+                            .typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    if (storageTotal
+                            .unknownSizeEpisodes > 0
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .pc_storage_unknown_size,
+                                storageTotal
+                                    .unknownSizeEpisodes,
+                            ),
+                            style = MaterialTheme
+                                .typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(
+                            R.string
+                                .pc_storage_budget_title,
+                        ),
+                        style = MaterialTheme
+                            .typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.pc_storage_budget_note,
+                        ),
+                        style = MaterialTheme
+                            .typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                    ) {
+                        PodcastStoragePlanner
+                            .BUDGET_MB_CHOICES
+                            .forEach { choiceMb ->
+                                FilterChip(
+                                    selected =
+                                        storageBudgetMb ==
+                                            choiceMb,
+                                    onClick = {
+                                        storageBudgetMb =
+                                            choiceMb
+                                        storageBudgetStore
+                                            .writeMb(choiceMb)
+                                    },
+                                    label = {
+                                        Text(
+                                            if (choiceMb == 0) {
+                                                stringResource(
+                                                    R.string
+                                                        .pc_storage_budget_off,
+                                                )
+                                            } else {
+                                                stringResource(
+                                                    R.string
+                                                        .data_saver_budget_value,
+                                                    choiceMb,
+                                                )
+                                            },
+                                        )
+                                    },
+                                )
+                            }
+                    }
+                    if (budgetStatus.level !=
+                        PodcastStorageBudgetLevel.OFF
+                    ) {
+                        LinearProgressIndicator(
+                            progress = {
+                                (budgetStatus.percentUsed
+                                    .coerceIn(0, 100) /
+                                    100f)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = when (budgetStatus.level) {
+                                PodcastStorageBudgetLevel
+                                    .OVER -> stringResource(
+                                    R.string
+                                        .pc_storage_budget_over,
+                                    formatFileSize(
+                                        budgetStatus.overBytes,
+                                    ),
+                                    formatFileSize(
+                                        budgetStatus.usedBytes,
+                                    ),
+                                    formatFileSize(
+                                        budgetStatus
+                                            .budgetBytes,
+                                    ),
+                                    budgetStatus.percentUsed,
+                                )
+                                PodcastStorageBudgetLevel
+                                    .NEAR -> stringResource(
+                                    R.string
+                                        .pc_storage_budget_near,
+                                    formatFileSize(
+                                        budgetStatus.usedBytes,
+                                    ),
+                                    formatFileSize(
+                                        budgetStatus
+                                            .budgetBytes,
+                                    ),
+                                    budgetStatus.percentUsed,
+                                    formatFileSize(
+                                        budgetStatus
+                                            .remainingBytes,
+                                    ),
+                                )
+                                else -> stringResource(
+                                    R.string
+                                        .pc_storage_budget_ok,
+                                    formatFileSize(
+                                        budgetStatus.usedBytes,
+                                    ),
+                                    formatFileSize(
+                                        budgetStatus
+                                            .budgetBytes,
+                                    ),
+                                    budgetStatus.percentUsed,
+                                    formatFileSize(
+                                        budgetStatus
+                                            .remainingBytes,
+                                    ),
+                                )
+                            },
+                            style = MaterialTheme
+                                .typography.bodyMedium,
+                            color = if (
+                                budgetStatus.level ==
+                                PodcastStorageBudgetLevel.OVER
+                            ) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            },
+                        )
+                    }
+                    if (oldPlayed.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                oldPlayedSelected = oldPlayed
+                                    .map { it.id }.toSet()
+                                oldPlayedConfirm = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .pc_old_played_button,
+                                    oldPlayed.size,
+                                    formatFileSize(
+                                        oldPlayed.sumOf {
+                                            it.sizeBytes
+                                        },
+                                    ),
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -3348,6 +3576,226 @@ fun PodcastScreen(
                             onClick = { cleanupConfirm = false },
                         ) {
                             Text(stringResource(R.string.library_cancel))
+                        }
+                    },
+                )
+            }
+        }
+        if (oldPlayedConfirm) item(key = "oldPlayedDialog") {
+            if (oldPlayedConfirm) {
+                // Purani-suni review (v4.63 slice A):
+                // played downloaded episodes added
+                // 30+ days ago, oldest first, ticked
+                // by default. Listing deletes nothing;
+                // only the explicit delete tap below
+                // deletes, only ticked rows still
+                // valid at that moment, through the
+                // existing confirmed cleanup path.
+                val nowMs = System.currentTimeMillis()
+                val reviewItems = PodcastStoragePlanner
+                    .oldPlayedReview(episodes, nowMs)
+                val selectedNow = PodcastStoragePlanner
+                    .oldPlayedSelection(
+                        episodes, oldPlayedSelected, nowMs,
+                    )
+                ResponsiveAlertDialog(
+                    onDismissRequest = {
+                        oldPlayedConfirm = false
+                    },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string.pc_old_played_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .pc_old_played_body,
+                                ),
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.pc_cleanup_selected,
+                                    selectedNow.size,
+                                    formatFileSize(
+                                        selectedNow.sumOf {
+                                            it.sizeBytes
+                                        },
+                                    ),
+                                ),
+                                style = MaterialTheme
+                                    .typography.bodyMedium,
+                            )
+                            Row(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp),
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        oldPlayedSelected =
+                                            reviewItems
+                                                .map { it.id }
+                                                .toSet()
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string.select_all,
+                                        ),
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        oldPlayedSelected =
+                                            emptySet()
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string.deselect_all,
+                                        ),
+                                    )
+                                }
+                            }
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 320.dp),
+                            ) {
+                                items(
+                                    reviewItems,
+                                    key = { it.id },
+                                ) { item ->
+                                    val ticked =
+                                        item.id in
+                                            oldPlayedSelected
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .semantics(
+                                                mergeDescendants =
+                                                    true,
+                                            ) {}
+                                            .toggleable(
+                                                value = ticked,
+                                                role = Role.Checkbox,
+                                                onValueChange = {
+                                                    oldPlayedSelected =
+                                                        if (it) {
+                                                            oldPlayedSelected +
+                                                                item.id
+                                                        } else {
+                                                            oldPlayedSelected -
+                                                                item.id
+                                                        }
+                                                },
+                                            )
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment =
+                                            Alignment
+                                                .CenterVertically,
+                                    ) {
+                                        Checkbox(
+                                            checked = ticked,
+                                            onCheckedChange = null,
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f),
+                                        ) {
+                                            Text(
+                                                text = item.title
+                                                    .ifBlank {
+                                                        item.show
+                                                    },
+                                                style = MaterialTheme
+                                                    .typography
+                                                    .bodyMedium,
+                                                maxLines = 2,
+                                                overflow =
+                                                    TextOverflow
+                                                        .Ellipsis,
+                                            )
+                                            Text(
+                                                text = stringResource(
+                                                    R.string
+                                                        .pc_old_played_item_desc,
+                                                    item.show,
+                                                    formatFileSize(
+                                                        item.sizeBytes,
+                                                    ),
+                                                    item.ageDays
+                                                        .toInt(),
+                                                ),
+                                                style = MaterialTheme
+                                                    .typography
+                                                    .bodySmall,
+                                                color = MaterialTheme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow =
+                                                    TextOverflow
+                                                        .Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                // Revalidate at the tap:
+                                // only ids still purani
+                                // suni right now go to
+                                // the confirmed cleanup.
+                                val ids = PodcastStoragePlanner
+                                    .oldPlayedSelection(
+                                        episodes,
+                                        oldPlayedSelected,
+                                        System
+                                            .currentTimeMillis(),
+                                    )
+                                    .map { it.id }.toSet()
+                                if (ids.isNotEmpty()) {
+                                    viewModel
+                                        .cleanupPlayedEpisodes(
+                                            confirmed = true,
+                                            selectedIds = ids,
+                                        )
+                                }
+                                oldPlayedConfirm = false
+                            },
+                            enabled = selectedNow.isNotEmpty(),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .pc_old_played_delete,
+                                ),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                oldPlayedConfirm = false
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.library_cancel,
+                                ),
+                            )
                         }
                     },
                 )

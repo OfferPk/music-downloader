@@ -876,6 +876,46 @@ object PodcastDownloadManager {
             )
         }
 
+    /**
+     * Per-show listening minutes for the priority
+     * Wi-Fi queue (v4.63 slice C), read from the
+     * phone-only no-backup interest ledger. Read
+     * only here: no seeding, no writing, and the
+     * scores never leave this ordering decision —
+     * never backup, never Gemini. No ledger yet, an
+     * unreadable one, or no auto Wi-Fi work waiting
+     * all read as empty, so the queue keeps its
+     * legacy saved order and never blocks on taste.
+     */
+    private fun wifiShowScores(
+        episodes: List<PodcastEpisode>,
+        globalWifiOnly: Boolean,
+        nowMs: Long,
+    ): Map<String, Double> {
+        val context = appContext ?: return emptyMap()
+        if (episodes.none {
+                PodcastWifiPriorityQueue
+                    .isWifiPriorityWork(it, globalWifiOnly)
+            }
+        ) {
+            return emptyMap()
+        }
+        return runCatching {
+            val loaded = PodcastInterestLedgerStore(context)
+                .loaded()
+            if (loaded.outcome ==
+                PodcastInterestLedgerStore
+                    .LoadOutcome.PRESENT
+            ) {
+                PodcastWifiPriorityQueue.showScores(
+                    episodes, loaded.state, nowMs,
+                )
+            } else {
+                emptyMap()
+            }
+        }.getOrNull() ?: emptyMap()
+    }
+
     /** Re-check Wi-Fi gating and start the next queued episode. */
     fun refreshEpisodeQueue() {
         // v4.58 slice C: fresh charging reading on
@@ -949,6 +989,20 @@ object PodcastDownloadManager {
             // episodes wait, manual behind them runs,
             // and a running episode is never killed.
             charging = isChargingNow(),
+            // v4.63 slice C: pin tartib, then
+            // zyada-suna show in the Wi-Fi cohort.
+            // A named manual pick (onlyId) still
+            // wins; every gate above still holds.
+            showScores = if (manualOverrideId == null) {
+                wifiShowScores(
+                    _episodes.value,
+                    eng.wifiOnlyEnabled(),
+                    System.currentTimeMillis(),
+                )
+            } else {
+                emptyMap()
+            },
+            nowMs = System.currentTimeMillis(),
         )
         if (next == null) {
             publishStatus()

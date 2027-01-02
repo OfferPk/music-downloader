@@ -914,6 +914,23 @@ class SettingsStore(context: Context) {
         }
 
     /**
+     * Pre-download edited metadata (v4.63 slice B): title /
+     * artist / album the user confirmed in the preview before
+     * the download started, keyed by videoId + exact section
+     * so a held/failed/retried job still lands with the edit
+     * and another section's copy never receives it. Format
+     * lives in SongsMetadataPreview. commit() so the edit is
+     * on disk before the job is submitted.
+     */
+    var pendingEditedMetadata: String
+        get() = prefs.getString(KEY_PENDING_EDITED_METADATA, "") ?: ""
+        set(value) {
+            prefs.edit()
+                .putString(KEY_PENDING_EDITED_METADATA, value)
+                .commit()
+        }
+
+    /**
      * Failed rows evicted by the history cap (v4.24), so
      * the queue screen can say exactly how many oldest
      * retry links were removed instead of losing them
@@ -1968,6 +1985,8 @@ class SettingsStore(context: Context) {
         const val KEY_FAILED_DOWNLOADS = "failed_downloads"
         const val KEY_FAILED_DROPPED_COUNT =
             "failed_dropped_count"
+        const val KEY_PENDING_EDITED_METADATA =
+            "pending_edited_metadata"
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_SAVED_SEARCHES = "saved_searches"
         const val KEY_SMART_PLAYLISTS = "smart_playlists"

@@ -137,7 +137,7 @@ class AsalGapsV438SliceATest {
         // Whole-list paths never read the filtered view.
         assertTrue(
             screen.contains(
-                "storageByShow(episodes)",
+                "PodcastStoragePlanner",
             ),
         )
         assertTrue(

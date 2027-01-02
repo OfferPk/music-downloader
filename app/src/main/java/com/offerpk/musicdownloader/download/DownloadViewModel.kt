@@ -128,6 +128,31 @@ class DownloadViewModel(
             url, category = category, manualAsk = true,
             heldLabel = heldLabel,
         )
+
+    /**
+     * Save & Download from the metadata preview (v4.63
+     * slice B): the confirmed edit is persisted FIRST
+     * (videoId + exact section), then the job is submitted
+     * into that same section — so a gate-held, failed or
+     * retried job still lands with the user's title /
+     * artist / album, and no other section can receive it.
+     */
+    fun downloadWithMetadata(
+        url: String,
+        edit: SongsMetadataPreview.EditedMetadata,
+    ) {
+        settings.pendingEditedMetadata =
+            SongsMetadataPreview.upsert(
+                settings.pendingEditedMetadata,
+                edit,
+                System.currentTimeMillis(),
+            )
+        engine.download(
+            url, category = edit.section, manualAsk = true,
+            heldLabel = edit.title,
+        )
+    }
+
     fun downloadAnyway(
         url: String,
         category: ContentCategory? = null,

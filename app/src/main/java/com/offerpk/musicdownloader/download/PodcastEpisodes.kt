@@ -444,11 +444,21 @@ object PodcastEpisodePlanner {
     }
 
     /**
-     * The next episode the podcast download queue may start, in
-     * the order episodes were added. Null while Wi-Fi-only blocks
-     * metered data, or when another episode is already downloading
-     * (the podcast queue runs one at a time and never touches the
+     * The next episode the podcast download queue may start.
+     * Null while Wi-Fi-only blocks metered data, or when
+     * another episode is already downloading (the podcast
+     * queue runs one at a time and never touches the
      * Songs/Naat/Qawwali queues).
+     *
+     * Order among the gate-eligible (v4.63 slice C,
+     * [PodcastWifiPriorityQueue]): pinned episodes first
+     * in exact pin order, then auto Wi-Fi work by
+     * zyada-suna show inside its own slots, everything
+     * else in saved order exactly as before. [showScores]
+     * is phone-only listening history already reduced to
+     * per-show minutes by the caller; empty (no history /
+     * unreadable ledger) keeps the legacy order. The
+     * user's own [onlyId] pick always wins over both.
      */
     fun nextToDownload(
         episodes: List<PodcastEpisode>,
@@ -459,6 +469,8 @@ object PodcastEpisodePlanner {
         onlyId: String? = null,
         storageHaltAuto: Boolean = false,
         charging: Boolean = true,
+        showScores: Map<String, Double> = emptyMap(),
+        nowMs: Long = 0L,
     ): PodcastEpisode? {
         if (episodes.any {
                 it.status == PodcastDownloadStatus.DOWNLOADING
@@ -471,7 +483,7 @@ object PodcastEpisodePlanner {
         // A manual override names one episode: it must never
         // start a different episode that is still waiting for
         // its window.
-        return episodes.firstOrNull {
+        val eligible = episodes.filter {
             (onlyId == null || it.id == onlyId) &&
                 // Persisted override beats scheduler only (v3.81);
                 // Wi-Fi/budget gates above still hold for everyone.
@@ -501,6 +513,19 @@ object PodcastEpisodePlanner {
                 it.status == PodcastDownloadStatus.WAITING_BUDGET ||
                 it.status == PodcastDownloadStatus.WAITING_SCHEDULE)
         }
+        // The user's own named pick beats pin and
+        // history alike; otherwise pin tartib first,
+        // then zyada-suna show inside the Wi-Fi
+        // cohort's own slots (v4.63 slice C).
+        if (onlyId != null) {
+            return eligible.firstOrNull { it.id == onlyId }
+        }
+        return PodcastWifiPriorityQueue.nextEligible(
+            eligible,
+            showScores = showScores,
+            globalWifiOnly = wifiOnly,
+            nowMs = nowMs,
+        )
     }
 
     /**

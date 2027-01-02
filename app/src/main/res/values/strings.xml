@@ -1005,6 +1005,19 @@
     <string name="pc_storage_title">Podcast storage by show</string>
     <string name="pc_storage_total">Total downloaded episodes: %1$s</string>
     <string name="pc_storage_show">%1$s — %2$s</string>
+    <string name="pc_storage_show_detail">%1$d downloaded episode(s) · listened %2$d (%3$s) · unplayed %4$d (%5$s)</string>
+    <string name="pc_storage_unknown_size">%1$d downloaded episode(s) have unknown size: counted in episodes, not in MB.</string>
+    <string name="pc_storage_budget_title">Podcast storage budget</string>
+    <string name="pc_storage_budget_note">On this phone only — never in a backup and never sent to Gemini. Warning only: nothing is deleted by itself and downloads are not blocked.</string>
+    <string name="pc_storage_budget_off">Off</string>
+    <string name="pc_storage_budget_ok">%1$s used of %2$s budget (%3$d%%) · %4$s left</string>
+    <string name="pc_storage_budget_near">Near budget: %1$s used of %2$s (%3$d%%) · %4$s left</string>
+    <string name="pc_storage_budget_over">Over budget by %1$s: %2$s used of %3$s (%4$d%%). Nothing was deleted — review old listened episodes below if you want space back.</string>
+    <string name="pc_old_played_button">Review old listened (30+ days, %1$d · %2$s)</string>
+    <string name="pc_old_played_title">Old listened episodes</string>
+    <string name="pc_old_played_body">Listened downloaded episodes added 30 or more days ago, oldest first. Nothing is deleted from this list by itself — only ticked files are deleted, and only when you tap delete. Episodes stay in your list and can be downloaded again. Unplayed episodes and your Songs, Naat and Qawwali library are never touched.</string>
+    <string name="pc_old_played_item_desc">%1$s · %2$s · added %3$d day(s) ago</string>
+    <string name="pc_old_played_delete">Delete ticked old listened</string>
     <string name="pc_manager_note">Episodes you add are kept separate from your Songs, Naat and Qawwali library. Downloading is your choice: episodes download one at a time in their own queue in the background (progress shows in the download notification, with its own Cancel podcast button), Download-only-on-Wi-Fi is respected, and each episode remembers its own resume point and played state. Deleting a downloaded episode always asks first and never touches a library song.</string>
     <string name="pc_subs_title">Subscriptions</string>
     <string name="pc_subs_hint">Channel or playlist link, or @handle</string>
@@ -1255,6 +1268,12 @@
     <string name="metadata_undo">Undo</string>
     <string name="metadata_undone">Last metadata edit undone (%1$d tracks).</string>
     <string name="metadata_undo_failed">Undo could not finish for %1$d tracks; they were left as they are.</string>
+    <string name="songs_metadata_preview_title">Check before download</string>
+    <string name="songs_metadata_preview_cover">Song cover from the source</string>
+    <string name="songs_metadata_preview_no_cover">No cover reported by the source</string>
+    <string name="songs_metadata_preview_section">Save in section</string>
+    <string name="songs_metadata_preview_note">This will download into %1$s with the title, artist and album above. Album left blank stays empty — nothing is guessed. The cover comes from the source.</string>
+    <string name="songs_metadata_preview_save_download">Save &amp; Download</string>
     <string name="bulk_metadata_button">Fix artist/album</string>
     <string name="bulk_metadata_title">Fix artist / album</string>
     <string name="bulk_metadata_body">Set the same artist and/or album on %1$d selected tracks. Leave a field blank to keep it as it is. Title, year, genre, section and file names never change.</string>
@@ -3018,4 +3037,6 @@
     <string name="v462c_driving_mode">Driving mode</string>
     <string name="v462c_next_episode">Next</string>
     <string name="v462c_no_next_episode">No next episode yet</string>
+    <string name="v463c_wifi_queue_priority">Wi-Fi queue: shows you listen to more download first. This order stays on this phone only.</string>
+    <string name="v463c_wifi_queue_pinned">Pinned in Up Next: pin order comes first.</string>
 </resources>
