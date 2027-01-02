@@ -1156,8 +1156,13 @@ object PodcastDownloadManager {
         force: Boolean = false,
     ) {
         val episode = _episodes.value.firstOrNull { it.id == id } ?: return
-        val finished = durationMs > 0 &&
-            positionMs >= durationMs - PodcastEpisodePlanner.FINISHED_MARGIN_MS
+        // v4.57: one finished truth with the planner,
+        // on the effective duration (a Dekho tick can
+        // report position before duration is known).
+        val finished = PodcastEpisodePlanner.isFinished(
+            positionMs,
+            if (durationMs > 0) durationMs else episode.durationMs,
+        )
         if (!PodcastPositionSavePolicy.shouldSave(
                 episodeId = id,
                 lastSavedEpisodeId = lastPositionSavedId,

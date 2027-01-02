@@ -121,6 +121,20 @@ object DownloadQueue {
          */
         var retryCount: Int = 0,
         /**
+         * v4.57: known title at submit time (a
+         * Search result's title), display state
+         * only. Var so a re-submit that knows the
+         * title can fill a queued copy that did
+         * not ([markHeldLabel]); first known
+         * wins, never cleared. It rides the task
+         * so a gate eject / Wi-Fi park / pending
+         * mirror keeps the same title the waiting
+         * and held cards show. Never identity:
+         * pairKey and every cancel/dedupe rule
+         * ignore it.
+         */
+        var heldLabel: String? = null,
+        /**
          * v4.43 cancel identity: assigned once at
          * enqueue; the same pair re-queued later is a
          * new generation, so a stale Cancel tap can
@@ -251,6 +265,12 @@ object DownloadQueue {
         val finishedAtMs: Long = 0L,
         /** v4.43: enqueue generation, cancel identity. */
         val generation: Long = 0L,
+        /**
+         * v4.57: known title, for the pending
+         * mirror and a failed row's retry.
+         * Display state only, never identity.
+         */
+        val heldLabel: String? = null,
     )
 
     /**
@@ -602,7 +622,10 @@ object DownloadQueue {
                 history.add(
                     0,
                     Snapshot(
-                        job.owner, job.owner, job.url,
+                        job.owner,
+                        HeldJobLabel.clean(job.heldLabel)
+                            ?: job.owner,
+                        job.url,
                         JobStatus.FAILED,
                         DownloadState.Error(message),
                         job.category, job.options,
@@ -613,6 +636,10 @@ object DownloadQueue {
                         manualAsk = job.manualAsk,
                         finishedAtMs =
                             System.currentTimeMillis(),
+                        heldLabel =
+                            HeldJobLabel.clean(
+                                job.heldLabel,
+                            ),
                     ),
                 )
                 recordFailedDroppedLocked(
@@ -1215,6 +1242,37 @@ object DownloadQueue {
         }
         true
     }.also { if (it) publishStatus() }
+
+    /**
+     * Fill a known title into an already live pair
+     * (v4.57): a Search re-submit of a job queued
+     * from a plain link names the song, so its
+     * waiting/held card can too. First known title
+     * wins; a blank label changes nothing, and the
+     * label never creates, splits or cancels a job.
+     */
+    fun markHeldLabel(
+        owner: String,
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+        heldLabel: String?,
+    ): Boolean {
+        val clean = HeldJobLabel.clean(heldLabel)
+            ?: return false
+        return synchronized(lock) {
+            val task = (activeTasks + pending +
+                retryWaiting).firstOrNull {
+                it.owner == owner && it.url == url &&
+                    it.category == category &&
+                    it.options == options
+            } ?: return@synchronized false
+            if (task.heldLabel == null) {
+                task.heldLabel = clean
+            }
+            true
+        }.also { if (it) publishStatus() }
+    }
 
     /**
      * Cancel exactly the job(s) one AI entry queued
@@ -1943,6 +2001,7 @@ object DownloadQueue {
                             // v4.44: attempt identity on
                             // the history row itself.
                             generation = task.generation,
+                            heldLabel = task.heldLabel,
                         ),
                     )
                     recordFailedDroppedLocked(
@@ -2106,6 +2165,7 @@ object DownloadQueue {
                                 finishedAtMs =
                                     System.currentTimeMillis(),
                                 generation = task.generation,
+                                heldLabel = task.heldLabel,
                             ),
                         )
                         recordFailedDroppedLocked(
@@ -2159,6 +2219,7 @@ object DownloadQueue {
                     manualAsk = it.manualAsk,
                     generation = it.generation,
                     retryCount = it.retryCount,
+                    heldLabel = it.heldLabel,
                 )
             } + pending.map {
                 // v4.11: engine state is shared — a queued
@@ -2173,6 +2234,7 @@ object DownloadQueue {
                     manualAsk = it.manualAsk,
                     generation = it.generation,
                     retryCount = it.retryCount,
+                    heldLabel = it.heldLabel,
                 )
             } + retryWaiting.map {
                 Snapshot(
@@ -2186,6 +2248,7 @@ object DownloadQueue {
                     aiOrigin = it.aiOrigin,
                     manualAsk = it.manualAsk,
                     generation = it.generation,
+                    heldLabel = it.heldLabel,
                 )
             } + history.toList()
             // Null only when truly idle (v2.96): a job in
@@ -2258,7 +2321,13 @@ object DownloadQueue {
                         message = (it.state as?
                             DownloadState.Error)?.message ?: "",
                         options = it.options,
-                        label = it.label,
+                        // v4.57: a known Search title
+                        // is the failed row's honest
+                        // name after restart; without
+                        // one the generic label stays.
+                        label = HeldJobLabel.clean(
+                            it.heldLabel,
+                        ) ?: it.label,
                         gateOverride = it.gateOverride,
                         gateOverrideAtMs = it.gateOverrideAtMs,
                         wifiOnly = it.wifiOnly,

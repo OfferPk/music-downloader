@@ -962,6 +962,7 @@ private fun MainScreen(
             downloadViewModel.download(
                 result.watchUrl,
                 ContentCategory.SONGS,
+                heldLabel = result.title,
             )
         ) {
             ShareDownloadOutcome.QUEUED,
@@ -2411,9 +2412,13 @@ private fun MainScreen(
                         downloadViewModel.download(
                             track.watchUrl,
                             ContentCategory.SONGS,
+                            heldLabel = track.title,
                         )
                     } else {
-                        downloadViewModel.download(track.watchUrl)
+                        downloadViewModel.download(
+                            track.watchUrl,
+                            heldLabel = track.title,
+                        )
                     }
                 },
                 onBack = {
@@ -2446,6 +2451,7 @@ private fun MainScreen(
                                 track.title, track.artist,
                             )
                         },
+                        heldLabel = track.title,
                     )
                 },
                 onPrevious = previousResult?.let { result -> { searchViewModel.preview(result) } },
@@ -2856,6 +2862,7 @@ private fun MainScreen(
                                 wifiOnly = job.wifiOnly,
                                 aiOrigin = job.aiOrigin,
                                 manualAsk = true,
+                                heldLabel = job.heldLabel,
                             )
                             "tiktok" -> tiktokViewModel.download(
                                 job.url, job.category, job.options,
@@ -2863,6 +2870,7 @@ private fun MainScreen(
                                 wifiOnly = job.wifiOnly,
                                 aiOrigin = job.aiOrigin,
                                 manualAsk = true,
+                                heldLabel = job.heldLabel,
                             )
                             // v4.31: a failed Instagram/web job
                             // retries on the shared-audio path
@@ -2893,6 +2901,7 @@ private fun MainScreen(
                                         wifiOnly = job.wifiOnly,
                                         aiOrigin = job.aiOrigin,
                                         manualAsk = true,
+                                        heldLabel = job.heldLabel,
                                     )
                             } else {
                                 downloadViewModel
@@ -2905,6 +2914,7 @@ private fun MainScreen(
                                         wifiOnly = job.wifiOnly,
                                         aiOrigin = job.aiOrigin,
                                         manualAsk = true,
+                                        heldLabel = job.heldLabel,
                                     )
                             }
                         }

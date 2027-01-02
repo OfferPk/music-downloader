@@ -35,6 +35,13 @@ object WaitingJobs {
         val manualAsk: Boolean = false,
         /** v4.45: auto retries spent; cap stays 3. */
         val retryCount: Int = 0,
+        /**
+         * v4.57: known title at submit time,
+         * display state only — never identity.
+         * Null when the title was never known;
+         * the card falls back to the URL.
+         */
+        val heldLabel: String? = null,
     ) {
         /** Held-store gate stamp for this exact job. */
         val heldGate: DownloadQueueUx.HeldGate
@@ -60,6 +67,7 @@ object WaitingJobs {
                 aiOrigin = aiOrigin,
                 manualAsk = manualAsk,
                 retryCount = retryCount,
+                heldLabel = HeldJobLabel.clean(heldLabel),
             )
     }
 
@@ -92,6 +100,8 @@ object WaitingJobs {
                 aiOrigin = state.aiOrigin,
                 manualAsk = state.manualAsk,
                 retryCount = state.retryCount,
+                heldLabel =
+                    HeldJobLabel.clean(state.heldLabel),
             )
             is DownloadState.QueuedForBudget -> Job(
                 owner, Gate.BUDGET, state.url,
@@ -100,6 +110,8 @@ object WaitingJobs {
                 aiOrigin = state.aiOrigin,
                 manualAsk = state.manualAsk,
                 retryCount = state.retryCount,
+                heldLabel =
+                    HeldJobLabel.clean(state.heldLabel),
             )
             is DownloadState.QueuedForSchedule -> Job(
                 owner, Gate.SCHEDULE, state.url,
@@ -109,6 +121,8 @@ object WaitingJobs {
                 aiOrigin = state.aiOrigin,
                 manualAsk = state.manualAsk,
                 retryCount = state.retryCount,
+                heldLabel =
+                    HeldJobLabel.clean(state.heldLabel),
             )
             else -> null
         }?.takeIf { it.url.isNotBlank() }
@@ -193,25 +207,34 @@ object WaitingSlot {
         val manualAsk = cur.manualAsk || next.manualAsk
         // v4.45: spent retries never reset by a merge.
         val retryCount = maxOf(cur.retryCount, next.retryCount)
+        // v4.57: first known title wins; a re-submit
+        // that knows the title fills a waiting job
+        // that did not, and a plain re-submit never
+        // erases a known one. Display only — the
+        // pair identity above ignores the label.
+        val heldLabel = cur.heldLabel ?: next.heldLabel
         return when (waiting) {
             is DownloadState.QueuedForWifi -> waiting.copy(
                 wifiOnly = wifiOnly,
                 aiOrigin = aiOrigin,
                 manualAsk = manualAsk,
                 retryCount = retryCount,
+                heldLabel = heldLabel,
             )
             is DownloadState.QueuedForBudget -> waiting.copy(
                 wifiOnly = wifiOnly,
                 aiOrigin = aiOrigin,
                 manualAsk = manualAsk,
                 retryCount = retryCount,
+                heldLabel = heldLabel,
             )
             is DownloadState.QueuedForSchedule ->
                 waiting.copy(
                     wifiOnly = wifiOnly,
                     aiOrigin = aiOrigin,
                     manualAsk = manualAsk,
-                retryCount = retryCount,
+                    retryCount = retryCount,
+                    heldLabel = heldLabel,
                 )
             else -> null
         }
@@ -498,8 +521,19 @@ object WaitingSlot {
         state: DownloadState,
         owner: String,
         job: WaitingJobs.Job,
-    ): Boolean = job.owner == owner &&
-        WaitingJobs.jobFor(owner, state) == job
+    ): Boolean {
+        if (job.owner != owner) return false
+        val current = WaitingJobs.jobFor(owner, state)
+            ?: return false
+        // v4.57: the known title is display state,
+        // never identity — a card tap naming the
+        // same gate + pair + flags matches whatever
+        // label either copy carries, and a label
+        // arriving late can never make Cancel /
+        // Download Now Anyway miss its own job.
+        return current.copy(heldLabel = null) ==
+            job.copy(heldLabel = null)
+    }
 
     /**
      * Cancel only the waiting job [job] names, CAS on

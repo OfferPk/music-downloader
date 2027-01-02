@@ -2753,4 +2753,11 @@
     <string name="v456_quick_summary">%1$d episodes • %2$d downloaded • %3$d in queue</string>
     <string name="v456_recent_title">Continue watching / listening</string>
     <string name="v456_suno">🎧 Suno — Listen (background)</string>
+    <string name="v457_video_watch_from_there">👁 Watch from there</string>
+    <string name="v457_video_retry">↻ Try again</string>
+    <string name="v457_video_seek">Video position</string>
+    <string name="v457_video_saved_note">Your place is saved as you watch, so you can continue from there.</string>
+    <string name="v457_episode_duration">⏱ %1$s</string>
+    <string name="v457_episode_remaining">%1$s remaining</string>
+    <string name="v457_episode_progress_a11y">%1$d percent watched, %2$s remaining</string>
 </resources>

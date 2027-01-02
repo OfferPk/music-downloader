@@ -793,6 +793,7 @@ fun DownloadScreen(
                                         wifiOnly = s.wifiOnly,
                                         aiOrigin = s.aiOrigin,
                                         manualAsk = true,
+                                        heldLabel = s.heldLabel,
                                     )
                                 },
                             ) { Text(stringResource(R.string.duplicate_anyway)) }

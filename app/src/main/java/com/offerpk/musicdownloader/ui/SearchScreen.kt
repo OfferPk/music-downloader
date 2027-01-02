@@ -916,6 +916,9 @@ fun SearchScreen(
                                     // result never lands in Songs.
                                     downloadViewModel.download(
                                         result.watchUrl, resultCategory,
+                                        // v4.57: known title
+                                        // names the held card.
+                                        heldLabel = result.title,
                                     )
                                 },
                                 // Category badge: which isolated
@@ -1131,6 +1134,7 @@ fun SearchScreen(
                                         downloadViewModel.download(
                                             result.watchUrl,
                                             resultCategory,
+                                            heldLabel = result.title,
                                         )
                                     },
                                     badges = buildList {

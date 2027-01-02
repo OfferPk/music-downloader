@@ -27,7 +27,10 @@ class DownloadViewModel(
         url: String,
         category: ContentCategory? = null,
         options: String? = null,
-    ) = engine.updateEngineAndRetry(url, category, options)
+        heldLabel: String? = null,
+    ) = engine.updateEngineAndRetry(
+        url, category, options, heldLabel,
+    )
 
     /** Imported login cookies summary — counts only (v3.31). */
     val cookieSummary: StateFlow<CookieSummary> =
@@ -47,11 +50,17 @@ class DownloadViewModel(
     private val _audioFormat = MutableStateFlow(settings.audioFormat)
     val audioFormat: StateFlow<String> = _audioFormat.asStateFlow()
 
-    fun download(url: String, category: ContentCategory? = null) =
+    fun download(
+        url: String,
+        category: ContentCategory? = null,
+        // v4.57: known Search title, display only.
+        heldLabel: String? = null,
+    ) =
         // Manual submit (v4.43): protected from AI
         // remove/off/Wi-Fi tightening.
         engine.download(
             url, category = category, manualAsk = true,
+            heldLabel = heldLabel,
         )
     fun downloadAnyway(
         url: String,
@@ -64,6 +73,7 @@ class DownloadViewModel(
         wifiOnly: Boolean = false,
         aiOrigin: AiJobOrigin? = null,
         manualAsk: Boolean = true,
+        heldLabel: String? = null,
     ) = engine.downloadAnyway(
         url, category, options,
         gateOverride = gateOverride,
@@ -71,6 +81,7 @@ class DownloadViewModel(
         wifiOnly = wifiOnly,
         aiOrigin = aiOrigin,
         manualAsk = manualAsk,
+        heldLabel = heldLabel,
     )
 
     /** Exact waiting job only (v4.44). */

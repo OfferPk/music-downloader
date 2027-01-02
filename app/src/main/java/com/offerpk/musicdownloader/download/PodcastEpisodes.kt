@@ -828,6 +828,29 @@ object PodcastEpisodePlanner {
      * the episode played and clears the resume point; seeking back
      * into a played episode makes it unplayed again.
      */
+    /**
+     * Finished margin for a duration (v4.57): the full
+     * 10s on a long podcast, proportionally less on a
+     * short clip, so a 9-second video is never counted
+     * played at its very first tick. Long episodes keep
+     * exactly the old behaviour.
+     */
+    fun finishedMarginMs(durationMs: Long): Long =
+        if (durationMs <= 0L) {
+            FINISHED_MARGIN_MS
+        } else {
+            minOf(
+                FINISHED_MARGIN_MS,
+                maxOf(1_000L, durationMs / 10L),
+            )
+        }
+
+    /** Near the end counts as played / finished. */
+    fun isFinished(positionMs: Long, durationMs: Long): Boolean =
+        durationMs > 0L && positionMs > 0L &&
+            positionMs >=
+            durationMs - finishedMarginMs(durationMs)
+
     fun updatePosition(
         episodes: List<PodcastEpisode>,
         id: String,
@@ -838,8 +861,7 @@ object PodcastEpisodePlanner {
         val position = positionMs.coerceAtLeast(0L).let {
             if (duration > 0) it.coerceAtMost(duration) else it
         }
-        val finished = duration > 0 &&
-            position >= duration - FINISHED_MARGIN_MS
+        val finished = isFinished(position, duration)
         episode.copy(
             durationMs = duration,
             positionMs = if (finished) 0L else position,
@@ -851,10 +873,43 @@ object PodcastEpisodePlanner {
     fun resumePositionMs(episode: PodcastEpisode): Long = when {
         episode.played -> 0L
         episode.positionMs < RESUME_MIN_POSITION_MS -> 0L
-        episode.durationMs > 0 &&
-            episode.positionMs >= episode.durationMs - FINISHED_MARGIN_MS ->
+        isFinished(episode.positionMs, episode.durationMs) ->
             0L
         else -> episode.positionMs
+    }
+
+    /**
+     * Watched fraction for the episode card bar (v4.57),
+     * display only: null while the duration is unknown
+     * (never a made-up bar), full for a played episode
+     * whose resume point was cleared on finishing.
+     */
+    fun progressFraction(episode: PodcastEpisode): Float? {
+        if (episode.durationMs <= 0L) return null
+        if (episode.played) return 1f
+        return episode.positionMs
+            .coerceIn(0L, episode.durationMs)
+            .toFloat() / episode.durationMs.toFloat()
+    }
+
+    /** Whole percent watched, or null when unknown. */
+    fun progressPercent(episode: PodcastEpisode): Int? =
+        progressFraction(episode)?.let {
+            kotlin.math.round(it * 100f).toInt()
+                .coerceIn(0, 100)
+        }
+
+    /**
+     * Time left for the episode card (v4.57), display
+     * only: null while the duration is unknown, 0 for
+     * a played episode, else duration minus the real
+     * saved position — never an invented number.
+     */
+    fun remainingMs(episode: PodcastEpisode): Long? {
+        if (episode.durationMs <= 0L) return null
+        if (episode.played) return 0L
+        return episode.durationMs - episode.positionMs
+            .coerceIn(0L, episode.durationMs)
     }
 
     fun setPlayed(

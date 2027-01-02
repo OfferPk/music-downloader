@@ -420,6 +420,9 @@ class MusicApp : Application(), ImageLoaderFactory {
                         // the cap stays 3 in total.
                         retryAtMs = it.retryAtMs,
                         retryCount = it.retryCount,
+                        // v4.57: known title rides the
+                        // mirror; identity ignores it.
+                        heldLabel = it.heldLabel,
                     )
                 }
             fun waitingJob(
@@ -504,6 +507,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                         manualAsk = pending.manualAsk,
                         retryCount = pending.retryCount,
                         retryAtMs = retryAtMs,
+                        heldLabel = pending.heldLabel,
                     )
                     "tiktok" -> tiktokAudioEngine.download(
                         pending.url, pending.category,
@@ -516,6 +520,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                         manualAsk = pending.manualAsk,
                         retryCount = pending.retryCount,
                         retryAtMs = retryAtMs,
+                        heldLabel = pending.heldLabel,
                     )
                     // Instagram/web links ride the youtube
                     // owner (v2.97 Wi-Fi hold): route them back
@@ -539,6 +544,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                             manualAsk = pending.manualAsk,
                             retryCount = pending.retryCount,
                             retryAtMs = retryAtMs,
+                            heldLabel = pending.heldLabel,
                         )
                     } else {
                         downloadEngine.download(
@@ -556,6 +562,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                             manualAsk = pending.manualAsk,
                             retryCount = pending.retryCount,
                             retryAtMs = retryAtMs,
+                            heldLabel = pending.heldLabel,
                         )
                     }
                 }
