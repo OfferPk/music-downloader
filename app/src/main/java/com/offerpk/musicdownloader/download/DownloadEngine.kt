@@ -4741,6 +4741,42 @@ context.getString(R.string.err_link_unreadable),
         val durationSec: Long = 0L,
     )
 
+    /**
+     * One playlist preview with its honest counts
+     * (v4.59 slice B): the kept [entries], the
+     * playlist's real distinct [totalDistinct], the
+     * [refusedBeyondCap] remainder past the playlist
+     * cap, exact-section owned/queued videoIds for
+     * every section (so the dialog selector re-marks
+     * instantly without a refetch and sections never
+     * mix), and the save folder's measured
+     * [freeBytes] (-1 when unmeasurable) for the
+     * storage verdict. Owned means a live row in
+     * that exact section whose audio file really
+     * exists; a stale row marks nothing and repairs
+     * by download, exactly as the playlist run does.
+     */
+    data class PlaylistPreview(
+        val entries: List<PlaylistEntry>,
+        val totalDistinct: Int,
+        val refusedBeyondCap: Int,
+        val ownedIdsByCategory:
+            Map<ContentCategory, Set<String>>,
+        val queuedIdsByCategory:
+            Map<ContentCategory, Set<String>>,
+        val freeBytes: Long,
+    ) {
+        fun ownedIds(
+            category: ContentCategory,
+        ): Set<String> =
+            ownedIdsByCategory[category].orEmpty()
+
+        fun queuedIds(
+            category: ContentCategory,
+        ): Set<String> =
+            queuedIdsByCategory[category].orEmpty()
+    }
+
     /** One failed attempt: plain [message] for the user, raw log in [details]. */
     private class DownloadFailure(
         message: String,
@@ -4829,16 +4865,117 @@ context.getString(R.string.err_link_unreadable),
      * Player-client failures retry with the next client, like a
      * single download does.
      */
-    /** Playlist preview for the batch sheet (title + duration). */
-    suspend fun previewPlaylist(url: String): List<PlaylistEntry> {
+    /**
+     * Playlist preview for the batch dialog (v4.59):
+     * entries + real total + refused-beyond-cap +
+     * exact-section owned/queued marking + free
+     * bytes, in one result. A link with no playlist
+     * id previews empty (the dialog says so plainly);
+     * a fetch failure throws so the dialog can show
+     * the error with Retry instead of an empty list
+     * that looks like an empty playlist.
+     */
+    suspend fun previewPlaylist(
+        url: String,
+    ): PlaylistPreview {
         val playlistId = extractYouTubePlaylistId(url)
-            ?: return emptyList()
-        // Kept entries only: the batch sheet selects
-        // from these; the download summary names any
-        // refused remainder (v4.48 Core 5).
-        return fetchPlaylistEntries(
+            ?: return PlaylistPreview(
+                entries = emptyList(),
+                totalDistinct = 0,
+                refusedBeyondCap = 0,
+                ownedIdsByCategory = emptyMap(),
+                queuedIdsByCategory = emptyMap(),
+                freeBytes = freeBytesIn(musicDir),
+            )
+        val fetched = fetchPlaylistEntries(
             "https://www.youtube.com/playlist?list=$playlistId",
-        ).kept
+        )
+        val entries = fetched.kept
+        // Owned marking (v4.59): one chunked IN query
+        // for every entry, grouped by exact section,
+        // file-exists checked per row — the same
+        // truth the playlist run skips by
+        // (ExactCategoryCopyPolicy.playlistOwned).
+        // A DB hiccup marks nothing owned rather than
+        // failing the whole preview; the download
+        // duplicate check still decides per song.
+        val owned = try {
+            repository.getSongsByVideoIds(
+                entries.map { it.videoId },
+            ).filter { repository.audioFileExists(it) }
+                .groupBy { it.category }
+                .mapNotNull { (categoryName, rows) ->
+                    val category = ContentCategory
+                        .parseStrict(categoryName)
+                        ?: return@mapNotNull null
+                    category to rows
+                        .map { it.videoId }.toSet()
+                }.toMap()
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            emptyMap()
+        }
+        return PlaylistPreview(
+            entries = entries,
+            totalDistinct = fetched.totalDistinct,
+            refusedBeyondCap = fetched.refusedBeyondCap,
+            ownedIdsByCategory = owned,
+            queuedIdsByCategory = queuedIdsByCategory(
+                entries.map { it.videoId }.toSet(),
+            ),
+            freeBytes = freeBytesIn(musicDir),
+        )
+    }
+
+    /**
+     * Exact-section queued marking for a preview
+     * (v4.59): active/queued queue cards, saved held
+     * links and the gate-waiting slot, this engine
+     * only, category exact — a queued Naat job never
+     * marks a Songs preview, and an auto-classify
+     * (null-category) job marks no section, matching
+     * the queue's own pair identity. Read-only.
+     */
+    private fun queuedIdsByCategory(
+        entryIds: Set<String>,
+    ): Map<ContentCategory, Set<String>> {
+        if (entryIds.isEmpty()) return emptyMap()
+        val byCategory =
+            mutableMapOf<ContentCategory, MutableSet<String>>()
+        fun mark(url: String?, category: ContentCategory?) {
+            val section = category ?: return
+            val id = youtubeVideoIdFromUrl(url) ?: return
+            if (id in entryIds) {
+                byCategory.getOrPut(section) {
+                    mutableSetOf()
+                } += id
+            }
+        }
+        DownloadQueue.snapshots.value.forEach { row ->
+            if (row.owner == OWNER &&
+                (row.status ==
+                    DownloadQueue.JobStatus.ACTIVE ||
+                    row.status ==
+                    DownloadQueue.JobStatus.QUEUED)
+            ) {
+                mark(row.url, row.category)
+            }
+        }
+        _heldJobs.value.forEach { job ->
+            if (job.owner == OWNER) {
+                mark(job.url, job.category)
+            }
+        }
+        when (val waiting = _state.value) {
+            is DownloadState.QueuedForWifi ->
+                mark(waiting.url, waiting.category)
+            is DownloadState.QueuedForBudget ->
+                mark(waiting.url, waiting.category)
+            is DownloadState.QueuedForSchedule ->
+                mark(waiting.url, waiting.category)
+            else -> Unit
+        }
+        return byCategory
     }
 
     private suspend fun fetchPlaylistEntries(

@@ -36,6 +36,27 @@ class SongRepository(private val dao: SongDao) {
         dao.getSongsByVideoId(videoId)
 
     /**
+     * Live copies of many videoIds, chunked (v4.59
+     * playlist preview): a 2,000-song playlist marks
+     * owned songs with a handful of IN queries
+     * instead of 2,000 single lookups, and each chunk
+     * stays far below SQLite's bound-variable limit.
+     * Read-only — no row is written, moved or deleted.
+     */
+    suspend fun getSongsByVideoIds(
+        videoIds: List<String>,
+    ): List<Song> = videoIds
+        .filter { it.isNotBlank() }
+        .distinct()
+        .chunked(OWNED_QUERY_CHUNK)
+        .flatMap { chunk -> dao.getSongsByVideoIds(chunk) }
+
+    private companion object {
+        /** Ids per IN query; SQLite allows at least 999. */
+        const val OWNED_QUERY_CHUNK = 400
+    }
+
+    /**
      * Saves a downloaded/imported song. A song that already has
      * a row (re-download, id != 0) is UPDATED in place — never
      * re-inserted — so playlist membership, bookmarks/chapters/

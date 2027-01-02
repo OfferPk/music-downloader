@@ -467,7 +467,7 @@ class SectionQualityV458SliceBTest {
             screen.contains("v458_playlist_estimate"),
         )
         assertTrue(
-            screen.contains("playlistEstimate("),
+            screen.contains("PlaylistPreviewPolicy"),
         )
         val share = source("ShareActivity.kt")
         assertTrue(share.contains("qualityForCategory"))

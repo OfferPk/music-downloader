@@ -326,8 +326,9 @@ class AsalGapsV416Test {
         // are also one TalkBack stop each (3 + 3).
         // v4.57: episode duration/progress row is one more (7).
         // v4.58: notes panel header row is one more (8).
+        // v4.59: catchup card header row is one more (9).
         assertEquals(
-            8,
+            9,
             src.split("semantics(mergeDescendants = true)")
                 .size - 1,
         )

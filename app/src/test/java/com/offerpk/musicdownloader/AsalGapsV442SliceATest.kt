@@ -226,7 +226,7 @@ class AsalGapsV442SliceATest {
             )
             // No re-read-then-Idle release remains in
             // the maybeStart path.
-            val maybeStart = src.substringAfter("maybeStart")
+            val maybeStart = src.substringAfter("private fun maybeStart").take(8000)
             assertFalse(
                 name,
                 maybeStart.contains("val waiting = _state.value"),

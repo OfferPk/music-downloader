@@ -205,12 +205,17 @@ object SavedPodcastStore {
         prefs: android.content.SharedPreferences,
         saved: SavedPodcast,
     ) {
+        // KEY_SPEED is the GLOBAL podcast speed (v4.59
+        // slice A): only an explicit global chip choice
+        // writes it. A resume-point save must not promote
+        // a per-show speed into the global fallback for
+        // every other show, so [SavedPodcast.speed] is
+        // carried in memory only here.
         prefs.edit()
             .putString(KEY_URL, saved.url)
             .putString(KEY_TITLE, saved.title)
             .putLong(KEY_POSITION_MS, saved.positionMs)
             .putLong(KEY_DURATION_MS, saved.durationMs)
-            .putFloat(KEY_SPEED, saved.speed)
             .apply()
     }
 
