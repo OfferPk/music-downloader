@@ -2732,4 +2732,25 @@
     <string name="v452c_car_volume_up">آواز تیز</string>
     <string name="v452c_car_favourite_already">♥ پہلے ہی پسندیدہ ہے</string>
     <string name="v453c_widget_no_previous">پچھلا ٹریک نہیں ہے</string>
+    <string name="v456_video_title">پوڈکاسٹ ویڈیو دیکھیں</string>
+    <string name="v456_video_watch">👁 دیکھیں — ویڈیو</string>
+    <string name="v456_video_watch_episode">▶ ویڈیو</string>
+    <string name="v456_video_play">▶ ویڈیو چلائیں</string>
+    <string name="v456_video_pause">⏸ ویڈیو روکیں</string>
+    <string name="v456_video_back30">−30 سیکنڈ</string>
+    <string name="v456_video_back15">−15 سیکنڈ</string>
+    <string name="v456_video_fwd15">+15 سیکنڈ</string>
+    <string name="v456_video_fwd30">+30 سیکنڈ</string>
+    <string name="v456_video_fullscreen">⛶ پوری سکرین</string>
+    <string name="v456_video_speed">%1$s گنا</string>
+    <string name="v456_video_audio_only">🎧 صرف آواز (پس منظر)</string>
+    <string name="v456_video_close">ویڈیو بند کریں</string>
+    <string name="v456_video_position">%1$s از %2$s</string>
+    <string name="v456_video_live_note">لائیو یا لوڈ ہو رہا ہے — وقت آتے ہی یہاں نظر آئے گا۔</string>
+    <string name="v456_video_error">یہ ویڈیو ایپ کے اندر نہیں چل سکتی، ہو سکتا ہے مالک نے اندر چلانا بند کیا ہو۔ آپ نیچے صرف آواز والا بٹن دبائیں، کچھ ضائع نہیں ہوگا۔</string>
+    <string name="v456_video_bad_link">اس لنک میں یوٹیوب ویڈیو نہیں ہے، اس لیے ویڈیو نہیں کھل سکتی۔ آپ یوٹیوب پوڈکاسٹ کا لنک لگائیں۔</string>
+    <string name="v456_quick_title">پوڈکاسٹ کے فوری بٹن</string>
+    <string name="v456_quick_summary">%1$d قسطیں • %2$d ڈاؤن لوڈ شدہ • %3$d قطار میں</string>
+    <string name="v456_recent_title">جہاں چھوڑا تھا، وہیں سے جاری رکھیں</string>
+    <string name="v456_suno">🎧 سنیں — صرف آواز (پس منظر)</string>
 </resources>

@@ -36,6 +36,10 @@ ALLOWLIST = Counter({
      "Suppress", "UNCHECKED_CAST"): 1,
     ("com/offerpk/musicdownloader/MusicApp.kt",
      "Suppress", "UnspecifiedRegisterReceiverFlag"): 1,
+    # v4.56: official YouTube IFrame embed needs JS;
+    # file/content access off, base URL youtube.com only.
+    ("com/offerpk/musicdownloader/ui/PodcastVideo.kt",
+     "SuppressLint", "SetJavaScriptEnabled"): 1,
 })
 
 ANNOTATION = re.compile(
