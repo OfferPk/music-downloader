@@ -1923,14 +1923,61 @@ class PlayerViewModel(
             startSongId = controller.currentSong.value?.id,
             startRepeatWrapCount = controller.repeatWrapCount.value,
         )
+        // Podcast qist khatam (v4.62 slice C): a stream
+        // has no library song id, so the watcher below
+        // never faded it. Capture the armed episode;
+        // the loop fades by episode remaining time and
+        // pauses at its end, and clears without pausing
+        // if Agli/another episode replaced it.
+        val armedPodcastId = controller.podcast.value?.videoId
         sleepTimerJob = viewModelScope.launch {
             // Fixed once the track length is first known: the last
             // 30 seconds, or everything left if the track is nearly
             // over when this is chosen (proportional fade).
             var fadeWindowMs: Long? = null
             var pauseAtEnd = false
+            var podcastSeenPlaying = false
             while (true) {
                 delay(250L)
+                if (armedPodcastId != null) {
+                    if (controller.isPlaying.value) {
+                        podcastSeenPlaying = true
+                    }
+                    when (
+                        PodcastSleepDrivingPolicy
+                            .endOfEpisodeDecision(
+                                armedEpisodeId = armedPodcastId,
+                                currentEpisodeId = controller
+                                    .podcast.value?.videoId,
+                                playbackEnded = controller
+                                    .playbackEnded.value,
+                                seenPlaying = podcastSeenPlaying,
+                            )
+                    ) {
+                        PodcastSleepDrivingPolicy.EndDecision
+                            .PAUSE_AND_FINISH -> {
+                            pauseAtEnd = true
+                            break
+                        }
+                        PodcastSleepDrivingPolicy.EndDecision
+                            .FINISH_WITHOUT_PAUSE -> break
+                        PodcastSleepDrivingPolicy.EndDecision
+                            .CONTINUE -> Unit
+                    }
+                    val left = PodcastSleepDrivingPolicy
+                        .remainingMs(
+                            controller.positionMs.value,
+                            controller.durationMs.value,
+                        )
+                    if (left != null) {
+                        _sleepRemainingMs.value = left
+                        val window = fadeWindowMs
+                            ?: SleepFade.fadeWindowMs(left)
+                                .also { fadeWindowMs = it }
+                        applySleepFade(left, window)
+                    }
+                    continue
+                }
                 val currentId = controller.currentSong.value?.id
                 when (
                     policy.onSample(

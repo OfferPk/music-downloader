@@ -335,6 +335,24 @@ class PodcastViewModel(
     fun setEpisodePlayed(id: String, played: Boolean) =
         PodcastDownloadManager.setEpisodePlayed(id, played)
 
+    // Podcast Up Next (v4.62 slice A): thin
+    // delegates; the manager owns persistence.
+    fun addEpisodeToUpNext(id: String) =
+        PodcastDownloadManager.addEpisodeToUpNext(id)
+
+    fun removeEpisodeFromUpNext(id: String) =
+        PodcastDownloadManager.removeEpisodeFromUpNext(id)
+
+    fun setEpisodeUpNextPinned(id: String, pinned: Boolean) =
+        PodcastDownloadManager.setEpisodeUpNextPinned(
+            id, pinned,
+        )
+
+    fun moveEpisodeInUpNextBy(id: String, delta: Int) =
+        PodcastDownloadManager.moveEpisodeInUpNextBy(
+            id, delta,
+        )
+
     // ---- Gemini category classify (v4.46 Core 5/6;
     // v4.47 slice B Core 4/5/6/7) ----
     // The user's own key, read via GeminiKeyStore only;

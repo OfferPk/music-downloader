@@ -66,6 +66,7 @@ import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.QueueAnnouncementPolicy
 import com.offerpk.musicdownloader.download.QueueCardLabel
 import com.offerpk.musicdownloader.download.ScheduleWaitReason
+import com.offerpk.musicdownloader.download.SongsFailedRecovery
 import com.offerpk.musicdownloader.download.WaitingJobs
 
 /**
@@ -118,6 +119,9 @@ fun DownloadsQueueScreen(
     subscriptionChecking: Boolean = false,
     subscriptionCheckingLabel: String? = null,
     onCheckSubscriptions: () -> Unit = {},
+    // v4.62 slice B: confirmed delete of ONE failed Songs
+    // job's incomplete file; returns how many partials went.
+    onDeleteSongsPartial: (DownloadQueue.Snapshot) -> Int = { 0 },
 ) {
     val snapshots by DownloadQueue.snapshots.collectAsState()
     val failedDroppedCount by DownloadQueue
@@ -299,6 +303,14 @@ fun DownloadsQueueScreen(
     val failedByCategory = DownloadQueueUx.failedByCategory(jobs)
     val clipboard = LocalClipboardManager.current
     var queueFeedback by remember { mutableStateOf<String?>(null) }
+    // v4.62 slice B confirmations: duplicate retry and
+    // incomplete-file delete each wait for the user's yes.
+    var pendingDuplicateRetry by remember {
+        mutableStateOf<Pair<DownloadQueue.Snapshot, String>?>(null)
+    }
+    var pendingPartialDelete by remember {
+        mutableStateOf<DownloadQueue.Snapshot?>(null)
+    }
     var politeAnnouncement by remember { mutableStateOf("") }
     var assertiveAnnouncement by remember { mutableStateOf("") }
     var previousJobs by remember {
@@ -354,8 +366,29 @@ fun DownloadsQueueScreen(
         )
     }
 
+    // v4.62 slice B: Songs-only recovery plan for a failed
+    // card (quality/section, duplicate, resume, partial).
+    fun recoveryPlanFor(
+        job: DownloadQueue.Snapshot,
+    ): SongsFailedRecovery.Plan? =
+        SongsFailedRecovery.plan(
+            owner = job.owner,
+            url = job.url,
+            category = job.category,
+            options = job.options,
+            retryable = diagnosisFor(job).retryable,
+            others = snapshots.filter { it !== job }.map {
+                SongsFailedRecovery.OtherJob(
+                    it.owner, it.url, it.category, it.status,
+                )
+            },
+        )
+
     // Grouped retry only enqueues jobs the Repair Center calls
     // retryable; private/geo/removed links are never re-queued.
+    // A Songs job whose duplicate check needs confirmation is
+    // also held out of every bulk retry: it stays on its card
+    // for the user's own yes, never queued silently.
     fun retryableIn(
         group: List<DownloadQueueUx.Job>,
     ): List<DownloadQueue.Snapshot> =
@@ -367,7 +400,11 @@ fun DownloadsQueueScreen(
                     it.category == wanted.category &&
                     it.options == wanted.options
             }
-        }.filter { diagnosisFor(it).retryable }
+        }.filter {
+            diagnosisFor(it).retryable &&
+                recoveryPlanFor(it)
+                    ?.needsDuplicateConfirm != true
+        }
 
     // Honest retry counts (v3.44): only the variant that can
     // enqueue now counts; the other pair row stays for later.
@@ -508,6 +545,23 @@ fun DownloadsQueueScreen(
                                 stringResource(
                                     R.string
                                         .downloads_feedback_moved_front,
+                                )
+                            } else if (
+                                feedback.startsWith(
+                                    "partialdeleted:",
+                                )
+                            ) {
+                                stringResource(
+                                    R.string
+                                        .songs_recovery_partial_deleted,
+                                    count,
+                                )
+                            } else if (
+                                feedback.startsWith("partialnone:")
+                            ) {
+                                stringResource(
+                                    R.string
+                                        .songs_recovery_partial_none,
                                 )
                             } else if (
                                 feedback.startsWith("variantbusy:")
@@ -2057,6 +2111,106 @@ fun DownloadsQueueScreen(
                                         .onSurfaceVariant,
                                 )
                             }
+                            // v4.62 slice B, Songs only:
+                            // quality+section kept, resume
+                            // stated, duplicate check shown
+                            // before any retry tap.
+                            val recovery = recoveryPlanFor(job)
+                            if (recovery != null) {
+                                Text(
+                                    if (recovery.quality ==
+                                        SongsFailedRecovery
+                                            .QualityKind.UNKNOWN
+                                    ) {
+                                        stringResource(
+                                            R.string
+                                                .songs_recovery_quality_unknown,
+                                            categoryLabel(
+                                                ContentCategory.SONGS,
+                                            ),
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string
+                                                .songs_recovery_quality_kept,
+                                            songsRecoveryQualityLabel(
+                                                recovery.quality,
+                                            ),
+                                            categoryLabel(
+                                                ContentCategory.SONGS,
+                                            ),
+                                        )
+                                    },
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                )
+                                if (recovery.resumeEligible) {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .songs_recovery_resume,
+                                        ),
+                                        style = MaterialTheme
+                                            .typography.bodySmall,
+                                        color = MaterialTheme
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                    )
+                                }
+                                when (recovery.duplicate) {
+                                    SongsFailedRecovery
+                                        .Duplicate.DONE_IN_SONGS ->
+                                        Text(
+                                            stringResource(
+                                                R.string
+                                                    .songs_recovery_duplicate_done,
+                                            ),
+                                            style = MaterialTheme
+                                                .typography
+                                                .bodySmall,
+                                            color = MaterialTheme
+                                                .colorScheme.error,
+                                        )
+                                    SongsFailedRecovery
+                                        .Duplicate.ALREADY_BUSY ->
+                                        Text(
+                                            stringResource(
+                                                R.string
+                                                    .songs_recovery_duplicate_busy,
+                                            ),
+                                            style = MaterialTheme
+                                                .typography
+                                                .bodySmall,
+                                            color = MaterialTheme
+                                                .colorScheme.error,
+                                        )
+                                    SongsFailedRecovery
+                                        .Duplicate
+                                        .DONE_OTHER_SECTION ->
+                                        Text(
+                                            stringResource(
+                                                R.string
+                                                    .songs_recovery_duplicate_other,
+                                                categoryLabel(
+                                                    recovery
+                                                        .duplicateSection
+                                                        ?: ContentCategory
+                                                            .SONGS,
+                                                ),
+                                            ),
+                                            style = MaterialTheme
+                                                .typography
+                                                .bodySmall,
+                                            color = MaterialTheme
+                                                .colorScheme.error,
+                                        )
+                                    SongsFailedRecovery
+                                        .Duplicate.NONE -> Unit
+                                }
+                            }
                             FlowRow(
                                 horizontalArrangement =
                                     Arrangement.spacedBy(8.dp),
@@ -2072,9 +2226,17 @@ fun DownloadsQueueScreen(
                                             .bidiIsolate(job.label)
                                     Button(
                                         onClick = {
-                                            retryVariant(
-                                                job, variant.url,
-                                            )
+                                            if (recovery
+                                                    ?.needsDuplicateConfirm
+                                                == true
+                                            ) {
+                                                pendingDuplicateRetry =
+                                                    job to variant.url
+                                            } else {
+                                                retryVariant(
+                                                    job, variant.url,
+                                                )
+                                            }
                                         },
                                         modifier = Modifier
                                             .semantics {
@@ -2110,6 +2272,33 @@ fun DownloadsQueueScreen(
                                             R.string.repair_copy_link,
                                         ),
                                     )
+                                }
+                                // v4.62 slice B: incomplete
+                                // file delete, Songs only,
+                                // provable identity only,
+                                // confirmation first — never
+                                // automatic, never a song.
+                                if (recovery?.partialIdentity !=
+                                    null &&
+                                    recovery.duplicate !=
+                                    SongsFailedRecovery
+                                        .Duplicate.ALREADY_BUSY
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            pendingPartialDelete =
+                                                job
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp),
+                                    ) {
+                                        Text(
+                                            stringResource(
+                                                R.string
+                                                    .songs_recovery_delete_partial,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2781,7 +2970,127 @@ fun DownloadsQueueScreen(
             },
         )
     }
+    // v4.62 slice B: duplicate retry waits for the user's
+    // yes; dismissing keeps the failed card exactly as is.
+    pendingDuplicateRetry?.let { (job, variantUrl) ->
+        AlertDialog(
+            onDismissRequest = { pendingDuplicateRetry = null },
+            title = {
+                Text(
+                    stringResource(
+                        R.string
+                            .songs_recovery_duplicate_confirm_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string
+                            .songs_recovery_duplicate_confirm_body,
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingDuplicateRetry = null
+                    retryVariant(job, variantUrl)
+                }) {
+                    Text(
+                        stringResource(
+                            R.string
+                                .songs_recovery_duplicate_confirm_yes,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingDuplicateRetry = null
+                }) {
+                    Text(
+                        stringResource(R.string.library_cancel),
+                    )
+                }
+            },
+        )
+    }
+    // v4.62 slice B: the incomplete file goes only on this
+    // confirmation; dismissing deletes nothing.
+    pendingPartialDelete?.let { job ->
+        AlertDialog(
+            onDismissRequest = { pendingPartialDelete = null },
+            title = {
+                Text(
+                    stringResource(
+                        R.string
+                            .songs_recovery_delete_partial_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string
+                            .songs_recovery_delete_partial_body,
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingPartialDelete = null
+                    val removed = onDeleteSongsPartial(job)
+                    queueFeedback = if (removed > 0) {
+                        "partialdeleted:$removed"
+                    } else {
+                        "partialnone:0"
+                    }
+                }) {
+                    Text(
+                        stringResource(
+                            R.string
+                                .songs_recovery_delete_partial_yes,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingPartialDelete = null
+                }) {
+                    Text(
+                        stringResource(R.string.library_cancel),
+                    )
+                }
+            },
+        )
+    }
 }
+
+/** Saved quality label for a Songs recovery line (v4.62). */
+@Composable
+private fun songsRecoveryQualityLabel(
+    kind: SongsFailedRecovery.QualityKind,
+): String = stringResource(
+    when (kind) {
+        SongsFailedRecovery.QualityKind.MP3_128 ->
+            R.string.downloads_shared_mp3_128
+        SongsFailedRecovery.QualityKind.MP3_320 ->
+            R.string.downloads_shared_mp3_320
+        SongsFailedRecovery.QualityKind.M4A_BEST ->
+            R.string.downloads_shared_m4a_best
+        SongsFailedRecovery.QualityKind.FB_AUDIO_128 ->
+            R.string.downloads_fb_audio
+        SongsFailedRecovery.QualityKind.FB_VIDEO_BEST ->
+            R.string.downloads_fb_video_best
+        SongsFailedRecovery.QualityKind.FB_VIDEO_720 ->
+            R.string.downloads_fb_video_720
+        SongsFailedRecovery.QualityKind.FB_VIDEO_480 ->
+            R.string.downloads_fb_video_480
+        SongsFailedRecovery.QualityKind.UNKNOWN ->
+            R.string.downloads_owner_youtube
+    },
+)
 
 /** Repair Center cause title, in the phone language. */
 @Composable

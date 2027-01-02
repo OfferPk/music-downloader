@@ -1637,6 +1637,46 @@ object PodcastDownloadManager {
         return fingerprint
     }
 
+    // ---- Podcast Up Next (v4.62 slice A) ----
+    // Listening order only, podcast-only, local:
+    // every change commits to the existing episode
+    // store at once, so a restart / process kill
+    // restores the exact queue. Nothing here
+    // downloads, deletes or marks anything, and a
+    // played episode can never enter by itself.
+
+    fun addEpisodeToUpNext(id: String) {
+        updateEpisodes(commit = true) { current ->
+            PodcastUpNextPlanner.add(current, id)
+        }
+    }
+
+    fun removeEpisodeFromUpNext(id: String) {
+        updateEpisodes(commit = true) { current ->
+            PodcastUpNextPlanner.remove(current, id)
+        }
+    }
+
+    fun setEpisodeUpNextPinned(id: String, pinned: Boolean) {
+        updateEpisodes(commit = true) { current ->
+            PodcastUpNextPlanner.setPinned(
+                current, id, pinned,
+            )
+        }
+    }
+
+    fun moveEpisodeInUpNext(id: String, toIndex: Int) {
+        updateEpisodes(commit = true) { current ->
+            PodcastUpNextPlanner.move(current, id, toIndex)
+        }
+    }
+
+    fun moveEpisodeInUpNextBy(id: String, delta: Int) {
+        updateEpisodes(commit = true) { current ->
+            PodcastUpNextPlanner.moveBy(current, id, delta)
+        }
+    }
+
     fun setEpisodePlayed(id: String, played: Boolean) {
         val wasPlayed = _episodes.value
             .firstOrNull { it.id == id }?.played == true
