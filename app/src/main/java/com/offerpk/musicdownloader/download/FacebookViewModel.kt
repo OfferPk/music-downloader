@@ -36,6 +36,7 @@ class FacebookViewModel(
         wifiOnly: Boolean = false,
         aiOrigin: AiJobOrigin? = null,
         manualAsk: Boolean = false,
+        heldLabel: String? = null,
     ) = engine.download(
         url, category, options = options,
         explicitGateOverride = explicitGateOverride,
@@ -43,6 +44,7 @@ class FacebookViewModel(
         wifiOnly = wifiOnly,
         aiOrigin = aiOrigin,
         manualAsk = manualAsk,
+        heldLabel = heldLabel,
     )
     /** Exact waiting job only (v4.44). */
     fun downloadNowAnyway(job: WaitingJobs.Job) =

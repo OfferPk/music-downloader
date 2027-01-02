@@ -324,8 +324,9 @@ class AsalGapsV416Test {
         // one-stop switch row. v4.47 Enh2: interest
         // row, category pill and collapsible header
         // are also one TalkBack stop each (3 + 3).
+        // v4.57: episode duration/progress row is one more (7).
         assertEquals(
-            6,
+            7,
             src.split("semantics(mergeDescendants = true)")
                 .size - 1,
         )

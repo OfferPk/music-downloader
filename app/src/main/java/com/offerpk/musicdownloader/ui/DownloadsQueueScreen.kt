@@ -54,6 +54,7 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import androidx.compose.material3.AlertDialog
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadQueueUx
+import com.offerpk.musicdownloader.download.HeldJobLabel
 import com.offerpk.musicdownloader.download.HeldStoreNotices
 import com.offerpk.musicdownloader.download.PendingPublish
 import com.offerpk.musicdownloader.download.NetworkBadge
@@ -1003,8 +1004,25 @@ fun DownloadsQueueScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        // Merged TalkBack label (v4.45): gate
-                        // title + section, never the full URL.
+                        // Card title (v4.57): the known
+                        // Search title big, URL small
+                        // under it; no known title falls
+                        // back to the URL as the title —
+                        // a name is never guessed. The
+                        // gate truth stays as the small
+                        // overline + body below.
+                        val waitingLabel = HeldJobLabel
+                            .clean(waiting.heldLabel)
+                        val waitingCardTitle = HeldJobLabel
+                            .displayTitle(
+                                waiting.heldLabel,
+                                waiting.url,
+                            )
+                        // Merged TalkBack label (v4.45):
+                        // title + gate + section. A known
+                        // song title is spoken; the URL
+                        // fallback is not spelled out —
+                        // Copy link names it instead.
                         val waitingTitle = stringResource(
                             when (waiting.gate) {
                                 WaitingJobs.Gate.WIFI ->
@@ -1017,10 +1035,22 @@ fun DownloadsQueueScreen(
                         )
                         val waitingTalkBack = QueueCardIdentity
                             .talkBackLabel(
-                                title = waitingTitle,
-                                statusLabel = ownerLabels[
-                                    waiting.owner
-                                ].orEmpty(),
+                                title = waitingLabel?.let {
+                                    LibrarySearchText
+                                        .bidiIsolate(it)
+                                } ?: waitingTitle,
+                                statusLabel = listOfNotNull(
+                                    // Gate truth rides here
+                                    // only when the song
+                                    // title took the title
+                                    // slot; otherwise it IS
+                                    // the title, spoken once.
+                                    waitingTitle.takeIf {
+                                        waitingLabel != null
+                                    },
+                                    ownerLabels[waiting.owner],
+                                ).filter { it.isNotBlank() }
+                                    .joinToString(". "),
                                 sectionLabel = categoryLabels[
                                     waiting.category
                                 ].orEmpty(),
@@ -1038,18 +1068,32 @@ fun DownloadsQueueScreen(
                             Text(
                                 waitingTitle,
                                 style = MaterialTheme.typography
+                                    .labelMedium,
+                                color = MaterialTheme.colorScheme
+                                    .primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                waitingCardTitle,
+                                style = MaterialTheme.typography
                                     .titleMedium,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                waiting.url,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme
-                                    .onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (waitingLabel != null) {
+                                Text(
+                                    waiting.url,
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow =
+                                        TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         QueueCardLabelText(
                             owner = waiting.owner,
@@ -1177,10 +1221,25 @@ fun DownloadsQueueScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        // Merged TalkBack label (v4.45): saved
-                        // title + held number + section, never
-                        // the full URL. The number also names
-                        // this card's buttons uniquely.
+                        // Card title (v4.57): known title
+                        // big, URL small and selectable
+                        // under it; an old saved line
+                        // with no label falls back to
+                        // the URL as its title. Saved
+                        // truth + held number stay as
+                        // the small overline lines.
+                        val heldLabel = HeldJobLabel
+                            .clean(held.heldLabel)
+                        val heldCardTitle = HeldJobLabel
+                            .displayTitle(
+                                held.heldLabel, held.url,
+                            )
+                        // Merged TalkBack label (v4.45):
+                        // known title (or saved title)
+                        // + held number + section, never
+                        // the full URL spelled out. The
+                        // number also names this card's
+                        // buttons uniquely.
                         val heldTitle = stringResource(
                             R.string.downloads_held_saved_title,
                         )
@@ -1191,8 +1250,16 @@ fun DownloadsQueueScreen(
                         )
                         val heldTalkBack = QueueCardIdentity
                             .talkBackLabel(
-                                title = heldTitle,
-                                statusLabel = heldNumberText,
+                                title = heldLabel?.let {
+                                    LibrarySearchText
+                                        .bidiIsolate(it)
+                                } ?: heldTitle,
+                                statusLabel = listOfNotNull(
+                                    heldTitle.takeIf {
+                                        heldLabel != null
+                                    },
+                                    heldNumberText,
+                                ).joinToString(". "),
                                 sectionLabel = categoryLabels[
                                     held.category
                                 ].orEmpty(),
@@ -1209,6 +1276,15 @@ fun DownloadsQueueScreen(
                         ) {
                             Text(
                                 heldTitle,
+                                style = MaterialTheme.typography
+                                    .labelMedium,
+                                color = MaterialTheme.colorScheme
+                                    .primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                heldCardTitle,
                                 style = MaterialTheme.typography
                                     .titleMedium,
                                 maxLines = 2,
@@ -1228,16 +1304,23 @@ fun DownloadsQueueScreen(
                         // Selectable URL (v4.38): long-press
                         // selects; Copy below gives the
                         // whole link even when it ellipsises.
-                        SelectionContainer {
-                            Text(
-                                held.url,
-                                style = MaterialTheme
-                                    .typography.bodySmall,
-                                color = MaterialTheme.colorScheme
-                                    .onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        // With no known label the URL is
+                        // already the card title above, so
+                        // it is not repeated small.
+                        if (heldLabel != null) {
+                            SelectionContainer {
+                                Text(
+                                    held.url,
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow =
+                                        TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         QueueCardLabelText(
                             owner = held.owner,

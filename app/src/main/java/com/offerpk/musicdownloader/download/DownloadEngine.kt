@@ -82,6 +82,13 @@ sealed interface DownloadState {
         val manualAsk: Boolean = false,
         /** v4.45: auto retries spent; cap stays 3. */
         val retryCount: Int = 0,
+        /**
+         * v4.57: known title at submit time (a
+         * Search result's title), display state
+         * only — never identity, never guessed.
+         * Null = card falls back to the URL.
+         */
+        val heldLabel: String? = null,
     ) : DownloadState
 
     /**
@@ -103,6 +110,13 @@ sealed interface DownloadState {
         val manualAsk: Boolean = false,
         /** v4.45: auto retries spent; cap stays 3. */
         val retryCount: Int = 0,
+        /**
+         * v4.57: known title at submit time (a
+         * Search result's title), display state
+         * only — never identity, never guessed.
+         * Null = card falls back to the URL.
+         */
+        val heldLabel: String? = null,
     ) : DownloadState
 
     /**
@@ -127,6 +141,13 @@ sealed interface DownloadState {
         val manualAsk: Boolean = false,
         /** v4.45: auto retries spent; cap stays 3. */
         val retryCount: Int = 0,
+        /**
+         * v4.57: known title at submit time (a
+         * Search result's title), display state
+         * only — never identity, never guessed.
+         * Null = card falls back to the URL.
+         */
+        val heldLabel: String? = null,
     ) : DownloadState
 
     data class Duplicate(
@@ -150,6 +171,8 @@ sealed interface DownloadState {
         /** v4.43: AI origin + manual ask ride along. */
         val aiOrigin: AiJobOrigin? = null,
         val manualAsk: Boolean = false,
+        /** v4.57: known Search title rides along. */
+        val heldLabel: String? = null,
     ) : DownloadState
     /**
      * Short plain-language [message] for the user; the raw yt-dlp log
@@ -432,6 +455,7 @@ class DownloadEngine(
         aiOrigin: AiJobOrigin? = null,
         manualAsk: Boolean = false,
         retryCount: Int = 0,
+        heldLabel: String? = null,
     ): DownloadState = when (block) {
         DownloadGatePolicy.Block.SCHEDULE ->
             DownloadState.QueuedForSchedule(
@@ -439,16 +463,19 @@ class DownloadEngine(
                 scheduleStatus(ScheduleKind.SONG).reason
                     ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                 options, wifiOnly, aiOrigin, manualAsk, retryCount,
+                heldLabel = HeldJobLabel.clean(heldLabel),
             )
         DownloadGatePolicy.Block.WIFI ->
             DownloadState.QueuedForWifi(
                 url, category, options, wifiOnly,
                 aiOrigin, manualAsk, retryCount,
+                heldLabel = HeldJobLabel.clean(heldLabel),
             )
         DownloadGatePolicy.Block.BUDGET ->
             DownloadState.QueuedForBudget(
                 url, category, options, wifiOnly,
                 aiOrigin, manualAsk, retryCount,
+                heldLabel = HeldJobLabel.clean(heldLabel),
             )
     }
 
@@ -582,6 +609,7 @@ class DownloadEngine(
                 task.url, task.category, task.options,
                 task.wifiOnly, task.aiOrigin,
                 task.manualAsk, task.retryCount,
+                heldLabel = task.heldLabel,
             )
             if (!_state.compareAndSet(state, parked)) {
                 saveHeldLink(
@@ -592,6 +620,7 @@ class DownloadEngine(
                     aiOrigin = task.aiOrigin,
                     manualAsk = task.manualAsk,
                             retryCount = task.retryCount,
+                    heldLabel = task.heldLabel,
                 )
             }
         }
@@ -1717,6 +1746,8 @@ class DownloadEngine(
         manualAsk: Boolean = false,
         // v4.45: spent auto retries ride held too.
         retryCount: Int = 0,
+        // v4.57: known title rides held too.
+        heldLabel: String? = null,
     ): DownloadQueueUx.HeldSaveResult = saveHeldLinks(
         listOf(
             DownloadQueueUx.PendingJob(
@@ -1727,6 +1758,7 @@ class DownloadEngine(
                 aiOrigin = aiOrigin,
                 manualAsk = manualAsk,
                 retryCount = retryCount,
+                heldLabel = HeldJobLabel.clean(heldLabel),
             ),
         ),
     )
@@ -1886,6 +1918,7 @@ class DownloadEngine(
                 block, task.url, task.category,
                 task.options, task.wifiOnly,
                 task.aiOrigin, task.manualAsk, task.retryCount,
+                heldLabel = task.heldLabel,
             ),
             busy = { DownloadQueue.isBusy(owner) },
             url = task.url,
@@ -1901,6 +1934,7 @@ class DownloadEngine(
                 aiOrigin = task.aiOrigin,
                 manualAsk = task.manualAsk,
                         retryCount = task.retryCount,
+                heldLabel = task.heldLabel,
             )
             if (result.refused > 0) {
                 // Held store full (v4.37): this job has
@@ -2019,6 +2053,7 @@ class DownloadEngine(
                 wifiOnly = job.wifiOnly,
                 aiOrigin = job.aiOrigin,
                 manualAsk = true,
+                heldLabel = job.heldLabel,
             )
         } else {
             download(
@@ -2036,6 +2071,7 @@ class DownloadEngine(
                 // manual ask protecting the job.
                 aiOrigin = job.aiOrigin,
                 manualAsk = true,
+                heldLabel = job.heldLabel,
             )
         }
         val accepted = DownloadQueueUx.heldDrainAction(
@@ -2272,7 +2308,14 @@ class DownloadEngine(
         // v4.45: restored backoff fire time; future =
         // queue retry-waiting, gates re-check at start.
         retryAtMs: Long = 0L,
+        // v4.57: known title at submit time (Search
+        // result title), display state only. It
+        // rides waiting/held/queue/mirror so the
+        // card names the song; never identity,
+        // never guessed from the link.
+        heldLabel: String? = null,
     ): ShareDownloadOutcome {
+        val cleanHeldLabel = HeldJobLabel.clean(heldLabel)
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
                 ?: System.currentTimeMillis()
@@ -2373,6 +2416,14 @@ class DownloadEngine(
                     retryCount,
                 )
             }
+            // v4.57: a Search re-submit names the
+            // live copy; first known title wins.
+            if (cleanHeldLabel != null) {
+                DownloadQueue.markHeldLabel(
+                    OWNER, url, category, encodedOptions,
+                    cleanHeldLabel,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): outside the window / in
@@ -2394,6 +2445,7 @@ class DownloadEngine(
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                         encodedOptions, wifiOnly,
                         aiOrigin, manualAsk, retryCount,
+                        heldLabel = cleanHeldLabel,
                     ),
                     busy = { DownloadQueue.isBusy(OWNER) },
                     url = url,
@@ -2405,7 +2457,7 @@ class DownloadEngine(
                 if (!held) {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
+                    heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount, heldLabel = cleanHeldLabel).outcome
                 }
                 watchForUnmeteredNetwork()
                 runCatching {
@@ -2437,6 +2489,7 @@ class DownloadEngine(
                 DownloadState.QueuedForWifi(
                     url, category, encodedOptions, wifiOnly,
                     aiOrigin, manualAsk, retryCount,
+                    heldLabel = cleanHeldLabel,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -2446,7 +2499,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount, heldLabel = cleanHeldLabel).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -2471,6 +2524,7 @@ class DownloadEngine(
                 DownloadState.QueuedForBudget(
                     url, category, encodedOptions, wifiOnly,
                     aiOrigin, manualAsk, retryCount,
+                    heldLabel = cleanHeldLabel,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -2480,7 +2534,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount, heldLabel = cleanHeldLabel).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -2516,6 +2570,7 @@ class DownloadEngine(
                             manual, wifiOnly,
                             aiOrigin, manualAsk, retryCount,
                             retryAtMs,
+                            heldLabel = cleanHeldLabel,
                         )
                     repository.audioFileExists(existing) -> {
                         // v4.44: check + publish under the
@@ -2544,6 +2599,8 @@ class DownloadEngine(
                                                     grantAtMs,
                                                 aiOrigin = aiOrigin,
                                                 manualAsk = manualAsk,
+                                                heldLabel =
+                                                    cleanHeldLabel,
                                             )
                                     }
                                 }
@@ -2561,6 +2618,7 @@ class DownloadEngine(
                                 aiOrigin = aiOrigin,
                                 manualAsk = manualAsk,
                                 retryCount = retryCount,
+                                heldLabel = cleanHeldLabel,
                             )
                         }
                     }
@@ -2578,6 +2636,7 @@ class DownloadEngine(
                             manual, wifiOnly,
                             aiOrigin, manualAsk, retryCount,
                             retryAtMs,
+                            heldLabel = cleanHeldLabel,
                         )
                     }
                 }
@@ -2588,6 +2647,7 @@ class DownloadEngine(
             url, category, snapshot, explicitGateOverride,
             grantAtMs, manual, wifiOnly,
             aiOrigin, manualAsk, retryCount, retryAtMs,
+            heldLabel = cleanHeldLabel,
         )
     }
 
@@ -2623,6 +2683,7 @@ class DownloadEngine(
                 wifiOnly = job.wifiOnly,
                 aiOrigin = job.aiOrigin,
                 manualAsk = true,
+                heldLabel = job.heldLabel,
             )
         } else {
             download(
@@ -2638,6 +2699,7 @@ class DownloadEngine(
                 wifiOnly = job.wifiOnly,
                 aiOrigin = job.aiOrigin,
                 manualAsk = true,
+                heldLabel = job.heldLabel,
             )
         }
         // Overflow links behind this job (v3.44): if every
@@ -2765,6 +2827,7 @@ class DownloadEngine(
         val waitingOrigin: AiJobOrigin?
         val waitingManualAsk: Boolean
         val waitingRetryCount: Int
+        val waitingHeldLabel: String?
         when (val s = captured) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
@@ -2774,6 +2837,7 @@ class DownloadEngine(
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
                 waitingRetryCount = s.retryCount
+                waitingHeldLabel = s.heldLabel
             }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
@@ -2783,6 +2847,7 @@ class DownloadEngine(
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
                 waitingRetryCount = s.retryCount
+                waitingHeldLabel = s.heldLabel
             }
             is DownloadState.QueuedForSchedule -> {
                 waitingUrl = s.url
@@ -2792,6 +2857,7 @@ class DownloadEngine(
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
                 waitingRetryCount = s.retryCount
+                waitingHeldLabel = s.heldLabel
             }
             else -> {
                 // No job in the waiting slot, but overflow links
@@ -2816,6 +2882,7 @@ class DownloadEngine(
                         ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                     waitingOptions, waitingWifiOnly,
                     waitingOrigin, waitingManualAsk, waitingRetryCount,
+                    heldLabel = waitingHeldLabel,
                 ),
             )
             runCatching { DownloadScheduleWork.sync(context) }
@@ -2838,6 +2905,7 @@ class DownloadEngine(
                         waitingUrl, waitingCategory,
                         waitingOptions, waitingWifiOnly,
                         waitingOrigin, waitingManualAsk, waitingRetryCount,
+                        heldLabel = waitingHeldLabel,
                     ),
                 )
             }
@@ -2866,6 +2934,7 @@ class DownloadEngine(
                     aiOrigin = waitingOrigin,
                     manualAsk = waitingManualAsk,
                     retryCount = waitingRetryCount,
+                    heldLabel = waitingHeldLabel,
                 )
             } else download(
                 waitingUrl,
@@ -2876,6 +2945,7 @@ class DownloadEngine(
                 aiOrigin = waitingOrigin,
                 manualAsk = waitingManualAsk,
                 retryCount = waitingRetryCount,
+                heldLabel = waitingHeldLabel,
                 // Already checked above: not PAUSE. Skipping the
                 // gate here also avoids a warning toast for a
                 // download the user did not just tap.
@@ -2976,6 +3046,7 @@ class DownloadEngine(
                         aiOrigin = held.aiOrigin,
                         manualAsk = held.manualAsk,
                         retryCount = held.retryCount,
+                        heldLabel = held.heldLabel,
                     )
                 } else {
                     download(
@@ -2991,6 +3062,7 @@ class DownloadEngine(
                         aiOrigin = held.aiOrigin,
                         manualAsk = held.manualAsk,
                         retryCount = held.retryCount,
+                        heldLabel = held.heldLabel,
                     )
                 }
             } catch (e: Exception) {
@@ -3056,6 +3128,8 @@ class DownloadEngine(
         // the tap itself is a manual ask.
         aiOrigin: AiJobOrigin? = null,
         manualAsk: Boolean = true,
+        // v4.57: known title rides retry/duplicate.
+        heldLabel: String? = null,
     ) {
         // v4.02/v4.44: never Idle over a live or
         // gate-waiting job — the queue reads Idle as
@@ -3081,6 +3155,7 @@ class DownloadEngine(
             wifiOnly = wifiOnly,
             aiOrigin = aiOrigin,
             manualAsk = manualAsk,
+            heldLabel = heldLabel,
         )
     }
 
@@ -3098,7 +3173,10 @@ class DownloadEngine(
         // v4.45: restored backoff fire time; future =
         // queue retry-waiting, gates re-check at start.
         retryAtMs: Long = 0L,
+        // v4.57: known title, display state only.
+        heldLabel: String? = null,
     ): ShareDownloadOutcome {
+        val cleanHeldLabel = HeldJobLabel.clean(heldLabel)
         // v4.44: the whole submit runs under the slot
         // lock. A different gate-waiting job spills to
         // the held store exact (gate stamp / category /
@@ -3127,6 +3205,10 @@ class DownloadEngine(
             val effAiOrigin = aiOrigin ?: samePair?.aiOrigin
             val effManualAsk = manualAsk ||
                 (samePair?.manualAsk == true)
+            // v4.57: first known title wins — this
+            // submit's, else the waiting copy's.
+            val effHeldLabel = cleanHeldLabel
+                ?: samePair?.heldLabel
             // v4.02: exact duplicate must not overwrite
             // the live job's progress with a placeholder.
             if (DownloadQueue.isQueued(
@@ -3157,6 +3239,12 @@ class DownloadEngine(
                     DownloadQueue.markManualAsk(
                         OWNER, url, category,
                         snapshot.encode(),
+                    )
+                }
+                if (effHeldLabel != null) {
+                    DownloadQueue.markHeldLabel(
+                        OWNER, url, category,
+                        snapshot.encode(), effHeldLabel,
                     )
                 }
                 return@withSlotLock false
@@ -3238,6 +3326,7 @@ class DownloadEngine(
                         samePair?.retryCount ?: 0,
                     ),
                     retryAtMs = retryAtMs,
+                    heldLabel = effHeldLabel,
                 ),
             )
         } ?: return ShareDownloadOutcome.HELD_REFUSED_FULL
@@ -3534,7 +3623,10 @@ class DownloadEngine(
         // v4.45: restored backoff fire time; future =
         // queue retry-waiting, gates re-check at start.
         retryAtMs: Long = 0L,
+        // v4.57: known title, display state only.
+        heldLabel: String? = null,
     ): ShareDownloadOutcome {
+        val cleanHeldLabel = HeldJobLabel.clean(heldLabel)
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
                 ?: System.currentTimeMillis()
@@ -3618,6 +3710,14 @@ class DownloadEngine(
                     retryCount,
                 )
             }
+            // v4.57: a Search re-submit names the
+            // live copy; first known title wins.
+            if (cleanHeldLabel != null) {
+                DownloadQueue.markHeldLabel(
+                    OWNER, url, category, encodedOptions,
+                    cleanHeldLabel,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Schedule gate (v3.94): shared links obey the same
@@ -3635,6 +3735,7 @@ class DownloadEngine(
                         ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                     encodedOptions, wifiOnly,
                     aiOrigin, manualAsk, retryCount,
+                    heldLabel = cleanHeldLabel,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -3644,7 +3745,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount, heldLabel = cleanHeldLabel).outcome
             }
             watchForUnmeteredNetwork()
             runCatching { DownloadScheduleWork.sync(context) }
@@ -3670,6 +3771,7 @@ class DownloadEngine(
                 DownloadState.QueuedForWifi(
                     url, category, encodedOptions, wifiOnly,
                     aiOrigin, manualAsk, retryCount,
+                    heldLabel = cleanHeldLabel,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -3679,7 +3781,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount, heldLabel = cleanHeldLabel).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -3698,6 +3800,7 @@ class DownloadEngine(
                 DownloadState.QueuedForBudget(
                     url, category, encodedOptions, wifiOnly,
                     aiOrigin, manualAsk, retryCount,
+                    heldLabel = cleanHeldLabel,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -3707,7 +3810,7 @@ class DownloadEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
+                heldOutcome = saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount, heldLabel = cleanHeldLabel).outcome
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -3735,6 +3838,10 @@ class DownloadEngine(
             val effAiOrigin = aiOrigin ?: samePair?.aiOrigin
             val effManualAsk = manualAsk ||
                 (samePair?.manualAsk == true)
+            // v4.57: first known title wins — this
+            // submit's, else the waiting copy's.
+            val effHeldLabel = cleanHeldLabel
+                ?: samePair?.heldLabel
             if (DownloadQueue.isQueued(
                     OWNER, url, category, encodedOptions,
                 )
@@ -3759,6 +3866,12 @@ class DownloadEngine(
                 if (effManualAsk) {
                     DownloadQueue.markManualAsk(
                         OWNER, url, category, encodedOptions,
+                    )
+                }
+                if (effHeldLabel != null) {
+                    DownloadQueue.markHeldLabel(
+                        OWNER, url, category, encodedOptions,
+                        effHeldLabel,
                     )
                 }
                 return@withSlotLock false to false
@@ -3823,6 +3936,7 @@ class DownloadEngine(
                         samePair?.retryCount ?: 0,
                     ),
                     retryAtMs = retryAtMs,
+                    heldLabel = effHeldLabel,
                 ),
             )
             added to placeholderPublished
@@ -4141,6 +4255,7 @@ context.getString(R.string.err_link_unreadable),
                         wifiOnly = task.wifiOnly,
                         manualAsk = task.manualAsk,
                         retryCount = task.retryCount,
+                        heldLabel = task.heldLabel,
                     )
                 } else {
                     downloadSingle(url, gen, category, snapshot)
@@ -4233,6 +4348,10 @@ context.getString(R.string.err_link_unreadable),
         // v4.45: auto-retry count carries into held
         // playlist entries so the cap stays total.
         retryCount: Int = 0,
+        // v4.57: known title of the playlist job
+        // itself; each held entry below carries
+        // its OWN known entry title instead.
+        heldLabel: String? = null,
     ) {
         val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
         // v4.34: the FIRST playlist fetch happens only
@@ -4250,6 +4369,7 @@ context.getString(R.string.err_link_unreadable),
                 _state.value = waitingStateFor(
                     block, playlistUrl, category,
                     snapshot.encode(), wifiOnly,
+                    heldLabel = heldLabel,
                 )
                 watchForUnmeteredNetwork()
                 runCatching {
@@ -4351,6 +4471,9 @@ context.getString(R.string.err_link_unreadable),
                         options = snapshot.encode(),
                         wifiOnly = wifiOnly,
                         manualAsk = manualAsk,
+                        heldLabel = HeldJobLabel.clean(
+                            entry.title,
+                        ),
                     ),
                 ),
             )
@@ -4378,6 +4501,7 @@ context.getString(R.string.err_link_unreadable),
                         category,
                         snapshot.encode(), wifiOnly,
                         null, manualAsk,
+                        heldLabel = entry.title,
                     )
                     // Batch save (v4.37): one decode/
                     // encode/write for the remainder,
@@ -4404,6 +4528,8 @@ context.getString(R.string.err_link_unreadable),
                                 wifiOnly = wifiOnly,
                                 manualAsk = manualAsk,
                                 retryCount = retryCount,
+                                heldLabel = HeldJobLabel
+                                    .clean(rest.title),
                             )
                         },
                     ).refused
@@ -5957,6 +6083,8 @@ context.getString(R.string.err_file_missing_song),
         url: String,
         category: ContentCategory? = null,
         options: String? = null,
+        // v4.57: preview's known Search title.
+        heldLabel: String? = null,
     ) {
         // v4.43 (Core 3): intended category/options are
         // explicit (the preview's own routing), and a
@@ -5990,6 +6118,7 @@ context.getString(R.string.err_file_missing_song),
                 PreviewRetryPolicy.Decision.HELD_SAVE -> {
                     saveHeldLink(
                         OWNER, url, category, encodedOptions,
+                        heldLabel = heldLabel,
                     )
                     return
                 }
@@ -6012,6 +6141,7 @@ context.getString(R.string.err_file_missing_song),
             if (WaitingSlot.isWaiting(_state.value)) {
                 saveHeldLink(
                     OWNER, url, category, encodedOptions,
+                    heldLabel = heldLabel,
                 )
             }
             return
@@ -6049,12 +6179,14 @@ context.getString(R.string.err_file_missing_song),
                             saveHeldLink(
                                 OWNER, url, category,
                                 encodedOptions,
+                                heldLabel = heldLabel,
                             )
                         }
                     } else {
                         download(
                             url, category = category,
                             options = encodedOptions,
+                            heldLabel = heldLabel,
                         )
                     }
                 }

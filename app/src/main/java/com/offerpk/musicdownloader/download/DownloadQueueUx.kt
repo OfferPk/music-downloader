@@ -532,6 +532,21 @@ object DownloadQueueUx {
          */
         val retryAtMs: Long = 0L,
         val retryCount: Int = 0,
+        /**
+         * v4.57: known title at submit time (a
+         * Search result's title), display state
+         * only. Null on every line saved before
+         * v4.57 and on any job whose title was
+         * never known — the card then falls back
+         * to the URL, never a guessed name. The
+         * label is NOT identity: pair keys, merge
+         * compatibility, remove and card keys all
+         * ignore it, so the same pair with two
+         * labels is still one job. Cleaned and
+         * capped by [HeldJobLabel] at every
+         * encode/decode boundary.
+         */
+        val heldLabel: String? = null,
     )
 
     /** Explicit grants live 48 hours, then gates apply. */
@@ -643,6 +658,12 @@ object DownloadQueueUx {
                 b.retryCount > a.retryCount -> b.retryAtMs
                 else -> maxOf(a.retryAtMs, b.retryAtMs)
             },
+            // v4.57: a known title on either copy
+            // survives the merge (first known wins);
+            // a plain mirror copy never erases it,
+            // and it never splits one pair into two.
+            heldLabel = HeldJobLabel.clean(a.heldLabel)
+                ?: HeldJobLabel.clean(b.heldLabel),
         )
     }
 
@@ -787,7 +808,35 @@ object DownloadQueueUx {
                 it.isNotBlank() && '|' !in it &&
                     '\n' !in it && '\r' !in it
             }
+        val labelField =
+            HeldJobLabel.encodeField(job.heldLabel)
         return when {
+            labelField != null ->
+                // v4.57 v8 pending/held line: every
+                // v7 field plus the known title as
+                // one URL-safe Base64 field before
+                // the url (url stays last, pipes in
+                // it survive; pipes/newlines in the
+                // title ride inside the encoding).
+                // A job with no known label keeps
+                // its exact older line below,
+                // byte-identical, and every older
+                // line still decodes with no label.
+                "v8|${job.owner}|" +
+                    "${job.category?.name.orEmpty()}|" +
+                    "${options.orEmpty()}|" +
+                    "${if (job.gateOverride) 1 else 0}|" +
+                    "${job.gateOverrideAtMs}|" +
+                    "${job.heldGate?.name.orEmpty()}|" +
+                    "${job.heldAtMs.coerceAtLeast(0L)}|" +
+                    "${if (job.wifiOnly) 1 else 0}|" +
+                    "${job.aiOrigin?.videoId.orEmpty()}|" +
+                    "${job.aiOrigin?.category?.name.orEmpty()}|" +
+                    "${if (job.manualAsk) 1 else 0}|" +
+                    "${job.retryAtMs.coerceAtLeast(0L)}|" +
+                    "${job.retryCount.coerceAtLeast(0)}|" +
+                    "$labelField|" +
+                    job.url
             job.retryAtMs > 0L || job.retryCount > 0 ->
                 // v4.45 v7 pending line: v6 fields plus
                 // auto-retry backoff (fire time + spent
@@ -1069,6 +1118,57 @@ object DownloadQueueUx {
         line: String,
     ): PendingJob? {
 
+        if (line.startsWith("v8|")) {
+            // v4.57 pending/held v8: v7 fields plus
+            // the known-title field; url last.
+            // Same fail-closed category rule as
+            // v7. A malformed/oversized label
+            // field loses only the label (display
+            // metadata) — the job is kept, exactly
+            // like a bad held-gate token in v4.
+            val p = line.split("|", limit = 16)
+            if (p.size < 16 || p[1].isBlank() ||
+                p[15].isBlank() ||
+                (p[2].isNotBlank() &&
+                    ContentCategory.entries.none {
+                        it.name == p[2]
+                    })
+            ) {
+                return null
+            }
+            val grant = p[4] == "1"
+            return PendingJob(
+                owner = p[1],
+                url = p[15],
+                category = ContentCategory.entries
+                    .firstOrNull { it.name == p[2] },
+                options = p[3].takeIf { it.isNotBlank() },
+                gateOverride = grant,
+                gateOverrideAtMs = if (grant) {
+                    p[5].toLongOrNull()
+                        ?.takeIf { it > 0L } ?: 0L
+                } else {
+                    0L
+                },
+                heldGate = HeldGate.parse(p[6]),
+                heldAtMs = p[7].toLongOrNull()
+                    ?.takeIf { it > 0L } ?: 0L,
+                wifiOnly = p[8] == "1",
+                aiOrigin = AiJobOrigin.of(
+                    p[9],
+                    ContentCategory.entries
+                        .firstOrNull { it.name == p[10] },
+                ),
+                manualAsk = p[11] == "1",
+                retryAtMs = p[12].toLongOrNull()
+                    ?.takeIf { it > 0L } ?: 0L,
+                retryCount = p[13].toIntOrNull()
+                    ?.coerceIn(0, MAX_RETRY_COUNT_SANITY)
+                    ?: 0,
+                heldLabel =
+                    HeldJobLabel.decodeField(p[14]),
+            )
+        }
         if (line.startsWith("v7|")) {
             // v4.45 pending v7: v6 fields plus retry
             // fire time + spent count; url last. Same

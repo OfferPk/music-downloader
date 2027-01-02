@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -12,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.download.HeldJobLabel
 import com.offerpk.musicdownloader.download.ScheduleWaitReason
 import com.offerpk.musicdownloader.download.WaitingJobs
 import com.offerpk.musicdownloader.download.WaitingSlot
@@ -91,7 +94,21 @@ fun GateWaitingDialog(
         // Dismiss = Later: hide only, job stays waiting.
         onDismissRequest = { hiddenKey = key },
         title = { Text(stringResource(titleRes)) },
-        text = { Text(stringResource(bodyRes)) },
+        text = {
+            Column {
+                // v4.57: the known Search title names
+                // WHICH song is waiting; no label =
+                // gate body alone, never a guess.
+                HeldJobLabel.clean(job.heldLabel)?.let {
+                    Text(
+                        LibrarySearchText.bidiIsolate(it),
+                        style = MaterialTheme.typography
+                            .titleMedium,
+                    )
+                }
+                Text(stringResource(bodyRes))
+            }
+        },
         confirmButton = {
             TextButton(
                 onClick = { onDownloadNowAnyway(job) },

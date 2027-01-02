@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -45,6 +46,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -75,6 +77,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.stateDescription
@@ -336,18 +339,6 @@ fun PodcastScreen(
     var videoUrl by rememberSaveable { mutableStateOf("") }
     var videoStartSec by rememberSaveable { mutableStateOf(0L) }
     var videoBadLink by remember { mutableStateOf(false) }
-    fun openVideo(link: String, title: String, startSec: Long) {
-        val id = PodcastVideoPolicy.videoIdFromLink(link)
-        if (id == null) {
-            videoBadLink = true
-        } else {
-            videoBadLink = false
-            videoId = id
-            videoTitle = title
-            videoUrl = link
-            videoStartSec = startSec
-        }
-    }
     LaunchedEffect(videoId) {
         if (videoId != null) {
             runCatching { podcastListState.animateScrollToItem(1) }
@@ -399,6 +390,15 @@ fun PodcastScreen(
     }
     LaunchedEffect(playingTrack?.videoId, positionMs, isPlaying) {
         val track = playingTrack ?: return@LaunchedEffect
+        // Single writer (v4.57): Dekho open for this same
+        // podcast owns the resume point; the Suno save
+        // stays quiet so the two never overwrite-fight.
+        if (!PodcastVideoPolicy.audioMayWrite(
+                videoId != null && videoId == track.videoId,
+            )
+        ) {
+            return@LaunchedEffect
+        }
         // Per-episode resume point + played state (throttled in
         // the ViewModel), separate from the single saved podcast.
         viewModel.updateEpisodePosition(
@@ -434,10 +434,16 @@ fun PodcastScreen(
     val latestPositionMs by rememberUpdatedState(positionMs)
     val latestDurationMs by rememberUpdatedState(durationMs)
     val latestSpeed by rememberUpdatedState(speed)
+    val latestVideoId by rememberUpdatedState(videoId)
     DisposableEffect(Unit) {
         onDispose {
             val track = latestTrack
-            if (track != null && latestPositionMs >= SAVE_MIN_POSITION_MS &&
+            if (track != null &&
+                PodcastVideoPolicy.audioMayWrite(
+                    latestVideoId != null &&
+                        latestVideoId == track.videoId,
+                ) &&
+                latestPositionMs >= SAVE_MIN_POSITION_MS &&
                 !(latestDurationMs > 0 &&
                     latestPositionMs >=
                     latestDurationMs - SavedPodcast.RESUME_END_MARGIN_MS)
@@ -452,6 +458,121 @@ fun PodcastScreen(
                         speed = latestSpeed,
                     ),
                 )
+            }
+        }
+    }
+
+    /**
+     * Open Dekho (v4.57): start resolves from an explicit
+     * t=, the live Suno place, the episode resume, or
+     * the saved-podcast resume for this same video, so
+     * a pasted link also continues where aap left it.
+     * Opening Dekho pauses whatever is sounding — one
+     * player, one writer of the resume point; Suno
+     * itself (voice, Urdu, speed) is untouched.
+     */
+    fun openVideo(
+        link: String,
+        title: String,
+        explicitStartSec: Long? = null,
+    ) {
+        val id = PodcastVideoPolicy.videoIdFromLink(link)
+        if (id == null) {
+            videoBadLink = true
+            return
+        }
+        videoBadLink = false
+        val episode = episodes.firstOrNull { it.id == id }
+        val saved = savedPodcast?.takeIf {
+            it.isResumable() &&
+                PodcastVideoPolicy.videoIdFromLink(it.url) == id
+        }
+        videoStartSec = PodcastVideoPolicy.resolveStartSeconds(
+            explicitSec = explicitStartSec,
+            liveAudioMs = if (playingTrack?.videoId == id) {
+                positionMs
+            } else {
+                null
+            },
+            episodeResumeMs = episode?.let {
+                PodcastEpisodePlanner.resumePositionMs(it)
+            },
+            savedResumeMs = saved?.positionMs,
+        )
+        videoId = id
+        videoTitle = title.ifBlank { episode?.title.orEmpty() }
+        videoUrl = link
+        if (isPlaying) playerViewModel.pause()
+    }
+
+    /**
+     * Dekho progress (v4.57) into the existing stores:
+     * the per-episode position store through the
+     * ViewModel (the planner marks Played near the
+     * end), plus the single saved-podcast slot so the
+     * Resume card offers Watch from there at the same
+     * place. Only the canonical watch URL is stored,
+     * never a pasted token-bearing link. If Suno for
+     * this same podcast is sounding again, Suno is the
+     * writer and Dekho stays quiet.
+     */
+    fun saveVideoProgress(
+        positionSec: Long,
+        durationSec: Long,
+        force: Boolean,
+    ) {
+        val id = videoId ?: return
+        if (!PodcastVideoPolicy.videoMayWrite(
+                isPlaying && playingTrack?.videoId == id,
+            )
+        ) {
+            return
+        }
+        val positionMs = positionSec.coerceAtLeast(0L) * 1000L
+        val durationMs = durationSec.coerceAtLeast(0L) * 1000L
+        viewModel.updateEpisodePosition(
+            id, positionMs, durationMs, force,
+        )
+        val episode = episodes.firstOrNull { it.id == id }
+        val effectiveDurationMs = if (durationMs > 0) {
+            durationMs
+        } else {
+            episode?.durationMs ?: 0L
+        }
+        val savedId = savedPodcast?.let {
+            PodcastVideoPolicy.videoIdFromLink(it.url)
+        }
+        when {
+            PodcastEpisodePlanner.isFinished(
+                positionMs, effectiveDurationMs,
+            ) -> {
+                if (savedId == id) {
+                    clearSavedPodcast(prefs)
+                    savedPodcast = null
+                }
+            }
+            positionMs >= SAVE_MIN_POSITION_MS -> {
+                val toSave = SavedPodcast(
+                    url = "https://www.youtube.com/watch?v=$id",
+                    title = videoTitle.ifBlank {
+                        episode?.title.orEmpty()
+                    }.ifBlank {
+                        if (savedId == id) {
+                            savedPodcast?.title.orEmpty()
+                        } else {
+                            ""
+                        }
+                    },
+                    positionMs = positionMs,
+                    durationMs = effectiveDurationMs,
+                    speed = PodcastVideoPolicy.sanitizeSpeed(
+                        prefs.getFloat(
+                            SavedPodcastStore.KEY_SPEED, 1f,
+                        ),
+                    ),
+                )
+                writeSavedPodcast(prefs, toSave)
+                savedPodcast = toSave
             }
         }
     }
@@ -486,6 +607,24 @@ fun PodcastScreen(
                     }
                 },
                 onClose = { videoId = null },
+                initialSpeed = prefs.getFloat(
+                    SavedPodcastStore.KEY_SPEED, 1f,
+                ),
+                onProgress = { positionSec, durationSec, force ->
+                    saveVideoProgress(
+                        positionSec, durationSec, force,
+                    )
+                },
+                onSpeedChanged = { selected ->
+                    // One podcast speed for Suno and Dekho.
+                    prefs.edit().putFloat(
+                        SavedPodcastStore.KEY_SPEED,
+                        PodcastVideoPolicy
+                            .sanitizeSpeed(selected),
+                    ).apply()
+                    savedPodcast =
+                        savedPodcast?.copy(speed = selected)
+                },
             )
         }
         if (videoBadLink) item(key = "videoBadLink") {
@@ -543,7 +682,8 @@ fun PodcastScreen(
                                 openVideo(
                                     url, "",
                                     PodcastVideoPolicy
-                                        .startSecondsFromLink(url),
+                                        .startSecondsFromLink(url)
+                                        .takeIf { it > 0L },
                                 )
                             },
                             enabled = url.isNotBlank(),
@@ -661,7 +801,9 @@ fun PodcastScreen(
                 onClick = {
                     openVideo(
                         url, "",
-                        PodcastVideoPolicy.startSecondsFromLink(url),
+                        PodcastVideoPolicy
+                            .startSecondsFromLink(url)
+                            .takeIf { it > 0L },
                     )
                 },
                 enabled = url.isNotBlank(),
@@ -855,9 +997,14 @@ fun PodcastScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        // Wrap-safe at 360dp (v4.57): Suno
+                        // resume, Dekho from the same place,
+                        // or start over.
+                        FlowRow(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            verticalArrangement =
+                                Arrangement.spacedBy(4.dp),
                         ) {
                             Button(
                                 onClick = {
@@ -866,16 +1013,30 @@ fun PodcastScreen(
                                     viewModel.play(saved.url, saved.positionMs)
                                 },
                                 enabled = ready && !resolving,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.heightIn(min = 48.dp),
                             ) {
                                 Text(stringResource(R.string.pc_resume))
+                            }
+                            Button(
+                                onClick = {
+                                    url = saved.url
+                                    openVideo(saved.url, saved.title)
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .v457_video_watch_from_there,
+                                    ),
+                                )
                             }
                             OutlinedButton(
                                 onClick = {
                                     clearSavedPodcast(prefs)
                                     savedPodcast = null
                                 },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.heightIn(min = 48.dp),
                             ) {
                                 Text(stringResource(R.string.pc_start_over))
                             }
@@ -929,7 +1090,8 @@ fun PodcastScreen(
                             val clamped = StreamRecoveryPolicy.clampSeek(
                                 target, durationMs,
                             )
-                            if (clamped >= SAVE_MIN_POSITION_MS &&
+                            if (videoId != track.videoId &&
+                                clamped >= SAVE_MIN_POSITION_MS &&
                                 !(durationMs > 0 &&
                                     clamped >=
                                     durationMs -
@@ -974,7 +1136,8 @@ fun PodcastScreen(
                         onStop = {
                             // Save the resume point before stopping, so
                             // reopening the tab offers to continue here.
-                            if (positionMs >= SAVE_MIN_POSITION_MS &&
+                            if (videoId != track.videoId &&
+                                positionMs >= SAVE_MIN_POSITION_MS &&
                                 !(durationMs > 0 &&
                                     positionMs >=
                                     durationMs - SavedPodcast.RESUME_END_MARGIN_MS)
@@ -1296,10 +1459,7 @@ fun PodcastScreen(
                         viewModel.playEpisode(episode)
                     },
                     onWatch = {
-                        openVideo(
-                            episode.url, episode.title,
-                            episode.positionMs / 1000,
-                        )
+                        openVideo(episode.url, episode.title)
                     },
                     onDownload = {
                         viewModel.queueEpisodeDownload(episode.id)
@@ -2678,6 +2838,93 @@ private fun PodcastEpisodeCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // Duration chip + progress + remaining
+            // (v4.57), display only from the real stored
+            // duration/position: unknown duration shows
+            // nothing here, never a made-up number.
+            if (episode.durationMs > 0L) {
+                val progressFraction = PodcastEpisodePlanner
+                    .progressFraction(episode)
+                val progressPercent = PodcastEpisodePlanner
+                    .progressPercent(episode)
+                val remainingMs = PodcastEpisodePlanner
+                    .remainingMs(episode)
+                FlowRow(
+                    horizontalArrangement =
+                        Arrangement.spacedBy(8.dp),
+                    verticalArrangement =
+                        Arrangement.spacedBy(4.dp),
+                ) {
+                    val durationLabel = stringResource(
+                        R.string.v457_episode_duration,
+                        formatDurationMillis(episode.durationMs),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                MaterialTheme.colorScheme
+                                    .secondaryContainer,
+                            )
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = durationLabel
+                            }
+                            .padding(
+                                horizontal = 10.dp,
+                                vertical = 4.dp,
+                            ),
+                    ) {
+                        Text(
+                            text = durationLabel,
+                            style = MaterialTheme.typography
+                                .labelMedium,
+                            color = MaterialTheme.colorScheme
+                                .onSecondaryContainer,
+                        )
+                    }
+                    if (remainingMs != null &&
+                        !episode.played
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.v457_episode_remaining,
+                                formatDurationMillis(remainingMs),
+                            ),
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
+                if (progressFraction != null &&
+                    progressPercent != null &&
+                    remainingMs != null
+                ) {
+                    val progressA11y = stringResource(
+                        R.string.v457_episode_progress_a11y,
+                        progressPercent,
+                        formatSpokenDurationMillis(remainingMs),
+                    )
+                    MediaLtr {
+                        LinearProgressIndicator(
+                            progress = { progressFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clearAndSetSemantics {
+                                    contentDescription =
+                                        progressA11y
+                                },
+                            color = MaterialTheme.colorScheme
+                                .primary,
+                            trackColor = MaterialTheme
+                                .colorScheme.outlineVariant,
+                        )
+                    }
+                }
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),

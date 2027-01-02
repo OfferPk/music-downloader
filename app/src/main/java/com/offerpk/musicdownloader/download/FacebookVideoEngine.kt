@@ -529,6 +529,7 @@ class FacebookVideoEngine(
             task.url, task.category, task.options,
             task.wifiOnly, task.aiOrigin, task.manualAsk,
             task.retryCount,
+            heldLabel = task.heldLabel,
         )
         if (!_state.compareAndSet(observed, parked)) {
             downloadEngine.saveHeldLink(
@@ -539,6 +540,7 @@ class FacebookVideoEngine(
                 aiOrigin = task.aiOrigin,
                 manualAsk = task.manualAsk,
                 retryCount = task.retryCount,
+                heldLabel = task.heldLabel,
             )
         }
         watchForBudgetRelease()
@@ -572,7 +574,11 @@ class FacebookVideoEngine(
         // v4.45: restored backoff fire time; future =
         // queue retry-waiting, gates re-check at start.
         retryAtMs: Long = 0L,
+        // v4.57: known title, display state only;
+        // never identity, never guessed.
+        heldLabel: String? = null,
     ): ShareDownloadOutcome {
+        val cleanHeldLabel = HeldJobLabel.clean(heldLabel)
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
                 ?: System.currentTimeMillis()
@@ -663,6 +669,12 @@ class FacebookVideoEngine(
                     retryCount,
                 )
             }
+            if (cleanHeldLabel != null) {
+                DownloadQueue.markHeldLabel(
+                    OWNER, url, category, encodedOptions,
+                    cleanHeldLabel,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): same window/quiet/Wi-Fi/
@@ -684,6 +696,7 @@ class FacebookVideoEngine(
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                         encodedOptions, wifiOnly,
                         aiOrigin, manualAsk, retryCount,
+                        heldLabel = cleanHeldLabel,
                     ),
                     busy = { DownloadQueue.isBusy(OWNER) },
                     url = url,
@@ -695,7 +708,7 @@ class FacebookVideoEngine(
                 if (!held) {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
+                    heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount, heldLabel = cleanHeldLabel).outcome
                 }
                 watchForBudgetRelease()
                 runCatching {
@@ -729,6 +742,7 @@ class FacebookVideoEngine(
                 DownloadState.QueuedForWifi(
                     url, category, encodedOptions, wifiOnly,
                     aiOrigin, manualAsk, retryCount,
+                    heldLabel = cleanHeldLabel,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -738,7 +752,7 @@ class FacebookVideoEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
+                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount, heldLabel = cleanHeldLabel).outcome
             }
             watchForBudgetRelease()
             return if (held) {
@@ -764,6 +778,7 @@ class FacebookVideoEngine(
                 DownloadState.QueuedForBudget(
                     url, category, encodedOptions, wifiOnly,
                     aiOrigin, manualAsk, retryCount,
+                    heldLabel = cleanHeldLabel,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -773,7 +788,7 @@ class FacebookVideoEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
+                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount, heldLabel = cleanHeldLabel).outcome
             }
             watchForBudgetRelease()
             return if (held) {
@@ -808,6 +823,8 @@ class FacebookVideoEngine(
             val effAiOrigin = aiOrigin ?: samePair?.aiOrigin
             val effManualAsk = manualAsk ||
                 (samePair?.manualAsk == true)
+            val effHeldLabel = cleanHeldLabel
+                ?: samePair?.heldLabel
             if (DownloadQueue.isQueued(
                     OWNER, url, category, encodedOptions,
                 )
@@ -832,6 +849,12 @@ class FacebookVideoEngine(
                 if (effManualAsk) {
                     DownloadQueue.markManualAsk(
                         OWNER, url, category, encodedOptions,
+                    )
+                }
+                if (effHeldLabel != null) {
+                    DownloadQueue.markHeldLabel(
+                        OWNER, url, category, encodedOptions,
+                        effHeldLabel,
                     )
                 }
                 return@withSlotLock false to false
@@ -905,6 +928,7 @@ class FacebookVideoEngine(
                     samePair?.retryCount ?: 0,
                 ),
                 retryAtMs = retryAtMs,
+                heldLabel = effHeldLabel,
             ),
             )
             added to placeholderPublished
@@ -942,6 +966,7 @@ class FacebookVideoEngine(
             wifiOnly = job.wifiOnly,
             aiOrigin = job.aiOrigin,
             manualAsk = true,
+            heldLabel = job.heldLabel,
         )
         // Overflow links behind this job start too when
         // every gate is open now (v3.44); otherwise saved.
@@ -974,6 +999,7 @@ class FacebookVideoEngine(
             wifiOnly = job.wifiOnly,
             aiOrigin = job.aiOrigin,
             manualAsk = true,
+            heldLabel = job.heldLabel,
         )
         val accepted = DownloadQueueUx.heldDrainAction(
             outcome,
@@ -1052,6 +1078,7 @@ class FacebookVideoEngine(
         val waitingOrigin: AiJobOrigin?
         val waitingManualAsk: Boolean
         val waitingRetryCount: Int
+        val waitingHeldLabel: String?
         when (val s = captured) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
@@ -1061,6 +1088,7 @@ class FacebookVideoEngine(
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
                 waitingRetryCount = s.retryCount
+                waitingHeldLabel = s.heldLabel
             }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
@@ -1070,6 +1098,7 @@ class FacebookVideoEngine(
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
                 waitingRetryCount = s.retryCount
+                waitingHeldLabel = s.heldLabel
             }
             is DownloadState.QueuedForSchedule -> {
                 waitingUrl = s.url
@@ -1079,6 +1108,7 @@ class FacebookVideoEngine(
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
                 waitingRetryCount = s.retryCount
+                waitingHeldLabel = s.heldLabel
             }
             else -> {
                 drainHeldLinks()
@@ -1098,6 +1128,7 @@ class FacebookVideoEngine(
                         ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                     waitingOptions, waitingWifiOnly,
                     waitingOrigin, waitingManualAsk, waitingRetryCount,
+                    heldLabel = waitingHeldLabel,
                 ),
             )
             runCatching { DownloadScheduleWork.sync(context) }
@@ -1122,6 +1153,7 @@ class FacebookVideoEngine(
                         waitingUrl, waitingCategory,
                         waitingOptions, waitingWifiOnly,
                         waitingOrigin, waitingManualAsk, waitingRetryCount,
+                        heldLabel = waitingHeldLabel,
                     ),
                 )
             }
@@ -1144,6 +1176,7 @@ class FacebookVideoEngine(
                 aiOrigin = waitingOrigin,
                 manualAsk = waitingManualAsk,
                 retryCount = waitingRetryCount,
+                heldLabel = waitingHeldLabel,
             )
         }
         // Release overflow links saved behind this job (v2.95).
@@ -1210,6 +1243,7 @@ class FacebookVideoEngine(
                     aiOrigin = held.aiOrigin,
                     manualAsk = held.manualAsk,
                     retryCount = held.retryCount,
+                    heldLabel = held.heldLabel,
                 )
             } catch (e: Exception) {
                 return
