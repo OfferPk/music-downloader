@@ -173,6 +173,20 @@ sealed interface DownloadState {
         val manualAsk: Boolean = false,
         /** v4.57: known Search title rides along. */
         val heldLabel: String? = null,
+        /**
+         * v4.61: non-empty only for the cross-section
+         * warning — the song is live in these other
+         * section(s) and not live in [category], the
+         * section Chief picked. The dialog then names
+         * them and offers keep-both / cancel only:
+         * keeping downloads a separate copy into
+         * [category] (never a move, never a delete,
+         * sections never mix), cancelling touches
+         * nothing. Empty = the exact-section (or
+         * auto) duplicate dialog, unchanged.
+         */
+        val crossSectionSections:
+            List<ContentCategory> = emptyList(),
     ) : DownloadState
     /**
      * Short plain-language [message] for the user; the raw yt-dlp log
@@ -2616,89 +2630,119 @@ class DownloadEngine(
             scope.launch {
                 // v4.13: explicit Naat/Qawwali copy is not
                 // a duplicate of the Songs copy.
+                val copies =
+                    repository.getSongsByVideoId(videoId)
                 val existing = ExactCategoryCopyPolicy
-                    .duplicateCopy(
-                        repository.getSongsByVideoId(videoId),
-                        category?.name,
-                    )
+                    .duplicateCopy(copies, category?.name)
+                // v4.61: no live copy in the picked
+                // section but a live copy in another
+                // section is a keep-both / cancel
+                // warning naming that section — never a
+                // silent second download, never a move
+                // or delete. A live exact copy keeps the
+                // old duplicate dialog (policy returns
+                // null then), so one tap, one warning.
+                val crossSection = ExactCategoryCopyPolicy
+                    .crossSectionWarning(copies, category) {
+                        repository.audioFileExists(it)
+                    }
                 // v4.12: a cancel during the check must not
                 // resurrect the job afterwards.
                 if (epochAtStart != duplicateCheckEpoch) {
                     return@launch
                 }
-                when {
-                    existing == null -> enqueueDownload(
-                            url, category, snapshot,
-                            explicitGateOverride, grantAtMs,
-                            manual, wifiOnly,
-                            aiOrigin, manualAsk, retryCount,
-                            retryAtMs,
+                val duplicateState = when {
+                    existing != null &&
+                        repository
+                            .audioFileExists(existing) ->
+                        DownloadState.Duplicate(
+                            existing.title,
+                            existing.id, url,
+                            category,
+                            encodedOptions,
+                            wifiOnly = wifiOnly,
+                            gateOverride =
+                                explicitGateOverride,
+                            gateOverrideAtMs = grantAtMs,
+                            aiOrigin = aiOrigin,
+                            manualAsk = manualAsk,
                             heldLabel = cleanHeldLabel,
                         )
-                    repository.audioFileExists(existing) -> {
-                        // v4.44: check + publish under the
-                        // slot lock — a waiting job claimed
-                        // in the race window is never
-                        // overwritten by this dialog; the
-                        // held path below keeps this link.
-                        val published = WaitingSlot.withSlotLock {
-                            DownloadQueueGuard
-                                .duplicateCheckMayPublish(
-                                    slotOccupied(),
-                                    epochAtStart,
-                                    duplicateCheckEpoch,
-                                ).also { may ->
-                                    if (may) {
-                                        _state.value =
-                                            DownloadState.Duplicate(
-                                                existing.title,
-                                                existing.id, url,
-                                                category,
-                                                encodedOptions,
-                                                wifiOnly = wifiOnly,
-                                                gateOverride =
-                                                    explicitGateOverride,
-                                                gateOverrideAtMs =
-                                                    grantAtMs,
-                                                aiOrigin = aiOrigin,
-                                                manualAsk = manualAsk,
-                                                heldLabel =
-                                                    cleanHeldLabel,
-                                            )
-                                    }
+                    crossSection != null ->
+                        DownloadState.Duplicate(
+                            crossSection.representative
+                                .title,
+                            crossSection.representative.id,
+                            url,
+                            category,
+                            encodedOptions,
+                            wifiOnly = wifiOnly,
+                            gateOverride =
+                                explicitGateOverride,
+                            gateOverrideAtMs = grantAtMs,
+                            aiOrigin = aiOrigin,
+                            manualAsk = manualAsk,
+                            heldLabel = cleanHeldLabel,
+                            crossSectionSections =
+                                crossSection
+                                    .existingSections,
+                        )
+                    else -> null
+                }
+                if (duplicateState == null) {
+                    // No live copy anywhere relevant. A
+                    // stale row whose file is gone stays
+                    // (v2.94): deleting it here
+                    // cascade-wiped playlist membership
+                    // and bookmarks, and the re-download
+                    // then created a fresh row with
+                    // favourite/play-count/cover reset.
+                    // finishDownload merges into the
+                    // exact-section row and points it at
+                    // the new file instead; a live
+                    // other-section copy is untouched.
+                    enqueueDownload(
+                        url, category, snapshot,
+                        explicitGateOverride, grantAtMs,
+                        manual, wifiOnly,
+                        aiOrigin, manualAsk, retryCount,
+                        retryAtMs,
+                        heldLabel = cleanHeldLabel,
+                    )
+                } else {
+                    // v4.44: check + publish under the
+                    // slot lock — a waiting job claimed
+                    // in the race window is never
+                    // overwritten by this dialog; the
+                    // held path below keeps this link,
+                    // and starting it later re-runs this
+                    // same check, warning included.
+                    val published = WaitingSlot.withSlotLock {
+                        DownloadQueueGuard
+                            .duplicateCheckMayPublish(
+                                slotOccupied(),
+                                epochAtStart,
+                                duplicateCheckEpoch,
+                            ).also { may ->
+                                if (may) {
+                                    _state.value =
+                                        duplicateState
                                 }
-                        }
-                        if (!published) {
-                            // Busy/waiting: never overwrite
-                            // the live or gate-waiting job;
-                            // hold the link visibly for
-                            // after it finishes (v4.44).
-                            saveHeldLink(
-                                OWNER, url, category,
-                                encodedOptions,
-                                explicitGateOverride, grantAtMs,
-                                wifiOnly = wifiOnly,
-                                aiOrigin = aiOrigin,
-                                manualAsk = manualAsk,
-                                retryCount = retryCount,
-                                heldLabel = cleanHeldLabel,
-                            )
-                        }
+                            }
                     }
-                    else -> {
-                        // The file is gone but the row stays
-                        // (v2.94): deleting it here cascade-wiped
-                        // playlist membership and bookmarks, and
-                        // the re-download then created a fresh row
-                        // with favourite/play-count/cover reset.
-                        // finishDownload merges into this row and
-                        // points it at the new file instead.
-                        enqueueDownload(
-                            url, category, snapshot,
+                    if (!published) {
+                        // Busy/waiting: never overwrite
+                        // the live or gate-waiting job;
+                        // hold the link visibly for
+                        // after it finishes (v4.44).
+                        saveHeldLink(
+                            OWNER, url, category,
+                            encodedOptions,
                             explicitGateOverride, grantAtMs,
-                            manual, wifiOnly,
-                            aiOrigin, manualAsk, retryCount,
-                            retryAtMs,
+                            wifiOnly = wifiOnly,
+                            aiOrigin = aiOrigin,
+                            manualAsk = manualAsk,
+                            retryCount = retryCount,
                             heldLabel = cleanHeldLabel,
                         )
                     }

@@ -472,6 +472,10 @@ object PodcastSubscriptionManager {
                     show = entry.artist
                         .takeIf { it != "Unknown artist" } ?: "",
                     durationMs = entry.durationSec * 1000L,
+                    // v4.61 C: cleaned feed
+                    // description for local topic/
+                    // guest search, phone only.
+                    description = entry.description,
                 )
             }
             val existingIds = PodcastDownloadManager.episodes.value
@@ -517,6 +521,7 @@ object PodcastSubscriptionManager {
                         durationMs = entry.durationMs,
                         sourceSubscriptionUrl = updated.url,
                         addedAtMs = System.currentTimeMillis(),
+                        description = entry.description,
                     ),
                 )
                 when (
@@ -545,6 +550,40 @@ object PodcastSubscriptionManager {
                             updated.autoChargingOnly,
                         )
                 }
+            }
+            // Description backfill (v4.61 C): an
+            // already-listed episode from before this
+            // version has no description; when this
+            // check's listing carries one, fill it in
+            // place. Upsert merge preserves status,
+            // file, resume, played and category, and
+            // nothing is queued or deleted here.
+            val newIds = newEntries.map { it.id }.toSet()
+            val episodesAfterNew =
+                PodcastDownloadManager.episodes.value
+            for (entry in fetched) {
+                if (entry.id in newIds ||
+                    entry.description.isBlank()
+                ) {
+                    continue
+                }
+                val existing = episodesAfterNew
+                    .firstOrNull { it.id == entry.id }
+                    ?: continue
+                if (existing.description.isNotBlank()) {
+                    continue
+                }
+                PodcastDownloadManager.upsertResolved(
+                    PodcastEpisode(
+                        id = entry.id,
+                        url = "https://www.youtube.com/watch?v=${entry.id}",
+                        title = entry.title,
+                        show = entry.show
+                            .ifBlank { updated.title },
+                        durationMs = entry.durationMs,
+                        description = entry.description,
+                    ),
+                )
             }
             // Cap-held (v3.84): auto wanted these but the
             // flood cap held them; mark so a freed slot

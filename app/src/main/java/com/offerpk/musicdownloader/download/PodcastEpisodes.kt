@@ -122,6 +122,17 @@ data class PodcastEpisode(
      * decode false, old behaviour exactly.
      */
     val autoChargingOnly: Boolean = false,
+    /**
+     * Feed description, cleaned and capped (v4.61
+     * slice C): topic/guest words for the local
+     * title+show+description search. Phone only —
+     * never sent to any AI/Gemini, never in a
+     * backup, links/e-mails stripped before it is
+     * stored. Blank for legacy rows and whenever
+     * the feed reported none; search then matches
+     * title/show exactly as before.
+     */
+    val description: String = "",
 )
 
 /**
@@ -206,7 +217,18 @@ object PodcastEpisodePlanner {
             // the real title arrives on refresh.
             ?: return episodes +
                 PodcastCategoryClassifier
-                    .withLocalCategory(safe)
+                    .withLocalCategory(
+                        // v4.61 C: only the cleaned,
+                        // capped description ever joins
+                        // the store (links/e-mails out).
+                        safe.copy(
+                            description =
+                            PodcastTopicGuestFilter
+                                .cleanDescription(
+                                    safe.description,
+                                ),
+                        ),
+                    )
         return episodes.map { episode ->
             if (episode.id != safe.id) {
                 episode
@@ -218,6 +240,13 @@ object PodcastEpisodePlanner {
                     },
                     title = incoming.title.ifBlank { episode.title },
                     show = incoming.show.ifBlank { episode.show },
+                    // v4.61 C: a refresh carrying a
+                    // description fills/replaces it
+                    // (cleaned); a refresh without one
+                    // never erases the stored text.
+                    description = PodcastTopicGuestFilter
+                        .cleanDescription(incoming.description)
+                        .ifBlank { episode.description },
                     durationMs = if (incoming.durationMs > 0) {
                         incoming.durationMs
                     } else {
@@ -1423,6 +1452,14 @@ object PodcastEpisodeStoreCodec {
                 // only auto flag, appended at the
                 // codec end only.
                 episode.autoChargingOnly.toString(),
+                // Field 22 (v4.61 slice C): cleaned
+                // feed description for local topic/
+                // guest search, appended at the codec
+                // end only. Cleaned again here so a
+                // hand-edited row can never persist
+                // links/e-mails or an uncapped text.
+                PodcastTopicGuestFilter
+                    .cleanDescription(episode.description),
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -1506,6 +1543,15 @@ object PodcastEpisodeStoreCodec {
                     autoChargingOnly =
                         fields.getOrNull(20)?.toBoolean()
                             ?: false,
+                    // Field 22 arrived in v4.61 slice
+                    // C (cleaned description). Legacy
+                    // rows have no field: blank, and
+                    // search matches title/show as
+                    // before. Cleaned on decode too.
+                    description = PodcastTopicGuestFilter
+                        .cleanDescription(
+                            fields.getOrNull(21),
+                        ),
                 )
             }.getOrNull()
         }
