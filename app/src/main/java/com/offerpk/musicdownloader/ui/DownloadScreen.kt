@@ -84,6 +84,8 @@ import com.offerpk.musicdownloader.download.BatchLinkStatus
 import com.offerpk.musicdownloader.download.BatchPlatform
 import com.offerpk.musicdownloader.download.DownloadQualityPolicy
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.download.LinkDoctorPolicy
+import com.offerpk.musicdownloader.download.LinkDoctorState
 import com.offerpk.musicdownloader.download.PasteAutoDownloadDecision
 import com.offerpk.musicdownloader.download.PasteAutoDownloadPolicy
 import com.offerpk.musicdownloader.download.PlaylistPreviewPolicy
@@ -231,6 +233,43 @@ fun DownloadScreen(
     }
     val showBatchPreview = intake.items.size > 1 || intake.hasProblems ||
         intake.truncatedCount > 0
+
+    // Link Doctor (v4.60 slice B): one ready link gets
+    // a preflight card before Download — kind, length,
+    // exact-section duplicate mark, format truth and
+    // live/upcoming/wrong-section warnings that never
+    // block. Multi-link pastes keep the batch card;
+    // problem links keep their batch wording.
+    val doctorItem = intake.items.singleOrNull()
+        ?.takeIf {
+            it.status == BatchLinkStatus.READY &&
+                it.normalizedUrl != null
+        }
+    val doctorUrl = doctorItem?.normalizedUrl
+    val linkDoctor by viewModel.linkDoctor.collectAsState()
+    val doctorInspection = (linkDoctor as?
+        LinkDoctorState.Ready)
+        ?.takeIf { it.url == doctorUrl }?.inspection
+    val doctorChecking = (linkDoctor as?
+        LinkDoctorState.Loading)?.url == doctorUrl &&
+        doctorUrl != null
+    // Auto-check once the link settles, only while no
+    // download is running — paste-to-download and the
+    // download path itself are never delayed or
+    // blocked by the doctor. Playlist links are
+    // judged in the playlist preview instead.
+    LaunchedEffect(doctorUrl, ready) {
+        val target = doctorUrl ?: return@LaunchedEffect
+        if (!ready) return@LaunchedEffect
+        if (LinkDoctorPolicy.urlKind(target) ==
+            LinkDoctorPolicy.Kind.PLAYLIST
+        ) return@LaunchedEffect
+        delay(800)
+        if (state is DownloadState.Downloading ||
+            state is DownloadState.FetchingInfo
+        ) return@LaunchedEffect
+        viewModel.inspectLink(target)
+    }
 
     // Paste-to-download (v3.62): an explicit paste of one complete
     // YouTube/TikTok link queues it by itself — no Download tap.
@@ -634,6 +673,29 @@ fun DownloadScreen(
             )
         }
 
+        if (doctorItem != null && doctorUrl != null &&
+            !showBatchPreview
+        ) {
+            LinkDoctorCard(
+                url = doctorUrl,
+                titleHint = doctorItem.titleHint,
+                chosenSection = batchCategory,
+                batchCategoryName = batchCategoryName,
+                onCategorySelected = {
+                    batchCategoryName = it
+                },
+                quality = sectionQualities[
+                    batchCategory ?: ContentCategory.SONGS,
+                ] ?: quality,
+                inspection = doctorInspection,
+                checking = doctorChecking,
+                checkEnabled = ready &&
+                    state !is DownloadState.Downloading &&
+                    state !is DownloadState.FetchingInfo,
+                onCheck = { viewModel.inspectLink(doctorUrl) },
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -682,7 +744,20 @@ fun DownloadScreen(
                                         batchCategory,
                                     ),
                             )
-                        else -> viewModel.download(url)
+                        // Link Doctor section (v4.60): the
+                        // section picked on the doctor card
+                        // is the section this one download
+                        // uses; Auto (null) keeps the old
+                        // classify-by-title behaviour, and
+                        // no doctor card means no change.
+                        else -> viewModel.download(
+                            url,
+                            if (doctorItem != null) {
+                                batchCategory
+                            } else {
+                                null
+                            },
+                        )
                     }
                 },
                 enabled = url.isNotBlank() && ready &&
@@ -2933,6 +3008,378 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
                 ) { Text(stringResource(R.string.library_cancel)) }
             },
         )
+    }
+}
+
+/**
+ * Link Doctor preflight card (v4.60 slice B): one
+ * ready link, judged before Download — kind, length,
+ * exact-section duplicate mark, format truth, and
+ * live/upcoming/wrong-section warnings. Warnings
+ * never block: this card has no say over the
+ * Download button, it only tells the truth early.
+ * One column, full width, every line wraps, so a
+ * 360px phone in English or Urdu shows it whole.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LinkDoctorCard(
+    url: String,
+    titleHint: String,
+    chosenSection: ContentCategory?,
+    batchCategoryName: String,
+    onCategorySelected: (String) -> Unit,
+    quality: String,
+    inspection: com.offerpk.musicdownloader.download
+        .DownloadEngine.LinkDoctorInspection?,
+    checking: Boolean,
+    checkEnabled: Boolean,
+    onCheck: () -> Unit,
+) {
+    val report = LinkDoctorPolicy.report(
+        url = url,
+        chosenSection = chosenSection,
+        quality = quality,
+        metadata = inspection?.metadata,
+        ownedSections = inspection?.ownedSections
+            ?: emptySet(),
+        queuedSections = inspection?.queuedSections
+            ?: emptySet(),
+        titleHint = titleHint,
+    )
+    fun sectionNames(
+        sections: Set<ContentCategory>,
+    ): String = ContentCategory.entries
+        .filter { it in sections }
+        .joinToString(", ") { it.name }
+    // Localized section names, fixed entry order.
+    val sectionLabels = ContentCategory.entries
+        .associateWith { stringResource(it.labelRes) }
+    fun localizedNames(
+        sections: Set<ContentCategory>,
+    ): String = ContentCategory.entries
+        .filter { it in sections }
+        .joinToString(", ") { sectionLabels.getValue(it) }
+        .ifEmpty { sectionNames(sections) }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.v460_doctor_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(
+                    when (report.kind) {
+                        LinkDoctorPolicy.Kind.SINGLE ->
+                            R.string.v460_doctor_kind_single
+                        LinkDoctorPolicy.Kind.PLAYLIST ->
+                            R.string.v460_doctor_kind_playlist
+                        LinkDoctorPolicy.Kind.SHORTS ->
+                            R.string.v460_doctor_kind_shorts
+                        LinkDoctorPolicy.Kind.LIVE ->
+                            R.string.v460_doctor_kind_live
+                        LinkDoctorPolicy.Kind.UPCOMING ->
+                            R.string.v460_doctor_kind_upcoming
+                        LinkDoctorPolicy.Kind.UNKNOWN ->
+                            R.string.v460_doctor_kind_unknown
+                    },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (report.title.isNotBlank()) {
+                Text(
+                    text = report.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (report.kind !=
+                LinkDoctorPolicy.Kind.PLAYLIST
+            ) {
+                val durationText = LinkDoctorPolicy
+                    .formatDuration(report.durationSec)
+                Text(
+                    text = when {
+                        durationText != null -> stringResource(
+                            R.string.v460_doctor_duration,
+                            durationText,
+                        )
+                        inspection?.metadata != null ->
+                            stringResource(
+                                R.string
+                                    .v460_doctor_duration_unknown,
+                            )
+                        else -> stringResource(
+                            R.string.v460_doctor_not_checked,
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Text(
+                text = stringResource(
+                    R.string.v460_doctor_section_label,
+                ),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val options = listOf(
+                    "AUTO" to R.string.batch_category_auto,
+                    ContentCategory.SONGS.name to
+                        R.string.batch_category_songs,
+                    ContentCategory.NAAT.name to
+                        R.string.batch_category_naat,
+                    ContentCategory.QAWWALI.name to
+                        R.string.batch_category_qawwali,
+                )
+                options.forEachIndexed { index, (name, label) ->
+                    SegmentedButton(
+                        selected = batchCategoryName == name,
+                        onClick = { onCategorySelected(name) },
+                        shape = SegmentedButtonDefaults
+                            .itemShape(
+                                index = index,
+                                count = options.size,
+                            ),
+                    ) { Text(stringResource(label)) }
+                }
+            }
+            report.suggestedSection?.let { suggested ->
+                if (suggested != chosenSection) {
+                    Text(
+                        text = stringResource(
+                            R.string.v460_doctor_suggested,
+                            sectionLabels.getValue(suggested),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+            }
+            if (inspection != null &&
+                report.kind != LinkDoctorPolicy.Kind.PLAYLIST
+            ) {
+                Text(
+                    text = if (report.ownedSections
+                            .isNotEmpty()
+                    ) {
+                        stringResource(
+                            R.string.v460_doctor_owned_in,
+                            localizedNames(
+                                report.ownedSections,
+                            ),
+                        )
+                    } else {
+                        stringResource(
+                            R.string.v460_doctor_owned_none,
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (report.queuedSections.isNotEmpty()) {
+                    Text(
+                        text = stringResource(
+                            R.string.v460_doctor_queued_in,
+                            localizedNames(
+                                report.queuedSections,
+                            ),
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                val bestLabel = report.bestAudioExt
+                    ?.uppercase() ?: "AUDIO"
+                val bestText = if (report.bestAudioKbps > 0) {
+                    stringResource(
+                        R.string.v460_doctor_best_kbps,
+                        bestLabel,
+                        report.bestAudioKbps,
+                    )
+                } else {
+                    bestLabel
+                }
+                Text(
+                    text = when (report.formatVerdict) {
+                        LinkDoctorPolicy.FormatVerdict
+                            .MP3_FROM_AUDIO -> stringResource(
+                            R.string.v460_doctor_format_mp3,
+                            bestText,
+                        )
+                        LinkDoctorPolicy.FormatVerdict
+                            .M4A_NATIVE -> stringResource(
+                            R.string
+                                .v460_doctor_format_m4a_native,
+                            bestText,
+                        )
+                        LinkDoctorPolicy.FormatVerdict
+                            .M4A_FALLBACK -> stringResource(
+                            R.string
+                                .v460_doctor_format_m4a_fallback,
+                            bestText,
+                        )
+                        LinkDoctorPolicy.FormatVerdict
+                            .NO_AUDIO -> stringResource(
+                            R.string.v460_doctor_format_none,
+                        )
+                        LinkDoctorPolicy.FormatVerdict
+                            .NOT_CHECKED -> stringResource(
+                            R.string.v460_doctor_format_unknown,
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            report.warnings.forEach { warning ->
+                val text = when (warning) {
+                    LinkDoctorPolicy.Warning.LIVE_NOW ->
+                        stringResource(
+                            R.string.v460_doctor_warn_live,
+                        )
+                    LinkDoctorPolicy.Warning.UPCOMING ->
+                        stringResource(
+                            R.string.v460_doctor_warn_upcoming,
+                        )
+                    LinkDoctorPolicy.Warning.WAS_LIVE ->
+                        stringResource(
+                            R.string.v460_doctor_warn_was_live,
+                        )
+                    LinkDoctorPolicy.Warning.SHORTS ->
+                        stringResource(
+                            R.string.v460_doctor_warn_shorts,
+                        )
+                    LinkDoctorPolicy.Warning.PLAYLIST ->
+                        stringResource(
+                            R.string.v460_doctor_warn_playlist,
+                        )
+                    LinkDoctorPolicy.Warning
+                        .DUPLICATE_IN_SECTION ->
+                        stringResource(
+                            R.string.v460_doctor_warn_duplicate,
+                            chosenSection?.let {
+                                sectionLabels.getValue(it)
+                            } ?: "",
+                        )
+                    LinkDoctorPolicy.Warning
+                        .OWNED_ELSEWHERE ->
+                        stringResource(
+                            R.string
+                                .v460_doctor_warn_owned_elsewhere,
+                            localizedNames(
+                                report.ownedElsewhere
+                                    .ifEmpty {
+                                        report.ownedSections
+                                    },
+                            ),
+                        )
+                    LinkDoctorPolicy.Warning
+                        .QUEUED_IN_SECTION,
+                    LinkDoctorPolicy.Warning
+                        .QUEUED_ELSEWHERE,
+                    -> stringResource(
+                        R.string.v460_doctor_warn_queued,
+                        localizedNames(report.queuedSections),
+                    )
+                    LinkDoctorPolicy.Warning.WRONG_SECTION ->
+                        stringResource(
+                            R.string
+                                .v460_doctor_warn_wrong_section,
+                            report.suggestedSection?.let {
+                                sectionLabels.getValue(it)
+                            } ?: "",
+                            chosenSection?.let {
+                                sectionLabels.getValue(it)
+                            } ?: "",
+                        )
+                    LinkDoctorPolicy.Warning
+                        .CONFLICTING_SECTION ->
+                        stringResource(
+                            R.string
+                                .v460_doctor_warn_conflicting,
+                        )
+                    LinkDoctorPolicy.Warning.LONG_DURATION ->
+                        stringResource(
+                            R.string.v460_doctor_warn_long,
+                        )
+                    // Already said by the format /
+                    // length lines above; no repeat.
+                    LinkDoctorPolicy.Warning.NO_AUDIO_FORMAT,
+                    LinkDoctorPolicy.Warning
+                        .DURATION_UNKNOWN,
+                    -> null
+                }
+                if (text != null) {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            if (inspection?.error != null) {
+                Text(
+                    text = stringResource(
+                        R.string.v460_doctor_check_failed,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (checking) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement =
+                        Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.v460_doctor_checking,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            } else if (report.kind !=
+                LinkDoctorPolicy.Kind.PLAYLIST
+            ) {
+                OutlinedButton(
+                    onClick = onCheck,
+                    enabled = checkEnabled,
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            if (inspection == null) {
+                                R.string
+                                    .v460_doctor_check_button
+                            } else {
+                                R.string
+                                    .v460_doctor_retry_button
+                            },
+                        ),
+                    )
+                }
+            }
+            Text(
+                text = stringResource(
+                    R.string.v460_doctor_never_blocks,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+        }
     }
 }
 

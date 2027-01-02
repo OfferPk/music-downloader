@@ -105,6 +105,9 @@ import com.offerpk.musicdownloader.download.PodcastEpisode
 import com.offerpk.musicdownloader.download.PodcastEpisodeFilter
 import com.offerpk.musicdownloader.download.PodcastEpisodeFilterPlanner
 import com.offerpk.musicdownloader.download.PodcastEpisodePlanner
+import com.offerpk.musicdownloader.download.PodcastRepairBackup
+import com.offerpk.musicdownloader.download.PodcastRepairItem
+import com.offerpk.musicdownloader.download.PodcastRepairReason
 import com.offerpk.musicdownloader.download.PodcastState
 import com.offerpk.musicdownloader.download.PodcastSubscription
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
@@ -115,7 +118,13 @@ import com.offerpk.musicdownloader.playback.PlayIntentPolicy
 import com.offerpk.musicdownloader.playback.PlayerController
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
+import com.offerpk.musicdownloader.podcast.PodcastChapter
+import com.offerpk.musicdownloader.podcast.PodcastChapterFetcher
+import com.offerpk.musicdownloader.podcast.PodcastChapterPolicy
+import com.offerpk.musicdownloader.podcast.PodcastChaptersFetchResult
+import com.offerpk.musicdownloader.podcast.PodcastChaptersStore
 import com.offerpk.musicdownloader.podcast.PodcastLanguage
+import com.offerpk.musicdownloader.podcast.PodcastResumeRecap
 import com.offerpk.musicdownloader.podcast.PodcastNote
 import com.offerpk.musicdownloader.podcast.PodcastNotePolicy
 import com.offerpk.musicdownloader.podcast.PodcastNoteTapAction
@@ -189,6 +198,14 @@ fun PodcastScreen(
     val subscriptionProgress by viewModel
         .subscriptionCheckProgress.collectAsState()
     val episodeError by viewModel.episodeError.collectAsState()
+    // v4.60 slice C: offline integrity repair queue
+    // + kept old copies, both read-only until the
+    // user confirms an action below.
+    val repairQueue by viewModel.repairQueue.collectAsState()
+    val repairBackups by viewModel.repairBackups
+        .collectAsState()
+    val repairScanning by viewModel.repairScanning
+        .collectAsState()
     val ready by viewModel.engineReady.collectAsState()
     val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
     val isPlaying by playerViewModel.isPlaying.collectAsState()
@@ -302,7 +319,19 @@ fun PodcastScreen(
         }) +
         // v4.59 slice C catch-up card: one more item
         // above the categories whenever episodes exist.
-        (if (episodes.isNotEmpty()) 1 else 0)
+        (if (episodes.isNotEmpty()) 1 else 0) +
+        // v4.60 slice A chapters panel: same focus
+        // condition as the notes panel above.
+        (if (state is PodcastState.Playing ||
+            (savedPodcast?.isResumable() == true &&
+                PodcastVideoPolicy.videoIdFromLink(
+                    savedPodcast?.url,
+                ) != null)
+        ) {
+            1
+        } else {
+            0
+        })
     val categoryClassifyState by viewModel
         .categoryClassifyState.collectAsState()
     val categoryWeights by viewModel
@@ -395,6 +424,18 @@ fun PodcastScreen(
         mutableStateOf<Set<String>>(emptySet())
     }
     var unsubscribeConfirmUrl by remember { mutableStateOf<String?>(null) }
+    // v4.60 slice C confirm targets: repair, old
+    // backup delete and old copy restore each ask
+    // separately — nothing moves on a single tap.
+    var repairToConfirm by remember {
+        mutableStateOf<PodcastRepairItem?>(null)
+    }
+    var backupToDelete by remember {
+        mutableStateOf<PodcastRepairBackup?>(null)
+    }
+    var backupToRestore by remember {
+        mutableStateOf<PodcastRepairBackup?>(null)
+    }
 
     val resolving = state is PodcastState.Resolving
     val playingTrack = (state as? PodcastState.Playing)?.track
@@ -411,6 +452,14 @@ fun PodcastScreen(
     // waiting/queued episodes get their chance to start.
     LaunchedEffect(ready) {
         if (ready) viewModel.refreshEpisodeQueue()
+    }
+    // v4.60 slice C: opening the tab re-checks
+    // downloaded files locally (throttled in the
+    // manager, read-only, IO) so a file broken
+    // since the last visit shows in the repair
+    // queue without the user hunting for it.
+    LaunchedEffect(Unit) {
+        viewModel.scanOfflineIntegrity()
     }
 
     // A saved point too early / too close to the end is not worth
@@ -705,6 +754,133 @@ fun PodcastScreen(
     } else {
         notesFocusEpisode?.durationMs?.takeIf { it > 0 }
             ?: savedPodcast?.durationMs ?: 0L
+    }
+
+    // Episode chapters + resume recap (v4.60 slice A):
+    // the same focus episode as notes (loaded, else the
+    // saved resume episode). Chapters are the episode's
+    // own, fetched once and cached on this phone only —
+    // never in backup, never sent to Gemini (see
+    // PodcastChapters.kt). A fresh cache answers at
+    // once; a stale cache shows while it refreshes and
+    // stays if the refresh fails; no chapters from the
+    // maker is its own honest state, never a made-up
+    // list. The state carries its episode id so one
+    // episode's chapters can never show under another.
+    val chaptersStore = remember {
+        PodcastChaptersStore.fromContext(context)
+    }
+    val chapterFetcher = remember {
+        PodcastChapterFetcher(context)
+    }
+    var chaptersState by remember {
+        mutableStateOf<PodcastChaptersUiState>(
+            PodcastChaptersUiState.Loading(null),
+        )
+    }
+    var chaptersRetryNonce by rememberSaveable {
+        mutableStateOf(0)
+    }
+    var chaptersRetryForId by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    LaunchedEffect(notesFocusId, ready, chaptersRetryNonce) {
+        val focusId = notesFocusId
+        if (focusId == null) {
+            chaptersState = PodcastChaptersUiState.Loading(null)
+            return@LaunchedEffect
+        }
+        val cached = chaptersStore.read(
+            focusId, notesDurationMs,
+        )
+        val force = chaptersRetryNonce > 0 &&
+            chaptersRetryForId == focusId
+        if (cached != null && !force &&
+            PodcastChapterPolicy.cacheFresh(
+                cached, System.currentTimeMillis(),
+            )
+        ) {
+            chaptersState = PodcastChaptersUiState.Ready(
+                focusId, cached.chapters,
+                refreshFailed = false,
+            )
+            return@LaunchedEffect
+        }
+        if (cached != null) {
+            // Stale saved chapters show at once; the
+            // refresh below only replaces them on a real
+            // answer, so offline never blanks the list.
+            chaptersState = PodcastChaptersUiState.Ready(
+                focusId, cached.chapters,
+                refreshFailed = false,
+            )
+        } else {
+            chaptersState =
+                PodcastChaptersUiState.Loading(focusId)
+        }
+        if (!ready) return@LaunchedEffect
+        when (
+            val result = chapterFetcher.fetch(
+                focusId, notesDurationMs,
+            )
+        ) {
+            is PodcastChaptersFetchResult.Found -> {
+                val written = chaptersStore.write(
+                    focusId, result.chapters,
+                    notesDurationMs,
+                )
+                chaptersState = PodcastChaptersUiState.Ready(
+                    focusId,
+                    written?.chapters ?: result.chapters,
+                    refreshFailed = false,
+                )
+            }
+            PodcastChaptersFetchResult.NoChapters -> {
+                chaptersStore.write(
+                    focusId, emptyList(), notesDurationMs,
+                )
+                chaptersState = PodcastChaptersUiState.Ready(
+                    focusId, emptyList(),
+                    refreshFailed = false,
+                )
+            }
+            is PodcastChaptersFetchResult.Failed -> {
+                chaptersState = if (cached != null) {
+                    PodcastChaptersUiState.Ready(
+                        focusId, cached.chapters,
+                        refreshFailed = true,
+                    )
+                } else {
+                    PodcastChaptersUiState.Failed(focusId)
+                }
+            }
+        }
+    }
+    // Recap place: the live place while this episode is
+    // loaded, else the saved resume place. Remaining
+    // time and the chapter left in are real or absent —
+    // PodcastChapterPolicy.recap never invents either.
+    val chaptersFocusPositionMs = if (
+        playingTrack?.videoId == notesFocusId
+    ) {
+        positionMs
+    } else {
+        savedPodcast?.takeIf {
+            PodcastVideoPolicy.videoIdFromLink(it.url) ==
+                notesFocusId
+        }?.positionMs
+            ?: notesFocusEpisode?.let {
+                PodcastEpisodePlanner.resumePositionMs(it)
+            } ?: 0L
+    }
+    val focusChapters = (
+        chaptersState as? PodcastChaptersUiState.Ready
+        )?.takeIf { it.videoId == notesFocusId }?.chapters
+    val focusRecap = focusChapters?.let { chapters ->
+        PodcastChapterPolicy.recap(
+            chapters, chaptersFocusPositionMs,
+            notesDurationMs,
+        )
     }
 
     // Single LazyColumn (v4.38): episode and
@@ -1166,6 +1342,19 @@ fun PodcastScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        // Resume recap (v4.60 slice A):
+                        // the chapter left in and the real
+                        // remaining time, from the saved
+                        // chapters only. While chapters are
+                        // still loading or failed, no recap
+                        // line is guessed here — the
+                        // chapters panel below says why.
+                        focusRecap?.let { recap ->
+                            PodcastResumeRecapLines(
+                                recap = recap,
+                                leftOff = true,
+                            )
+                        }
                         // Wrap-safe at 360dp (v4.57): Suno
                         // resume, Dekho from the same place,
                         // or start over.
@@ -1479,6 +1668,76 @@ fun PodcastScreen(
                                         "/watch?v=" +
                                         note.videoId,
                                     note.positionMs,
+                                )
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        PodcastNoteTapAction.UNAVAILABLE ->
+                            false
+                    }
+                },
+            )
+        }
+        if (notesFocusId != null) item(key = "episodeChapters") {
+            PodcastChaptersPanel(
+                episodeTitle = notesFocusTitle,
+                state = chaptersState,
+                focusVideoId = notesFocusId,
+                recap = focusRecap,
+                isLoadedFocus =
+                    playingTrack?.videoId == notesFocusId,
+                isPlaying = isPlaying,
+                onRetry = {
+                    chaptersRetryForId = notesFocusId
+                    chaptersRetryNonce++
+                },
+                onTapChapter = { chapter ->
+                    when (
+                        PodcastChapterPolicy.tapAction(
+                            notesFocusId,
+                            playingTrack?.videoId,
+                            isPlaying,
+                        )
+                    ) {
+                        PodcastNoteTapAction.SEEK_ONLY -> {
+                            playerViewModel.seekTo(
+                                chapter.startMs,
+                            )
+                            true
+                        }
+                        PodcastNoteTapAction.SEEK_AND_PLAY -> {
+                            playerViewModel.seekTo(
+                                chapter.startMs,
+                            )
+                            if (!isPlaying) {
+                                playerViewModel
+                                    .togglePlayPause()
+                            }
+                            true
+                        }
+                        PodcastNoteTapAction.PLAY_FROM_NOTE -> {
+                            val episode = episodes
+                                .firstOrNull {
+                                    it.id == notesFocusId
+                                }
+                            if (episode != null) {
+                                viewModel.playEpisodeAt(
+                                    episode, chapter.startMs,
+                                )
+                                true
+                            } else if (
+                                PodcastChapterPolicy
+                                    .validVideoId(
+                                        notesFocusId,
+                                    ) != null
+                            ) {
+                                viewModel.play(
+                                    "https://www.youtube.com" +
+                                        "/watch?v=" +
+                                        notesFocusId,
+                                    chapter.startMs,
                                 )
                                 true
                             } else {
@@ -2230,6 +2489,211 @@ fun PodcastScreen(
                         ),
                     )
                 }
+            }
+        }
+        // Offline integrity + safe repair queue
+        // (v4.60 slice C): below the categories, so
+        // the scroll index above never shifts. The
+        // card is always present when episodes exist
+        // (check button + honest all-OK line); broken
+        // episodes and kept old copies list inside it,
+        // each action behind its own confirm dialog.
+        if (episodes.isNotEmpty() ||
+            repairBackups.isNotEmpty()
+        ) item(key = "repairQueue") {
+            PodcastRepairCard(
+                repairQueue = repairQueue,
+                repairBackups = repairBackups,
+                scanning = repairScanning,
+                hasDownloaded = episodes.any {
+                    it.status ==
+                        PodcastDownloadStatus.DOWNLOADED
+                },
+                onCheckNow = {
+                    viewModel.scanOfflineIntegrity(
+                        force = true,
+                    )
+                },
+                onRepair = { repairToConfirm = it },
+                onDeleteBackup = { backupToDelete = it },
+                onRestoreBackup = { backupToRestore = it },
+            )
+        }
+        if (repairToConfirm != null) item(
+            key = "repairDialog",
+        ) {
+            repairToConfirm?.let { itemToRepair ->
+                ResponsiveAlertDialog(
+                    onDismissRequest = {
+                        repairToConfirm = null
+                    },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .pc_repair_confirm_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .pc_repair_confirm_body,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.startEpisodeRepair(
+                                    itemToRepair.episodeId,
+                                    confirmed = true,
+                                )
+                                repairToConfirm = null
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .pc_repair_confirm_yes,
+                                ),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                repairToConfirm = null
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.library_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        if (backupToDelete != null) item(
+            key = "repairBackupDeleteDialog",
+        ) {
+            backupToDelete?.let { backup ->
+                ResponsiveAlertDialog(
+                    onDismissRequest = {
+                        backupToDelete = null
+                    },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .pc_repair_backup_delete_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .pc_repair_backup_delete_body,
+                                formatFileSize(
+                                    backup.sizeBytes,
+                                ),
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.deleteRepairBackup(
+                                    backup.backupFileName,
+                                    confirmed = true,
+                                )
+                                backupToDelete = null
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .pc_repair_backup_delete,
+                                ),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                backupToDelete = null
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.library_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        if (backupToRestore != null) item(
+            key = "repairBackupRestoreDialog",
+        ) {
+            backupToRestore?.let { backup ->
+                ResponsiveAlertDialog(
+                    onDismissRequest = {
+                        backupToRestore = null
+                    },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .pc_repair_backup_restore_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .pc_repair_backup_restore_body,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.restoreRepairBackup(
+                                    backup.episodeId,
+                                    confirmed = true,
+                                )
+                                backupToRestore = null
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .pc_repair_backup_restore,
+                                ),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                backupToRestore = null
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.library_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
             }
         }
         if (unsubscribeConfirmUrl != null) item(
@@ -4937,6 +5401,416 @@ private fun PodcastSubscriptionCard(
 }
 
 /**
+ * Chapters panel state (v4.60 slice A). Every state
+ * carries its episode id: a late answer for an episode
+ * the user already left can never show under the new
+ * focus episode. Ready with an empty list is the
+ * maker's own "no chapters", not a failure.
+ */
+private sealed interface PodcastChaptersUiState {
+    data class Loading(val videoId: String?) :
+        PodcastChaptersUiState
+
+    data class Ready(
+        val videoId: String,
+        val chapters: List<PodcastChapter>,
+        /** Saved chapters shown; refresh just failed. */
+        val refreshFailed: Boolean,
+    ) : PodcastChaptersUiState
+
+    data class Failed(val videoId: String) :
+        PodcastChaptersUiState
+}
+
+/**
+ * Resume recap lines (v4.60 slice A): the chapter left
+ * in (or plainly before the first, or plainly none),
+ * the real remaining time in the chapter and episode,
+ * and the next chapter. Only real values print — an
+ * unknown remainder prints nothing, and a chapter is
+ * never named that the episode does not have. While
+ * playing ([leftOff] false) the "left off" lines stay
+ * off; the panel's now-playing badge carries that.
+ */
+@Composable
+private fun PodcastResumeRecapLines(
+    recap: PodcastResumeRecap,
+    leftOff: Boolean,
+) {
+    if (leftOff) {
+        val chapter = recap.chapter
+        when {
+            chapter != null && recap.chapterIndex != null ->
+                Text(
+                    text = stringResource(
+                        R.string.v460a_recap_chapter,
+                        recap.chapterIndex,
+                        recap.chapterCount,
+                        chapter.title,
+                    ),
+                    style = MaterialTheme.typography
+                        .bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            recap.chapterCount > 0 &&
+                recap.nextChapter != null ->
+                Text(
+                    text = stringResource(
+                        R.string.v460a_recap_before_first,
+                        formatDurationMillis(
+                            recap.nextChapter.startMs,
+                        ),
+                        recap.nextChapter.title,
+                    ),
+                    style = MaterialTheme.typography
+                        .bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            recap.chapterCount == 0 ->
+                Text(
+                    text = stringResource(
+                        R.string.v460a_recap_no_chapters,
+                    ),
+                    style = MaterialTheme.typography
+                        .bodyMedium,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+        }
+    }
+    recap.remainingChapterMs?.let { remaining ->
+        Text(
+            text = stringResource(
+                R.string.v460a_recap_remaining_chapter,
+                formatDurationMillis(remaining),
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme
+                .onSurfaceVariant,
+        )
+    }
+    recap.remainingEpisodeMs?.let { remaining ->
+        Text(
+            text = stringResource(
+                R.string.v460a_recap_remaining_episode,
+                formatDurationMillis(remaining),
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme
+                .onSurfaceVariant,
+        )
+    }
+    if (leftOff && recap.chapter != null) {
+        recap.nextChapter?.let { next ->
+            Text(
+                text = stringResource(
+                    R.string.v460a_recap_next,
+                    formatDurationMillis(next.startMs),
+                    next.title,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Episode chapters panel (v4.60 slice A).
+ *
+ * The episode's own chapters in timeline order; a tap
+ * is guarded by [PodcastChapterPolicy.tapAction] at
+ * the call site (seek only inside the sounding
+ * episode; otherwise play this episode from the
+ * chapter), with a double-tap guard so one tap can
+ * never start two resolves. Loading, no-chapters and
+ * failed are three different honest states; saved
+ * chapters stay visible when a refresh fails. Layout
+ * is column/flow based so 360dp, RTL and large fonts
+ * never squeeze a row, and every chapter carries a
+ * spoken-time TalkBack label.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PodcastChaptersPanel(
+    episodeTitle: String,
+    state: PodcastChaptersUiState,
+    focusVideoId: String,
+    recap: PodcastResumeRecap?,
+    isLoadedFocus: Boolean,
+    isPlaying: Boolean,
+    onRetry: () -> Unit,
+    onTapChapter: (PodcastChapter) -> Boolean,
+) {
+    var unavailable by rememberSaveable {
+        mutableStateOf(false)
+    }
+    var lastTapKey by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    var lastTapAtMs by rememberSaveable { mutableStateOf(0L) }
+    val ready = (state as? PodcastChaptersUiState.Ready)
+        ?.takeIf { it.videoId == focusVideoId }
+    val failed = (state as? PodcastChaptersUiState.Failed)
+        ?.takeIf { it.videoId == focusVideoId }
+    val chapters = ready?.chapters.orEmpty()
+    val currentStartMs = recap?.chapter?.startMs
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.v460a_chapters_title,
+                    chapters.size,
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (episodeTitle.isNotBlank()) {
+                Text(
+                    text = stringResource(
+                        R.string.v460a_chapters_for,
+                        episodeTitle,
+                    ),
+                    style = MaterialTheme.typography
+                        .bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = stringResource(
+                    R.string.v460a_chapters_privacy,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            if (unavailable) {
+                Text(
+                    text = stringResource(
+                        R.string.v460a_chapters_unavailable,
+                    ),
+                    style = MaterialTheme.typography
+                        .bodyMedium,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+            }
+            when {
+                ready == null && failed == null -> {
+                    FlowRow(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .v460a_chapters_loading,
+                            ),
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                            modifier = Modifier
+                                .padding(top = 2.dp),
+                        )
+                    }
+                }
+                failed != null -> {
+                    Text(
+                        text = stringResource(
+                            R.string.v460a_chapters_failed,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodyMedium,
+                    )
+                    OutlinedButton(
+                        onClick = onRetry,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.v460a_chapters_retry,
+                            ),
+                        )
+                    }
+                }
+                chapters.isEmpty() -> {
+                    Text(
+                        text = stringResource(
+                            R.string.v460a_chapters_none,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    if (recap != null && !isLoadedFocus) {
+                        PodcastResumeRecapLines(
+                            recap = recap,
+                            leftOff = false,
+                        )
+                    }
+                }
+                else -> {
+                    if (ready?.refreshFailed == true) {
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .v460a_chapters_failed_cached,
+                            ),
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                        )
+                        OutlinedButton(
+                            onClick = onRetry,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .v460a_chapters_retry,
+                                ),
+                            )
+                        }
+                    }
+                    if (recap != null) {
+                        PodcastResumeRecapLines(
+                            recap = recap,
+                            leftOff = !isLoadedFocus,
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            R.string.v460a_chapters_tap_note,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    chapters.forEachIndexed { index, chapter ->
+                        val isCurrent = isLoadedFocus &&
+                            chapter.startMs == currentStartMs
+                        val spokenTime =
+                            formatSpokenDurationMillis(
+                                chapter.startMs,
+                            )
+                        val rowLabel = if (
+                            isCurrent && isPlaying
+                        ) {
+                            stringResource(
+                                R.string
+                                    .v460a_chapter_now_a11y,
+                                index + 1, chapters.size,
+                                spokenTime, chapter.title,
+                            )
+                        } else {
+                            stringResource(
+                                R.string
+                                    .v460a_chapter_row_a11y,
+                                index + 1, chapters.size,
+                                spokenTime, chapter.title,
+                            )
+                        }
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            FlowRow(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp),
+                                verticalArrangement =
+                                    Arrangement.spacedBy(4.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val nowMs = System
+                                            .currentTimeMillis()
+                                        val tapKey =
+                                            focusVideoId + ":" +
+                                                chapter.startMs
+                                        if (PodcastChapterPolicy
+                                                .tapAllowed(
+                                                    lastTapKey,
+                                                    lastTapAtMs,
+                                                    tapKey,
+                                                    nowMs,
+                                                )
+                                        ) {
+                                            lastTapKey = tapKey
+                                            lastTapAtMs = nowMs
+                                            unavailable =
+                                                !onTapChapter(
+                                                    chapter,
+                                                )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .semantics {
+                                            contentDescription =
+                                                rowLabel
+                                        },
+                                ) {
+                                    Text(
+                                        "▶ " +
+                                            formatDurationMillis(
+                                                chapter.startMs,
+                                            ),
+                                    )
+                                }
+                                Text(
+                                    text = chapter.title,
+                                    style = MaterialTheme
+                                        .typography.titleSmall,
+                                    modifier = Modifier
+                                        .padding(top = 12.dp),
+                                )
+                            }
+                            if (isCurrent && isPlaying) {
+                                Text(
+                                    text = stringResource(
+                                        R.string
+                                            .v460a_chapter_now,
+                                    ),
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme.primary,
+                                    modifier = Modifier
+                                        .semantics {
+                                            liveRegion =
+                                                LiveRegionMode
+                                                    .Polite
+                                        },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * Episode notes timeline panel (v4.58 slice A).
  *
  * Notes only: the header count is the note count, rows are
@@ -5427,6 +6301,252 @@ private fun PodcastNotesPanel(
             },
         )
     }
+}
+
+
+/**
+ * Offline integrity card (v4.60 slice C): check
+ * button, honest all-OK line, the separate repair
+ * queue and kept old copies. One column, wrapping
+ * text and FlowRow buttons, so 360dp Urdu/English
+ * never collides; every action is a confirm dialog
+ * owned by the screen, never a single tap.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PodcastRepairCard(
+    repairQueue: List<PodcastRepairItem>,
+    repairBackups: List<PodcastRepairBackup>,
+    scanning: Boolean,
+    hasDownloaded: Boolean,
+    onCheckNow: () -> Unit,
+    onRepair: (PodcastRepairItem) -> Unit,
+    onDeleteBackup: (PodcastRepairBackup) -> Unit,
+    onRestoreBackup: (PodcastRepairBackup) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.pc_repair_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.pc_repair_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement =
+                    Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onCheckNow,
+                    enabled = !scanning,
+                ) {
+                    Text(
+                        stringResource(
+                            if (scanning) {
+                                R.string.pc_repair_checking
+                            } else {
+                                R.string.pc_repair_check_now
+                            },
+                        ),
+                    )
+                }
+            }
+            if (hasDownloaded && repairQueue.isEmpty() &&
+                !scanning
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.pc_repair_all_ok,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (repairQueue.isNotEmpty()) {
+                Text(
+                    text = stringResource(
+                        R.string.pc_repair_queue_title,
+                        repairQueue.size,
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                repairQueue.forEach { item ->
+                    Column(
+                        verticalArrangement =
+                            Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (item.show.isNotBlank()) {
+                            Text(
+                                text = item.show,
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                podcastRepairReasonRes(
+                                    item.reason,
+                                ),
+                            ),
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.pc_repair_item_sizes,
+                                formatFileSize(
+                                    item.storedSizeBytes,
+                                ),
+                                if (item.actualSizeBytes < 0L) {
+                                    formatFileSize(0L)
+                                } else {
+                                    formatFileSize(
+                                        item.actualSizeBytes,
+                                    )
+                                },
+                            ),
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            verticalArrangement =
+                                Arrangement.spacedBy(4.dp),
+                        ) {
+                            Button(
+                                onClick = { onRepair(item) },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.pc_repair_button,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            repairBackups.forEach { backup ->
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.pc_repair_backup_title,
+                            formatFileSize(backup.sizeBytes),
+                        ),
+                        style = MaterialTheme.typography
+                            .titleSmall,
+                    )
+                    Text(
+                        text = backup.title,
+                        style = MaterialTheme.typography
+                            .bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(
+                            if (backup.replacementVerified) {
+                                R.string
+                                    .pc_repair_backup_verified
+                            } else {
+                                R.string
+                                    .pc_repair_backup_waiting
+                            },
+                        ),
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (backup.canDelete) {
+                            OutlinedButton(
+                                onClick = {
+                                    onDeleteBackup(backup)
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .pc_repair_backup_delete,
+                                    ),
+                                )
+                            }
+                        }
+                        if (!backup.replacementVerified) {
+                            OutlinedButton(
+                                onClick = {
+                                    onRestoreBackup(backup)
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .pc_repair_backup_restore,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Salees reason line per repair verdict (EN/UR). */
+private fun podcastRepairReasonRes(
+    reason: PodcastRepairReason,
+): Int = when (reason) {
+    PodcastRepairReason.MISSING_FILE ->
+        R.string.pc_repair_reason_missing
+    PodcastRepairReason.UNSAFE_NAME ->
+        R.string.pc_repair_reason_unsafe
+    PodcastRepairReason.EMPTY_FILE ->
+        R.string.pc_repair_reason_empty
+    PodcastRepairReason.TOO_SMALL ->
+        R.string.pc_repair_reason_too_small
+    PodcastRepairReason.UNPLAYABLE ->
+        R.string.pc_repair_reason_unplayable
+    PodcastRepairReason.NO_AUDIO ->
+        R.string.pc_repair_reason_no_audio
+    PodcastRepairReason.TRUNCATED ->
+        R.string.pc_repair_reason_truncated
+    PodcastRepairReason.SIZE_SHRUNK ->
+        R.string.pc_repair_reason_shrunk
+    PodcastRepairReason.WRONG_DURATION ->
+        R.string.pc_repair_reason_wrong_duration
 }
 
 /** "1x", "1.25x", "1.5x", "2x" — no trailing ".0". */

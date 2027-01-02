@@ -58,6 +58,23 @@ sealed interface PlaylistQueueState {
     ) : PlaylistQueueState
 }
 
+/**
+ * Link Doctor preflight state (v4.60 slice B).
+ * Ready carries the inspection even when its
+ * metadata read failed, so the owned/queued marks
+ * still show beside the error and Retry.
+ */
+sealed interface LinkDoctorState {
+    data object Idle : LinkDoctorState
+
+    data class Loading(val url: String) : LinkDoctorState
+
+    data class Ready(
+        val url: String,
+        val inspection: DownloadEngine.LinkDoctorInspection,
+    ) : LinkDoctorState
+}
+
 class DownloadViewModel(
     private val engine: DownloadEngine,
     private val settings: SettingsStore,
@@ -273,6 +290,59 @@ class DownloadViewModel(
                 PlaylistQueueState.Done(tally, category)
         }
     }
+    private val _linkDoctor =
+        MutableStateFlow<LinkDoctorState>(
+            LinkDoctorState.Idle,
+        )
+    val linkDoctor: StateFlow<LinkDoctorState> =
+        _linkDoctor.asStateFlow()
+
+    private var linkDoctorJob: Job? = null
+
+    /**
+     * Run the read-only Link Doctor check for [url]
+     * (v4.60 slice B). A newer check cancels the
+     * older read, so a slow first link can never
+     * overwrite the card for a second one. Nothing
+     * here queues or blocks a download.
+     */
+    fun inspectLink(url: String) {
+        linkDoctorJob?.cancel()
+        _linkDoctor.value = LinkDoctorState.Loading(url)
+        linkDoctorJob = viewModelScope.launch {
+            try {
+                val inspection = engine.inspectLink(url)
+                _linkDoctor.value =
+                    LinkDoctorState.Ready(url, inspection)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _linkDoctor.value = LinkDoctorState.Ready(
+                    url,
+                    DownloadEngine.LinkDoctorInspection(
+                        metadata = null,
+                        ownedSections = emptySet(),
+                        queuedSections = emptySet(),
+                        error = e.message,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Retry the doctor check exactly as asked. */
+    fun retryLinkDoctor() {
+        val ready = _linkDoctor.value as?
+            LinkDoctorState.Ready ?: return
+        inspectLink(ready.url)
+    }
+
+    fun clearLinkDoctor() {
+        linkDoctorJob?.cancel()
+        linkDoctorJob = null
+        _linkDoctor.value = LinkDoctorState.Idle
+    }
+
     fun cancel() = engine.cancelCurrent()
     fun clearState() = engine.reset()
 

@@ -1300,6 +1300,37 @@ class PodcastViewModel(
     ): Int = PodcastSubscriptionManager
         .cleanupPlayed(confirmed, selectedIds)
 
+    // v4.60 slice C: offline integrity repair queue.
+    // Scan is read-only; repair/restore/delete each
+    // need the user's explicit confirmation in the UI.
+    val repairQueue: StateFlow<List<PodcastRepairItem>> =
+        PodcastDownloadManager.repairQueue
+    val repairBackups: StateFlow<List<PodcastRepairBackup>> =
+        PodcastDownloadManager.repairBackups
+    val repairScanning: StateFlow<Boolean> =
+        PodcastDownloadManager.repairScanning
+
+    fun scanOfflineIntegrity(force: Boolean = false) =
+        PodcastDownloadManager.scanOfflineIntegrity(force)
+
+    fun startEpisodeRepair(
+        id: String,
+        confirmed: Boolean,
+    ): Boolean = PodcastDownloadManager
+        .startEpisodeRepair(id, confirmed)
+
+    fun restoreRepairBackup(
+        id: String,
+        confirmed: Boolean,
+    ): Boolean = PodcastDownloadManager
+        .restoreRepairBackup(id, confirmed)
+
+    fun deleteRepairBackup(
+        backupFileName: String,
+        confirmed: Boolean,
+    ): Boolean = PodcastDownloadManager
+        .deleteRepairBackup(backupFileName, confirmed)
+
     fun updateEpisodePosition(
         id: String,
         positionMs: Long,

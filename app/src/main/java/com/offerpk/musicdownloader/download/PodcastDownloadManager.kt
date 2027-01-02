@@ -9,6 +9,8 @@ import android.net.Network
 import androidx.core.content.ContextCompat
 import com.offerpk.musicdownloader.R
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -127,6 +129,31 @@ object PodcastDownloadManager {
     val storageBanner: StateFlow<PodcastStorageBanner?> =
         _storageBanner.asStateFlow()
 
+    // v4.60 slice C: offline integrity repair queue.
+    // A scan only reads downloaded episode files
+    // (size + playable probe); broken/incomplete ones
+    // wait here, separate from the download queue,
+    // until the user confirms a repair. Kept old
+    // copies wait in [repairBackups] for their own
+    // explicit delete decision — never auto-deleted.
+    private val _repairQueue =
+        MutableStateFlow<List<PodcastRepairItem>>(emptyList())
+    val repairQueue: StateFlow<List<PodcastRepairItem>> =
+        _repairQueue.asStateFlow()
+    private val _repairBackups =
+        MutableStateFlow<List<PodcastRepairBackup>>(emptyList())
+    val repairBackups: StateFlow<List<PodcastRepairBackup>> =
+        _repairBackups.asStateFlow()
+    private val _repairScanning = MutableStateFlow(false)
+    val repairScanning: StateFlow<Boolean> =
+        _repairScanning.asStateFlow()
+    private val repairScanRunning = AtomicBoolean(false)
+    @Volatile
+    private var lastRepairScanAtMs: Long = 0L
+    /** Episodes whose downloaded file a scan verified. */
+    private val verifiedOfflineIds: MutableSet<String> =
+        Collections.synchronizedSet(mutableSetOf())
+
     /**
      * Last measured podcast-folder free bytes; -1 =
      * unknown (never halts). Measured on queue/start/
@@ -219,6 +246,11 @@ object PodcastDownloadManager {
         // banner/FGS truth lands) from process start.
         refreshStorageFreeBytes()
         publishStatus()
+        // v4.60 slice C: first offline integrity
+        // scan (read-only, IO) so a file broken
+        // while the app was away is already in the
+        // repair queue when the tab opens.
+        scanOfflineIntegrity()
         scope.launch {
             downloadEngine.engineReady.collect { ready ->
                 if (ready) refreshEpisodeQueue()
@@ -988,6 +1020,15 @@ object PodcastDownloadManager {
                             show = result.show,
                             durationMs = result.durationMs,)
         }
+                    // v4.60 slice C: verify the landed
+                    // file at once — a repair backup
+                    // becomes deletable only after this
+                    // replacement is scan-clean, and the
+                    // backup list refreshes with it.
+                    scanOfflineIntegrity(
+                        force = true,
+                        onlyEpisodeId = next.id,
+                    )
                     onAutoSlotFreed?.invoke()
                     startNextEpisodeDownload()
                 }
@@ -1006,6 +1047,11 @@ object PodcastDownloadManager {
             PodcastEpisodePlanner.markFailed(
                             current, next.id,)
         }
+                    // v4.60 slice C: a failed repair
+                    // puts the kept old copy back, so
+                    // the episode is exactly as it was
+                    // before the repair started.
+                    restoreRepairBackup(next.id, confirmed = true)
                     onAutoSlotFreed?.invoke()
                     startNextEpisodeDownload()
                 }
@@ -1155,6 +1201,380 @@ object PodcastDownloadManager {
                 current, id, userDeleted = userDeleted,
             )
         }
+        // v4.60 slice C: the row is no longer
+        // downloaded, so it leaves the repair queue;
+        // any kept repair backup stays listed for
+        // its own explicit decision.
+        _repairQueue.value =
+            _repairQueue.value.filter { it.episodeId != id }
+        verifiedOfflineIds.remove(id)
+        refreshRepairBackups()
+        return true
+    }
+
+
+    /**
+     * Offline integrity scan (v4.60 slice C):
+     * read-only local check of every downloaded
+     * episode — file size on disk plus the playable
+     * probe ([DownloadIntegrity.verify]) against the
+     * episode's own duration. Broken/incomplete
+     * episodes go to the separate [repairQueue];
+     * nothing is deleted, moved, renamed, re-queued
+     * or status-changed by a scan, and no episode
+     * ever enters a library queue. Runs on IO, one
+     * at a time, automatic re-scans throttled;
+     * [onlyEpisodeId] re-checks one landed file and
+     * merges its verdict (repair replacement proof).
+     */
+    fun scanOfflineIntegrity(
+        force: Boolean = false,
+        onlyEpisodeId: String? = null,
+    ) {
+        val eng = engine ?: return
+        val now = System.currentTimeMillis()
+        if (onlyEpisodeId == null &&
+            !PodcastOfflineIntegrityPolicy.scanDue(
+                lastRepairScanAtMs, now, force,
+            )
+        ) {
+            return
+        }
+        if (!repairScanRunning.compareAndSet(false, true)) {
+            return
+        }
+        _repairScanning.value = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                val snapshot = _episodes.value
+                val targets = snapshot.filter { episode ->
+                    episode.status ==
+                        PodcastDownloadStatus.DOWNLOADED &&
+                        (onlyEpisodeId == null ||
+                            episode.id == onlyEpisodeId)
+                }
+                val findings = targets.mapNotNull { episode ->
+                    assessDownloaded(eng, episode)
+                }
+                val current = _episodes.value
+                if (onlyEpisodeId == null) {
+                    _repairQueue.value =
+                        PodcastOfflineIntegrityPolicy
+                            .repairQueue(current, findings)
+                    val brokenIds = findings
+                        .map { it.episodeId }.toSet()
+                    synchronized(verifiedOfflineIds) {
+                        verifiedOfflineIds.clear()
+                        verifiedOfflineIds.addAll(
+                            targets.map { it.id }
+                                .filter { it !in brokenIds },
+                        )
+                    }
+                    lastRepairScanAtMs =
+                        System.currentTimeMillis()
+                } else {
+                    val finding = findings.firstOrNull()
+                    val merged = _repairQueue.value
+                        .filter { it.episodeId != onlyEpisodeId } +
+                        listOfNotNull(finding)
+                    _repairQueue.value =
+                        PodcastOfflineIntegrityPolicy
+                            .repairQueue(current, merged)
+                    if (finding == null &&
+                        targets.isNotEmpty()
+                    ) {
+                        verifiedOfflineIds.add(onlyEpisodeId)
+                    } else {
+                        verifiedOfflineIds.remove(onlyEpisodeId)
+                    }
+                }
+                _repairBackups.value = computeRepairBackups()
+            } finally {
+                repairScanRunning.set(false)
+                _repairScanning.value = false
+            }
+        }
+    }
+
+    /** One downloaded episode's local verdict. */
+    private fun assessDownloaded(
+        eng: DownloadEngine,
+        episode: PodcastEpisode,
+    ): PodcastRepairItem? {
+        val name = episode.fileName
+        if (name == null ||
+            !PodcastEpisodePlanner
+                .isSafePodcastFileName(name)
+        ) {
+            return PodcastOfflineIntegrityPolicy.assess(
+                episode, null, null,
+            )
+        }
+        val file = File(eng.podcastDir, name)
+        if (!file.isFile) {
+            return PodcastOfflineIntegrityPolicy.assess(
+                episode, null, null,
+            )
+        }
+        val integrity = DownloadIntegrity.verify(
+            file,
+            expectedDurationSec = episode.durationMs / 1000L,
+            isVideo = false,
+        )
+        return PodcastOfflineIntegrityPolicy.assess(
+            episode, file.length(), integrity.reason,
+        )
+    }
+
+    /** Kept old copies in the podcast folder, by name. */
+    private fun computeRepairBackups(
+    ): List<PodcastRepairBackup> {
+        val eng = engine ?: return emptyList()
+        val files = eng.podcastDir.listFiles() ?: return emptyList()
+        val queueIds = _repairQueue.value
+            .map { it.episodeId }.toSet()
+        return files
+            .filter { file ->
+                file.isFile &&
+                    PodcastOfflineIntegrityPolicy
+                        .isRepairBackupName(file.name)
+            }
+            .mapNotNull { file ->
+                val episodeId = PodcastOfflineIntegrityPolicy
+                    .backupEpisodeId(file.name)
+                    ?: return@mapNotNull null
+                val episode = _episodes.value
+                    .firstOrNull { it.id == episodeId }
+                PodcastRepairBackup(
+                    episodeId = episodeId,
+                    title = episode?.title
+                        ?.ifBlank { episodeId } ?: episodeId,
+                    backupFileName = file.name,
+                    sizeBytes = file.length(),
+                    replacementVerified =
+                        episode?.status ==
+                        PodcastDownloadStatus.DOWNLOADED &&
+                        episodeId in verifiedOfflineIds &&
+                        episodeId !in queueIds,
+                    canDelete =
+                        (episode?.status ==
+                            PodcastDownloadStatus.DOWNLOADED &&
+                            episodeId in verifiedOfflineIds &&
+                            episodeId !in queueIds) ||
+                            (episode?.userDeleted == true &&
+                                episode?.status ==
+                                PodcastDownloadStatus
+                                    .NOT_DOWNLOADED),
+                )
+            }
+            .sortedBy { it.backupFileName }
+    }
+
+    /** Re-list kept old copies (IO, read-only). */
+    fun refreshRepairBackups() {
+        if (engine == null) return
+        scope.launch(Dispatchers.IO) {
+            _repairBackups.value = computeRepairBackups()
+        }
+    }
+
+    /**
+     * Start a confirmed repair (v4.60 slice C): the
+     * old file is renamed to a repair backup in the
+     * same podcast folder — never deleted — and a
+     * fresh copy is queued through the normal manual
+     * podcast queue, so Wi-Fi-only, budget, schedule
+     * and storage gates all apply exactly as for any
+     * manual download. A missing file needs no
+     * backup; its kept partial (if any) resumes.
+     * Returns false, changing nothing, without
+     * confirmation, for a stale/double tap, or when
+     * the rename cannot be done safely.
+     */
+    fun startEpisodeRepair(
+        id: String,
+        confirmed: Boolean,
+    ): Boolean {
+        val eng = engine ?: return false
+        val episode = _episodes.value
+            .firstOrNull { it.id == id }
+        val inQueue = _repairQueue.value
+            .any { it.episodeId == id }
+        if (!PodcastOfflineIntegrityPolicy.canStartRepair(
+                episode, inQueue, confirmed,
+            )
+        ) {
+            return false
+        }
+        val name = episode?.fileName
+        if (name != null &&
+            PodcastEpisodePlanner
+                .isSafePodcastFileName(name)
+        ) {
+            val file = File(eng.podcastDir, name)
+            if (file.isFile) {
+                if (file.parentFile?.canonicalPath !=
+                    eng.podcastDir.canonicalPath
+                ) {
+                    return false
+                }
+                val now = System.currentTimeMillis()
+                var counter = 0
+                var backup: File? = null
+                while (backup == null && counter <= 99) {
+                    val candidateName =
+                        PodcastOfflineIntegrityPolicy
+                            .backupFileName(name, now, counter)
+                            ?: return false
+                    val candidate = File(
+                        eng.podcastDir, candidateName,
+                    )
+                    if (!candidate.exists()) {
+                        backup = candidate
+                    }
+                    counter++
+                }
+                val target = backup ?: return false
+                if (!file.renameTo(target) ||
+                    !target.isFile || file.exists()
+                ) {
+                    _episodeError.value =
+                        appContext?.getString(
+                            R.string.pc_repair_failed,
+                        )
+                    return false
+                }
+            }
+        }
+        updateEpisodes { current ->
+            PodcastRepairPlanner.prepareRepair(current, id)
+        }
+        _repairQueue.value =
+            _repairQueue.value.filter { it.episodeId != id }
+        verifiedOfflineIds.remove(id)
+        refreshRepairBackups()
+        queueEpisodeDownload(id)
+        return true
+    }
+
+    /**
+     * Put a kept old copy back (v4.60 slice C). The
+     * automatic call after a failed replacement
+     * passes [confirmed] = true internally — it is
+     * undoing our own repair, deleting nothing. A
+     * user tap after cancelling a repair must pass
+     * its own explicit confirmation. Both files stay
+     * untouched when a new final file is in the way
+     * or a verified replacement already landed.
+     */
+    fun restoreRepairBackup(
+        id: String,
+        confirmed: Boolean,
+    ): Boolean {
+        if (!confirmed) return false
+        val eng = engine ?: return false
+        val episode = _episodes.value
+            .firstOrNull { it.id == id }
+        if (episode?.status ==
+            PodcastDownloadStatus.DOWNLOADED ||
+            episode?.status ==
+            PodcastDownloadStatus.DOWNLOADING
+        ) {
+            return false
+        }
+        val backup = eng.podcastDir.listFiles()
+            ?.filter { file ->
+                file.isFile &&
+                    PodcastOfflineIntegrityPolicy
+                        .backupEpisodeId(file.name) == id
+            }
+            ?.maxByOrNull { it.name }
+            ?: return false
+        val originalName = PodcastOfflineIntegrityPolicy
+            .originalFileName(backup.name) ?: return false
+        val target = File(eng.podcastDir, originalName)
+        val replacementVerified =
+            episode?.status ==
+                PodcastDownloadStatus.DOWNLOADED &&
+                id in verifiedOfflineIds
+        if (!PodcastOfflineIntegrityPolicy.canRestoreBackup(
+                backupExists = backup.isFile,
+                targetExists = target.exists(),
+                replacementVerified = replacementVerified,
+            )
+        ) {
+            refreshRepairBackups()
+            return false
+        }
+        if (backup.parentFile?.canonicalPath !=
+            eng.podcastDir.canonicalPath ||
+            !backup.renameTo(target) || !target.isFile
+        ) {
+            refreshRepairBackups()
+            return false
+        }
+        updateEpisodes { current ->
+            PodcastRepairPlanner.restoreBackup(
+                current, id, originalName, target.length(),
+            )
+        }
+        refreshRepairBackups()
+        // The restored copy is the broken one: it
+        // re-enters the repair queue honestly.
+        scanOfflineIntegrity(force = true, onlyEpisodeId = id)
+        return true
+    }
+
+    /**
+     * Delete ONE kept old copy (v4.60 slice C): only
+     * with explicit confirmation, only a well-formed
+     * repair backup directly inside the podcast
+     * folder, and only after the replacement landed
+     * and scan-verified — or after the user already
+     * explicitly deleted that episode's download.
+     * No bulk delete, no wipe, ever.
+     */
+    fun deleteRepairBackup(
+        backupFileName: String,
+        confirmed: Boolean,
+    ): Boolean {
+        val eng = engine ?: return false
+        val episodeId = PodcastOfflineIntegrityPolicy
+            .backupEpisodeId(backupFileName) ?: return false
+        val episode = _episodes.value
+            .firstOrNull { it.id == episodeId }
+        val replacementVerified =
+            episode?.status ==
+                PodcastDownloadStatus.DOWNLOADED &&
+                episodeId in verifiedOfflineIds &&
+                _repairQueue.value
+                    .none { it.episodeId == episodeId }
+        val userDeletedDownload =
+            episode?.userDeleted == true &&
+                episode?.status ==
+                PodcastDownloadStatus.NOT_DOWNLOADED
+        if (!PodcastOfflineIntegrityPolicy.canDeleteBackup(
+                confirmed = confirmed,
+                backupName = backupFileName,
+                replacementVerified = replacementVerified,
+                userDeletedDownload = userDeletedDownload,
+            )
+        ) {
+            return false
+        }
+        val file = File(eng.podcastDir, backupFileName)
+        if (file.parentFile?.canonicalPath !=
+            eng.podcastDir.canonicalPath || !file.isFile
+        ) {
+            return false
+        }
+        if (!file.delete()) {
+            _episodeError.value = appContext?.getString(
+                R.string.pc_repair_failed,
+            )
+            return false
+        }
+        refreshRepairBackups()
         return true
     }
 
