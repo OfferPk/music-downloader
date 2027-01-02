@@ -1005,6 +1005,19 @@
     <string name="pc_storage_title">شو کے حساب سے پوڈکاسٹ ذخیرہ</string>
     <string name="pc_storage_total">کل ڈاؤن لوڈ شدہ اقساط: %1$s</string>
     <string name="pc_storage_show">%1$s — %2$s</string>
+    <string name="pc_storage_show_detail">%1$d ڈاؤن لوڈ شدہ اقساط · سنی ہوئی %2$d (%3$s) · نہ سنی %4$d (%5$s)</string>
+    <string name="pc_storage_unknown_size">%1$d ڈاؤن لوڈ شدہ اقساط کا سائز معلوم نہیں: اقساط میں گنی گئی ہیں، ایم بی میں نہیں۔</string>
+    <string name="pc_storage_budget_title">پوڈکاسٹ ذخیرے کا بجٹ</string>
+    <string name="pc_storage_budget_note">صرف اسی فون پر — بیک اپ میں کبھی نہیں اور Gemini کو کبھی نہیں بھیجا جاتا۔ صرف تنبیہ ہے: کچھ خود حذف نہیں ہوتا اور ڈاؤن لوڈ نہیں رکتی۔</string>
+    <string name="pc_storage_budget_off">بند</string>
+    <string name="pc_storage_budget_ok">%2$s بجٹ میں سے %1$s استعمال (%3$d%%) · %4$s باقی</string>
+    <string name="pc_storage_budget_near">بجٹ کے قریب: %2$s میں سے %1$s استعمال (%3$d%%) · %4$s باقی</string>
+    <string name="pc_storage_budget_over">بجٹ سے %1$s زیادہ: %3$s میں سے %2$s استعمال (%4$d%%)۔ کچھ حذف نہیں ہوا — جگہ واپس چاہیے تو نیچے پرانی سنی ہوئی اقساط دیکھ لیں۔</string>
+    <string name="pc_old_played_button">پرانی سنی ہوئی دیکھیں (30+ دن، %1$d · %2$s)</string>
+    <string name="pc_old_played_title">پرانی سنی ہوئی اقساط</string>
+    <string name="pc_old_played_body">30 یا زیادہ دن پہلے شامل کی گئی سنی ہوئی ڈاؤن لوڈ اقساط، سب سے پرانی پہلے۔ اس فہرست سے کچھ خود حذف نہیں ہوتا — صرف نشان لگی فائلیں حذف ہوں گی، اور صرف تب جب آپ حذف دبائیں۔ اقساط فہرست میں رہیں گی اور دوبارہ ڈاؤن لوڈ ہو سکیں گی۔ نہ سنی اقساط اور آپ کی گانوں، نعت اور قوالی لائبریری کبھی نہیں چھیڑی جاتی۔</string>
+    <string name="pc_old_played_item_desc">%1$s · %2$s · %3$d دن پہلے شامل</string>
+    <string name="pc_old_played_delete">نشان لگی پرانی سنی ہوئی حذف کریں</string>
     <string name="pc_manager_note">جو اقساط آپ شامل کریں وہ گانوں، نعت اور قوالی لائبریری سے الگ رہتی ہیں۔ ڈاؤن لوڈ آپ کی مرضی ہے: اقساط اپنی الگ قطار میں ایک ایک کر کے پس منظر میں ڈاؤن لوڈ ہوتی ہیں (پیش رفت ڈاؤن لوڈ اطلاع میں دکھتی ہے، اپنے الگ پوڈکاسٹ منسوخ بٹن کے ساتھ)، صرف Wi-Fi پر ڈاؤن لوڈ کا خیال رکھا جاتا ہے، اور ہر قسط اپنا جاری رکھنے کا مقام اور سنا/نہ سنا یاد رکھتی ہے۔ ڈاؤن لوڈ شدہ قسط حذف کرنے سے پہلے ہمیشہ پوچھا جاتا ہے اور لائبریری کا گانا کبھی نہیں چھیڑا جاتا۔</string>
     <string name="pc_subs_title">سبسکرپشنز</string>
     <string name="pc_subs_hint">چینل یا پلے لسٹ کا ربط، یا @handle</string>
@@ -1255,6 +1268,12 @@
     <string name="metadata_undo">واپس لیں</string>
     <string name="metadata_undone">آخری معلومات کی تبدیلی واپس کر دی گئی (%1$d ٹریک)۔</string>
     <string name="metadata_undo_failed">%1$d ٹریک کی واپسی مکمل نہیں ہو سکی؛ وہ ویسے ہی چھوڑ دیے گئے ہیں۔</string>
+    <string name="songs_metadata_preview_title">ڈاؤن لوڈ سے پہلے جانچ لیں</string>
+    <string name="songs_metadata_preview_cover">ماخذ سے گانے کا سرورق</string>
+    <string name="songs_metadata_preview_no_cover">ماخذ نے کوئی سرورق نہیں بتایا</string>
+    <string name="songs_metadata_preview_section">اس حصے میں محفوظ کریں</string>
+    <string name="songs_metadata_preview_note">یہ اوپر والے عنوان، فنکار اور البم کے ساتھ %1$s میں ڈاؤن لوڈ ہوگا۔ البم خالی چھوڑا تو خالی ہی رہے گا — کچھ بھی اندازے سے نہیں بھرا جائے گا۔ سرورق ماخذ سے آئے گا۔</string>
+    <string name="songs_metadata_preview_save_download">محفوظ کریں اور ڈاؤن لوڈ کریں</string>
     <string name="bulk_metadata_button">گلوکار/البم درست کریں</string>
     <string name="bulk_metadata_title">گلوکار / البم درست کریں</string>
     <string name="bulk_metadata_body">چنے ہوئے %1$d گانوں پر ایک ہی گلوکار اور/یا البم لگائیں۔ جو خانہ خالی چھوڑیں گے وہ ویسا ہی رہے گا۔ نام، سال، صنف، حصہ اور فائل کے نام کبھی نہیں بدلتے۔</string>
@@ -3018,4 +3037,6 @@
     <string name="v462c_driving_mode">ڈرائیونگ موڈ</string>
     <string name="v462c_next_episode">اگلی</string>
     <string name="v462c_no_next_episode">ابھی اگلی قسط نہیں ہے</string>
+    <string name="v463c_wifi_queue_priority">وائی فائی قطار: جو شو آپ زیادہ سنتے ہیں وہ پہلے ڈاؤن لوڈ ہو گا۔ یہ ترتیب صرف اسی فون میں رہتی ہے۔</string>
+    <string name="v463c_wifi_queue_pinned">اپ نیکسٹ میں پن شدہ: پن کی ترتیب سب سے پہلے رہے گی۔</string>
 </resources>

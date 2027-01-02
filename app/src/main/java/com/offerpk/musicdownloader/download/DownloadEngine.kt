@@ -15,6 +15,8 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.ExactCategoryCopyPolicy
+import com.offerpk.musicdownloader.data.MetadataTagWriter
+import com.offerpk.musicdownloader.data.TrackMetadata
 import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.diagnostics.SecretScrub
@@ -6119,10 +6121,10 @@ context.getString(R.string.err_file_missing_song),
                 compareBy<File> { it.lastModified() }
                     .thenBy { it.extension.lowercase() == "jpg" },
             )
-        val title = MetadataCleaner.cleanTitle(
+        var title = MetadataCleaner.cleanTitle(
             info.fulltitle ?: info.title ?: audioFile.nameWithoutExtension,
         )
-        val uploader = MetadataCleaner.cleanArtist(info.uploader)
+        var uploader = MetadataCleaner.cleanArtist(info.uploader)
         // v4.13: every live copy, exact section only.
         // Explicit chip wins; auto preserves a sole
         // Naat/Qawwali copy, else classifies. Another
@@ -6157,6 +6159,26 @@ context.getString(R.string.err_file_missing_song),
             existingCopies, category.name,
         )
         if (categoryOverride == null) nextDownloadCategory = null
+        // Pre-download edited metadata (v4.63 slice B):
+        // exact videoId + exact section only, so an edit
+        // confirmed for Songs can never rename the Naat or
+        // Qawwali copy, and an auto-classified landing in a
+        // different section keeps the source values. The
+        // user's confirmed title/artist win over the messy
+        // upload values everywhere below (public file name,
+        // publish, library row); album is applied to the
+        // row after the merge. No edit = source truth,
+        // exactly as before.
+        val editedMetadata = SongsMetadataPreview.lookup(
+            settings.pendingEditedMetadata,
+            videoId,
+            category,
+            System.currentTimeMillis(),
+        )
+        if (editedMetadata != null) {
+            title = editedMetadata.title
+            uploader = editedMetadata.artist
+        }
         // Publish gate (v4.50 Core 4), BEFORE the
         // category move, the public publish and the
         // library insert: a fresh tombstone/REMOVED
@@ -6184,8 +6206,36 @@ context.getString(R.string.err_file_missing_song),
         // the library row still points at.
         val sourceLength = audioFile.length()
         val finalAudio = CategoryCopyGuard.safeMove(audioFile, movedAudio)
+        // Size proof is read BEFORE the tag write below,
+        // which legitimately changes the file length.
         val safeMoveSizeMatch =
             finalAudio.isFile && finalAudio.length() == sourceLength
+        // Edited metadata into the mp3 tag too (v4.63 slice
+        // B), before the public publish so the published
+        // copy carries it. The tag writer only replaces the
+        // ID3 region and leaves the original untouched on
+        // failure; year/genre the download embedded are
+        // carried over, never dropped by an edit that never
+        // showed them. Best-effort: the library row below
+        // is the confirmed save either way, and a non-mp3
+        // file is library-only, as in the metadata editor.
+        if (editedMetadata != null && finalAudio.isFile) {
+            runCatching {
+                val embedded =
+                    MetadataTagWriter.readMp3Metadata(finalAudio)
+                MetadataTagWriter.writeMp3Metadata(
+                    finalAudio,
+                    TrackMetadata(
+                        title = editedMetadata.title,
+                        artist = editedMetadata.artist,
+                        album = editedMetadata.album
+                            ?: embedded?.album,
+                        year = embedded?.year,
+                        genre = embedded?.genre,
+                    ),
+                )
+            }
+        }
         // Publish to public Music/MusicDownloader/<Category> so other
         // players see the song, sections never mix in external
         // browsers, and uninstalling the app does not delete it. On
@@ -6216,7 +6266,7 @@ context.getString(R.string.err_file_missing_song),
         // count, custom cover and edited metadata all survive.
         // addSong updates an existing row in place (no REPLACE
         // insert, whose cascade delete wiped those references).
-        val song = RedownloadProtection.merge(
+        val mergedSong = RedownloadProtection.merge(
             existing = existing,
             fresh = RedownloadProtection.Downloaded(
                 videoId = videoId,
@@ -6234,6 +6284,22 @@ context.getString(R.string.err_file_missing_song),
             ),
             now = System.currentTimeMillis(),
         )
+        // The confirmed pre-download edit wins on the row
+        // itself (v4.63 slice B): the merge above keeps an
+        // older library edit's title/artist on a re-download,
+        // but this edit was confirmed just now for THIS
+        // download. Album blank in the preview means "not
+        // set", so an existing album is kept, never erased
+        // by a field the source never filled.
+        val song = if (editedMetadata != null) {
+            mergedSong.copy(
+                title = editedMetadata.title,
+                uploader = editedMetadata.artist,
+                album = editedMetadata.album ?: mergedSong.album,
+            )
+        } else {
+            mergedSong
+        }
         // Publish not proven (R1): private file stays the
         // library path, the failure is recorded and retried
         // at next app start — never silent, never deleted.
@@ -6274,6 +6340,17 @@ context.getString(R.string.err_file_missing_song),
             throw CancellationException()
         }
         repository.addSong(song)
+        // The edit has landed on the row: consume only its
+        // own store line (v4.63 slice B). Other sections'
+        // lines for the same video stay for their downloads.
+        if (editedMetadata != null) {
+            settings.pendingEditedMetadata =
+                SongsMetadataPreview.remove(
+                    settings.pendingEditedMetadata,
+                    videoId,
+                    category,
+                )
+        }
         // Done gate (R1): file, size, integrity, move and
         // library row all proven, else the true reason —
         // the file and row stay, nothing is deleted.

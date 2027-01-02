@@ -58,11 +58,23 @@ object PodcastQueueJobs {
         val autoWifiOnly: Boolean,
         /**
          * 1-based place among queued/waiting episodes in
-         * saved order; null while downloading or failed.
+         * real start order (v4.63 slice C: pin tartib,
+         * then zyada-suna show in the Wi-Fi cohort);
+         * null while downloading or failed.
          */
         val position: Int?,
         /** Scheduler truth for a schedule-held job (v4.24). */
         val scheduleReason: ScheduleWaitReason? = null,
+        /**
+         * Auto Wi-Fi work ordered by show listening
+         * (v4.63 slice C): its card says so, and
+         * move-to-front is not offered — pinning in
+         * Up Next or a manual Download tap is the
+         * user's way to put it first.
+         */
+        val wifiPriority: Boolean = false,
+        /** Pinned in Up Next; pin order leads (v4.63 C). */
+        val pinned: Boolean = false,
     ) {
         val isWaiting: Boolean
             get() = kind == Kind.WAITING_WIFI ||
@@ -115,9 +127,23 @@ object PodcastQueueJobs {
         episodes: List<PodcastEpisode>,
         scheduleBlocked: Boolean = false,
         scheduleReason: ScheduleWaitReason? = null,
+        showScores: Map<String, Double> = emptyMap(),
+        globalWifiOnly: Boolean = false,
+        nowMs: Long = 0L,
     ): List<Job> {
         val seen = HashSet<String>()
-        var nextPosition = 0
+        // v4.63 slice C: position is the real start
+        // order, not saved order — pin tartib first,
+        // zyada-suna show inside the Wi-Fi cohort.
+        // No scores supplied = legacy order exactly
+        // (pins still lead: that is the user's order).
+        val positionById = PodcastWifiPriorityQueue
+            .orderedWaiting(
+                episodes, showScores, globalWifiOnly, nowMs,
+            )
+            .mapIndexed { index, episode ->
+                episode.id to index + 1
+            }.toMap()
         return episodes.mapNotNull { episode ->
             val kind = when (episode.status) {
                 PodcastDownloadStatus.DOWNLOADING ->
@@ -162,16 +188,15 @@ object PodcastQueueJobs {
             if (episode.id.isBlank() || !seen.add(episode.id)) {
                 return@mapNotNull null
             }
-            // Cap-held gets no position: promotion is
-            // newest-first when a slot opens, so a
-            // saved-order number would promise an order
-            // the promoter does not keep.
+            // Cap-held gets no position: promotion order
+            // is the promoter's, so a number here would
+            // promise an order it does not keep.
             val position = if (
                 kind == Kind.QUEUED || kind == Kind.WAITING_WIFI ||
                 kind == Kind.WAITING_BUDGET ||
                 kind == Kind.WAITING_SCHEDULE
             ) {
-                ++nextPosition
+                positionById[episode.id]
             } else {
                 null
             }
@@ -199,6 +224,14 @@ object PodcastQueueJobs {
                 } else {
                     null
                 },
+                wifiPriority = position != null &&
+                    PodcastWifiPriorityQueue
+                        .isWifiPriorityWork(
+                            episode, globalWifiOnly,
+                        ),
+                pinned = position != null &&
+                    PodcastWifiPriorityQueue
+                        .isPinned(episode),
             )
         }
     }

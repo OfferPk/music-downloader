@@ -64,6 +64,7 @@ import com.offerpk.musicdownloader.search.DiscoverSection
 import com.offerpk.musicdownloader.search.DiscoverSeedKind
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SavedSearchPlanner
+import com.offerpk.musicdownloader.search.SearchResult
 import com.offerpk.musicdownloader.search.SearchResultsPolicy
 import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.search.discoverAgeHours
@@ -95,6 +96,25 @@ fun DiscoverScreen(
     val previewLoadingId by searchViewModel.previewLoadingId.collectAsState()
     val savedSearches by searchViewModel.savedSearches.collectAsState()
     val downloadState by downloadViewModel.state.collectAsState()
+
+    // Pre-download metadata preview (v4.63 slice B): the
+    // download tap opens the preview first; nothing is
+    // submitted until Save & Download in the dialog.
+    var metadataPreview by remember {
+        mutableStateOf<Pair<SearchResult, ContentCategory>?>(null)
+    }
+    metadataPreview?.let { (result, section) ->
+        SongsMetadataPreviewDialog(
+            result = result,
+            initialSection = section,
+            onSaveAndDownload = { edit ->
+                downloadViewModel.downloadWithMetadata(
+                    result.watchUrl, edit,
+                )
+            },
+            onDismiss = { metadataPreview = null },
+        )
+    }
 
     // Real network state from the system connectivity service, kept
     // live with a network callback while this screen is shown.
@@ -573,15 +593,16 @@ fun DiscoverScreen(
                                     else searchViewModel.preview(result)
                                 },
                                 onPreview = { searchViewModel.preview(result) },
-                                // Download into the section's own
-                                // category (v3.14), so a Naat-row
-                                // suggestion can never land in
-                                // Songs on a re-guess.
+                                // Metadata preview first
+                                // (v4.63 slice B), opening in
+                                // the section's own category
+                                // (v3.14), so a Naat-row
+                                // suggestion can never land
+                                // in Songs on a re-guess.
                                 onDownload = {
-                                    downloadViewModel.download(
-                                        result.watchUrl,
-                                        section.category ?: resultCategory,
-                                    )
+                                    metadataPreview = result to
+                                        (section.category
+                                            ?: resultCategory)
                                 },
                                 showViews = section.isTrending,
                                 // Downloaded badge appears the moment a

@@ -704,6 +704,8 @@ private fun MainScreen(
     val heldJobs by downloadViewModel.heldJobs.collectAsStateWithLifecycle()
     val podcastEpisodes by podcastViewModel.episodes
         .collectAsStateWithLifecycle()
+    val podcastWifiShowScores by podcastViewModel
+        .wifiShowScores.collectAsStateWithLifecycle()
     val podcastSubscriptions by podcastViewModel.subscriptions
         .collectAsStateWithLifecycle()
     val subscriptionChecking by podcastViewModel
@@ -3073,6 +3075,13 @@ private fun MainScreen(
                             .scheduleBlockedNow(),
                         scheduleReason = podcastViewModel
                             .scheduleReasonNow(),
+                        // v4.63 slice C: card position is
+                        // the real start order (pin, then
+                        // zyada-suna show on Wi-Fi).
+                        showScores = podcastWifiShowScores,
+                        globalWifiOnly = podcastViewModel
+                            .wifiOnlyNow(),
+                        nowMs = System.currentTimeMillis(),
                     ),
                     onPodcastDownloadNowAnyway = { id ->
                         podcastViewModel.downloadEpisodeNowAnyway(id)

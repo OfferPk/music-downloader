@@ -1193,6 +1193,22 @@ class PodcastViewModel(
         StateFlow<Map<PodcastCategory, Double>> =
         _categoryInterestWeights.asStateFlow()
 
+    /**
+     * Per-show listening minutes for the priority
+     * Wi-Fi queue card order (v4.63 slice C), from
+     * the same phone-only ledger, refreshed with the
+     * category weights. Display ordering only; the
+     * scores never leave the phone.
+     */
+    private val _wifiShowScores =
+        MutableStateFlow<Map<String, Double>>(emptyMap())
+    val wifiShowScores: StateFlow<Map<String, Double>> =
+        _wifiShowScores.asStateFlow()
+
+    /** Global Wi-Fi-only truth for the queue card. */
+    fun wifiOnlyNow(): Boolean =
+        downloadEngine.wifiOnlyEnabled()
+
     init {
         // Manager init (above) loaded episodes
         // synchronously, so the one-time seed sees the
@@ -1213,12 +1229,24 @@ class PodcastViewModel(
 
     private fun refreshCategoryInterestWeights() {
         val now = System.currentTimeMillis()
+        val state = runCatching { interestStore.load() }
+            .getOrNull()
         _categoryInterestWeights.value = runCatching {
             PodcastInterestLedgerPolicy.weights(
-                interestStore.load(), episodes.value, now,
+                state ?: PodcastInterestLedgerState(),
+                episodes.value, now,
             )
         }.getOrElse {
             PodcastCategory.entries.associateWith { 0.0 }
+        }
+        _wifiShowScores.value = if (state == null) {
+            emptyMap()
+        } else {
+            runCatching {
+                PodcastWifiPriorityQueue.showScores(
+                    episodes.value, state, now,
+                )
+            }.getOrNull() ?: emptyMap()
         }
     }
 

@@ -1695,6 +1695,33 @@ fun DownloadsQueueScreen(
                                     .onSurfaceVariant,
                             )
                         }
+                        // Priority Wi-Fi queue (v4.63 slice
+                        // C): say why this card's number is
+                        // where it is. Plain wrapping text,
+                        // 360px-safe, no fixed width.
+                        if (job.pinned) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .v463c_wifi_queue_pinned,
+                                ),
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .primary,
+                            )
+                        } else if (job.wifiPriority) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .v463c_wifi_queue_priority,
+                                ),
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .primary,
+                            )
+                        }
                         if (job.autoWifiOnly &&
                             job.kind ==
                             PodcastQueueJobs.Kind.WAITING_WIFI
@@ -1848,7 +1875,16 @@ fun DownloadsQueueScreen(
                                         PodcastQueueJobs.Kind.QUEUED
                                 }
                                 .indexOfFirst { it.id == job.id }
-                            if (DownloadQueueUx
+                            // v4.63 slice C: no move-to-front
+                            // promise the priority order
+                            // would not keep — pinned rows
+                            // follow pin tartib and auto
+                            // Wi-Fi rows follow zyada-suna
+                            // show; already-first hides too.
+                            if (!job.pinned &&
+                                !job.wifiPriority &&
+                                job.position != 1 &&
+                                DownloadQueueUx
                                     .showPodcastMoveToFront(
                                         isQueued = job.kind ==
                                             PodcastQueueJobs
