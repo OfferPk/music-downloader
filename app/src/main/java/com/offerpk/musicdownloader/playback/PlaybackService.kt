@@ -58,6 +58,9 @@ import com.offerpk.musicdownloader.download.PodcastPeriodicSavePolicy
 import com.offerpk.musicdownloader.download.SavedPodcast
 import com.offerpk.musicdownloader.download.SavedPodcastStore
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.podcast.PodcastShowPref
+import com.offerpk.musicdownloader.podcast.PodcastShowPrefPolicy
+import com.offerpk.musicdownloader.podcast.PodcastShowPrefsStore
 import com.offerpk.musicdownloader.widget.NowPlayingWidgetBridge
 import com.offerpk.musicdownloader.widget.NowPlayingWidgetPolicy
 import com.offerpk.musicdownloader.widget.WidgetAction
@@ -2442,7 +2445,55 @@ class PlaybackService : MediaLibraryService() {
     }
 
 
-    private fun skipRangeForItem(item: MediaItem?): SkipRange {
+    /** Episode id of a podcast item, else null. */
+    private fun podcastEpisodeId(item: MediaItem?): String? =
+        item?.mediaId
+            ?.takeIf { it.startsWith(PODCAST_PREFIX) }
+            ?.removePrefix(PODCAST_PREFIX)
+            ?.takeIf { it.isNotBlank() }
+
+    /**
+     * Per-show podcast pref for [item] (v4.59 slice A):
+     * keyed by the episode row's subscription URL, else
+     * its show name, else the item's artist for an ad-hoc
+     * link with no row yet. Null for library/preview/radio
+     * and for a podcast with no known show (global speed,
+     * no skip, gain 1 — exactly the old behaviour).
+     * Phone-only store; never backup, never Gemini.
+     */
+    private fun podcastShowPrefForItem(
+        item: MediaItem?,
+    ): PodcastShowPref? {
+        val episodeId = podcastEpisodeId(item) ?: return null
+        val episode = PodcastDownloadManager.episodes.value
+            .firstOrNull { it.id == episodeId }
+        return PodcastShowPrefsStore.fromContext(this).read(
+            subscriptionUrl = episode?.sourceSubscriptionUrl,
+            show = episode?.show?.takeIf { it.isNotBlank() }
+                ?: item?.mediaMetadata?.artist?.toString(),
+        )
+    }
+
+    private fun skipRangeForItem(
+        item: MediaItem?,
+        durationMs: Long? = null,
+    ): SkipRange {
+        // Podcast branch (v4.59 slice A): per-show
+        // intro/outro, outro duration-relative. A library
+        // song's range never reaches a podcast and a show
+        // range never reaches Songs/Naat/Qawwali.
+        if (podcastEpisodeId(item) != null) {
+            val episode = PodcastDownloadManager.episodes.value
+                .firstOrNull { it.id == podcastEpisodeId(item) }
+            val duration = durationMs?.takeIf { it > 0L }
+                ?: item?.mediaMetadata?.durationMs
+                    ?.takeIf { it > 0L }
+                ?: episode?.durationMs?.takeIf { it > 0L }
+                ?: 0L
+            return PodcastShowPrefPolicy.skipRange(
+                podcastShowPrefForItem(item), duration,
+            )
+        }
         val songId = item?.mediaId?.toLongOrNull() ?: return SkipRange()
         val song = loudnessBySongId[songId] ?: return SkipRange()
         return SkipRangePolicy.sanitize(
@@ -2450,6 +2501,36 @@ class PlaybackService : MediaLibraryService() {
             (item.mediaMetadata.durationMs ?: song.durationSec * 1000L),
         )
     }
+
+    /**
+     * A podcast reached its per-show outro end (v4.59
+     * slice A): that is a finish, not a pause point. The
+     * episode is marked played (resume point dropped by
+     * the planner), the single saved-podcast slot clears,
+     * and interest accrual closes — so no later periodic,
+     * pause or screen save can resurrect a resume point
+     * inside the outro. Caller pauses the player.
+     */
+    private fun finishPodcastAtOutro(item: MediaItem?) {
+        val episodeId = podcastEpisodeId(item) ?: return
+        finishPodcastInterest(System.currentTimeMillis())
+        if (PodcastDownloadManager.isKnownEpisode(episodeId)) {
+            PodcastDownloadManager.setEpisodePlayed(
+                episodeId, true,
+            )
+        }
+        SavedPodcastStore.clear(SavedPodcastStore.prefs(this))
+    }
+
+    /** True when [positionMs] is at/past the show outro end. */
+    private fun podcastOutroReached(
+        item: MediaItem?,
+        positionMs: Long,
+        durationMs: Long,
+    ): Boolean = podcastEpisodeId(item) != null &&
+        PodcastShowPrefPolicy.outroReached(
+            podcastShowPrefForItem(item), positionMs, durationMs,
+        )
 
     private fun startSkipMonitor() {
         if (skipMonitorJob?.isActive == true) return
@@ -2466,10 +2547,15 @@ class PlaybackService : MediaLibraryService() {
                 if (crossfadeState != null) continue
                 val item = player.currentMediaItem ?: continue
                 if (skipOverrideForId == item.mediaId) continue
-                val range = skipRangeForItem(item)
-                if (!range.isSet) continue
                 val duration = player.duration.takeIf { it > 0L }
-                    ?: item.mediaMetadata.durationMs ?: continue
+                    ?: item.mediaMetadata.durationMs
+                    ?: PodcastDownloadManager.episodes.value
+                        .firstOrNull {
+                            it.id == podcastEpisodeId(item)
+                        }?.durationMs?.takeIf { it > 0L }
+                    ?: continue
+                val range = skipRangeForItem(item, duration)
+                if (!range.isSet) continue
                 val start = range.startMs
                 if (start != null && player.currentPosition < start - 250L) {
                     suppressSkipSeekMark = true
@@ -2577,6 +2663,12 @@ class PlaybackService : MediaLibraryService() {
                     ),
                 )
                 aiPlayedSegments.clear()
+                // Podcast outro (v4.59 slice A): played,
+                // resume cleared, then pause — verified
+                // here, never left sounding into the outro.
+                if (podcastEpisodeId(player.currentMediaItem) != null) {
+                    finishPodcastAtOutro(player.currentMediaItem)
+                }
                 player.pause()
             }
         }
@@ -2664,8 +2756,18 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
-    /** Gain for a queue item; streams/unknown items stay at 1. */
+    /**
+     * Gain for a queue item. Podcast branch (v4.59 slice
+     * A): the per-show gain, route-capped. Preview/radio/
+     * unknown items stay at exactly 1, so neither a library
+     * gain nor a show gain can leak into them.
+     */
     private fun loudnessGainForItem(item: MediaItem?): Float {
+        if (podcastEpisodeId(item) != null) {
+            return PodcastShowPrefPolicy.gainLinear(
+                podcastShowPrefForItem(item), currentRoute,
+            )
+        }
         val songId = item?.mediaId?.toLongOrNull() ?: return 1f
         val song = loudnessBySongId[songId] ?: return 1f
         return loudnessGainForSong(song)
@@ -2685,7 +2787,13 @@ class PlaybackService : MediaLibraryService() {
         if (!::player.isInitialized) return
         val songId = currentSongId()
         if (songId == null) {
-            loudnessProcessor.setTargetGain(1f)
+            // Podcast: its show gain (v4.59 slice A).
+            // Preview/radio/empty: exactly 1 — the leak
+            // guard, a library or show gain never carries.
+            loudnessProcessor.setTargetGain(
+                loudnessGainForItem(player.currentMediaItem),
+                slowGlide = slowGlide,
+            )
             return
         }
         val cached = loudnessBySongId[songId]
@@ -3969,6 +4077,18 @@ class PlaybackService : MediaLibraryService() {
         }
         val episodeId = mediaId.removePrefix(PODCAST_PREFIX)
         if (episodeId.isBlank()) return
+        // Outro end is a finish (v4.59 slice A): a pause/
+        // destroy save must not resurrect a resume point
+        // the outro already closed.
+        if (podcastOutroReached(
+                player.currentMediaItem,
+                player.currentPosition.coerceAtLeast(0L),
+                player.duration.takeIf { it > 0L } ?: 0L,
+            )
+        ) {
+            finishPodcastAtOutro(player.currentMediaItem)
+            return
+        }
         observePodcastInterest(
             episodeId,
             player.currentPosition.coerceAtLeast(0L),
@@ -4015,6 +4135,12 @@ class PlaybackService : MediaLibraryService() {
             episodeId, positionMs, durationMs,
             isPlaying = true,
         )
+        // Outro end before the natural end margin (v4.59
+        // slice A): finish now; the skip monitor pauses.
+        if (podcastOutroReached(item, positionMs, durationMs)) {
+            finishPodcastAtOutro(item)
+            return
+        }
         val known = PodcastDownloadManager
             .isKnownEpisode(episodeId)
         when (
@@ -4559,16 +4685,38 @@ class PlaybackService : MediaLibraryService() {
             cancelCrossfade(snapVolume = true)
             crossfadeBlockedForId = null
             if (skipOverrideForId != mediaItem?.mediaId) skipOverrideForId = null
-            // Intro skip on entry (resume inside the song wins).
+            // Intro skip on entry (resume inside wins —
+            // library song and per-show podcast alike).
             mediaItem?.let { item ->
-                val range = skipRangeForItem(item)
-                val duration = item.mediaMetadata.durationMs ?: 0L
+                // Metadata/episode duration only: at a
+                // transition player.duration can still be
+                // the outgoing item's, never trust it here.
+                val duration = item.mediaMetadata.durationMs
+                    ?: PodcastDownloadManager.episodes.value
+                        .firstOrNull {
+                            it.id == podcastEpisodeId(item)
+                        }?.durationMs?.takeIf { it > 0L }
+                    ?: 0L
+                val range = skipRangeForItem(item, duration)
                 val entry = SkipRangePolicy.entryPosition(
                     range, player.currentPosition, duration,
                 )
                 if (entry > player.currentPosition + 250L) {
                     suppressSkipSeekMark = true
                     player.seekTo(player.currentMediaItemIndex, entry)
+                }
+                // Per-show podcast speed (v4.59 slice A):
+                // applied here so every entry point (episode
+                // card, resume, AI listen, recovery) lands
+                // at the show speed. No per-show speed =
+                // the global speed the UI already set stands.
+                // Library speed is applyCategorySettings'
+                // job below, so a show speed cannot leak
+                // into Songs/Naat/Qawwali.
+                podcastShowPrefForItem(item)?.speed?.let { speed ->
+                    if (player.playbackParameters.speed != speed) {
+                        player.setPlaybackSpeed(speed)
+                    }
                 }
             }
             // Count plays from real transitions, here in the service:

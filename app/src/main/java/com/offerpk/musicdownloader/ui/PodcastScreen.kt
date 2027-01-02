@@ -82,6 +82,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -97,6 +98,8 @@ import com.offerpk.musicdownloader.download.PodcastCategorySource
 import com.offerpk.musicdownloader.download.PodcastCategoryClassifyState
 import com.offerpk.musicdownloader.download.PodcastCategoryInterest
 import com.offerpk.musicdownloader.download.PodcastCategoryPlanner
+import com.offerpk.musicdownloader.download.PodcastCatchupBudget
+import com.offerpk.musicdownloader.download.PodcastCatchupPlanner
 import com.offerpk.musicdownloader.download.PodcastDownloadStatus
 import com.offerpk.musicdownloader.download.PodcastEpisode
 import com.offerpk.musicdownloader.download.PodcastEpisodeFilter
@@ -119,6 +122,9 @@ import com.offerpk.musicdownloader.podcast.PodcastNoteTapAction
 import com.offerpk.musicdownloader.podcast.PodcastNoteWriteResult
 import com.offerpk.musicdownloader.podcast.PodcastNotesStore
 import com.offerpk.musicdownloader.podcast.PodcastOriginalVolume
+import com.offerpk.musicdownloader.podcast.PodcastShowPref
+import com.offerpk.musicdownloader.podcast.PodcastShowPrefPolicy
+import com.offerpk.musicdownloader.podcast.PodcastShowPrefsStore
 import com.offerpk.musicdownloader.podcast.PodcastUrduController
 import com.offerpk.musicdownloader.podcast.PodcastUrduPolicy
 import com.offerpk.musicdownloader.podcast.PodcastUrduSpeaker
@@ -199,6 +205,12 @@ fun PodcastScreen(
         context.getSharedPreferences(PODCAST_PREFS, Context.MODE_PRIVATE)
     }
     var savedPodcast by remember { mutableStateOf(readSavedPodcast(prefs)) }
+
+    // Per-show playback prefs store (v4.59 slice A):
+    // phone-only, never backup/Gemini.
+    val showPrefsStore = remember {
+        PodcastShowPrefsStore.fromContext(context)
+    }
 
     // Speed / jump transport + Urdu controller are owned by
     // MainActivity (single instance, v3.71): leaving this tab
@@ -287,7 +299,10 @@ fun PodcastScreen(
             1
         } else {
             0
-        })
+        }) +
+        // v4.59 slice C catch-up card: one more item
+        // above the categories whenever episodes exist.
+        (if (episodes.isNotEmpty()) 1 else 0)
     val categoryClassifyState by viewModel
         .categoryClassifyState.collectAsState()
     val categoryWeights by viewModel
@@ -425,6 +440,27 @@ fun PodcastScreen(
         ) {
             return@LaunchedEffect
         }
+        // Outro end is a finish (v4.59 slice A): the
+        // service marked it played and cleared the resume
+        // slot; this save must not resurrect either.
+        val outroEpisode = episodes.firstOrNull {
+            it.id == track.videoId
+        }
+        if (PodcastShowPrefPolicy.outroReached(
+                showPrefsStore.read(
+                    outroEpisode?.sourceSubscriptionUrl,
+                    outroEpisode?.show
+                        ?.takeIf { it.isNotBlank() }
+                        ?: track.artist,
+                ),
+                positionMs, durationMs,
+            )
+        ) {
+            clearSavedPodcast(prefs)
+            savedPodcast = null
+            lastSavedPositionMs = -1L
+            return@LaunchedEffect
+        }
         // Per-episode resume point + played state (throttled in
         // the ViewModel), separate from the single saved podcast.
         viewModel.updateEpisodePosition(
@@ -461,10 +497,29 @@ fun PodcastScreen(
     val latestDurationMs by rememberUpdatedState(durationMs)
     val latestSpeed by rememberUpdatedState(speed)
     val latestVideoId by rememberUpdatedState(videoId)
+    val latestEpisodes by rememberUpdatedState(episodes)
     DisposableEffect(Unit) {
         onDispose {
             val track = latestTrack
-            if (track != null &&
+            // Outro finish (v4.59 slice A) never saves a
+            // resume point on the way out either.
+            val outroDone = track != null &&
+                PodcastShowPrefPolicy.outroReached(
+                    latestEpisodes.firstOrNull {
+                        it.id == track.videoId
+                    }?.let { episode ->
+                        showPrefsStore.read(
+                            episode.sourceSubscriptionUrl,
+                            episode.show
+                                .takeIf { it.isNotBlank() }
+                                ?: track.artist,
+                        )
+                    } ?: showPrefsStore.read(
+                        null, track.artist,
+                    ),
+                    latestPositionMs, latestDurationMs,
+                )
+            if (track != null && !outroDone &&
                 PodcastVideoPolicy.audioMayWrite(
                     latestVideoId != null &&
                         latestVideoId == track.videoId,
@@ -611,6 +666,23 @@ fun PodcastScreen(
     val notesStore = remember {
         PodcastNotesStore.fromContext(context)
     }
+    // Per-show prefs revision (v4.59 slice A) re-reads
+    // the subscription cards after a chip tap.
+    var showPrefsRevision by rememberSaveable {
+        mutableStateOf(0)
+    }
+    // The playing show's identity: subscription URL when
+    // the episode came from one, else its show name. Null
+    // = unknown show, speed chip stays global.
+    val playingEpisodeForPrefs = episodes.firstOrNull {
+        it.id == playingTrack?.videoId
+    }
+    val playingShowKey = PodcastShowPrefPolicy.keyFor(
+        playingEpisodeForPrefs?.sourceSubscriptionUrl,
+        playingEpisodeForPrefs?.show
+            ?.takeIf { it.isNotBlank() }
+            ?: playingTrack?.artist,
+    )
     val savedNotesVideoId = savedPodcast?.takeIf {
         it.isResumable()
     }?.let { PodcastVideoPolicy.videoIdFromLink(it.url) }
@@ -665,21 +737,60 @@ fun PodcastScreen(
                     }
                 },
                 onClose = { videoId = null },
-                initialSpeed = prefs.getFloat(
-                    SavedPodcastStore.KEY_SPEED, 1f,
-                ),
+                // Dekho starts at the same per-show speed
+                // as Suno when the show is known (v4.59
+                // slice A); otherwise the global speed.
+                initialSpeed = PodcastShowPrefPolicy
+                    .effectiveSpeed(
+                        episodes.firstOrNull {
+                            it.id == videoId
+                        }?.let { episode ->
+                            showPrefsStore.read(
+                                episode.sourceSubscriptionUrl,
+                                episode.show,
+                            )
+                        },
+                        prefs.getFloat(
+                            SavedPodcastStore.KEY_SPEED, 1f,
+                        ),
+                    ),
                 onProgress = { positionSec, durationSec, force ->
                     saveVideoProgress(
                         positionSec, durationSec, force,
                     )
                 },
                 onSpeedChanged = { selected ->
-                    // One podcast speed for Suno and Dekho.
-                    prefs.edit().putFloat(
-                        SavedPodcastStore.KEY_SPEED,
-                        PodcastVideoPolicy
-                            .sanitizeSpeed(selected),
-                    ).apply()
+                    // One speed for Suno and Dekho (v4.59
+                    // slice A): per-show when the episode's
+                    // show is known, global otherwise.
+                    val episode = episodes.firstOrNull {
+                        it.id == videoId
+                    }
+                    val key = PodcastShowPrefPolicy.keyFor(
+                        episode?.sourceSubscriptionUrl,
+                        episode?.show,
+                    )
+                    if (key != null && episode != null) {
+                        val current = showPrefsStore.read(
+                            episode.sourceSubscriptionUrl,
+                            episode.show,
+                        ) ?: PodcastShowPref()
+                        showPrefsStore.write(
+                            episode.sourceSubscriptionUrl,
+                            episode.show,
+                            current.copy(
+                                speed = PodcastVideoPolicy
+                                    .sanitizeSpeed(selected),
+                            ),
+                        )
+                        showPrefsRevision++
+                    } else {
+                        prefs.edit().putFloat(
+                            SavedPodcastStore.KEY_SPEED,
+                            PodcastVideoPolicy
+                                .sanitizeSpeed(selected),
+                        ).apply()
+                    }
                     savedPodcast =
                         savedPodcast?.copy(speed = selected)
                 },
@@ -1181,20 +1292,69 @@ fun PodcastScreen(
                         },
                         onSpeedSelected = { selected ->
                             transport?.setPlaybackSpeed(selected)
-                            // Keep the saved speed in step, so a later
-                            // resume comes back at this speed.
-                            prefs.edit().putFloat(
-                                SavedPodcastStore.KEY_SPEED,
-                                StreamRecoveryPolicy.sanitizeSpeed(
-                                    selected, SavedPodcast.SPEEDS,
-                                ),
-                            ).apply()
+                            if (playingShowKey != null) {
+                                // Known show (v4.59 slice A):
+                                // this speed belongs to the
+                                // show only; the global speed
+                                // for other shows is untouched.
+                                val current = showPrefsStore.read(
+                                    playingEpisodeForPrefs
+                                        ?.sourceSubscriptionUrl,
+                                    playingEpisodeForPrefs?.show
+                                        ?.takeIf {
+                                            it.isNotBlank()
+                                        } ?: track.artist,
+                                ) ?: PodcastShowPref()
+                                showPrefsStore.write(
+                                    playingEpisodeForPrefs
+                                        ?.sourceSubscriptionUrl,
+                                    playingEpisodeForPrefs?.show
+                                        ?.takeIf {
+                                            it.isNotBlank()
+                                        } ?: track.artist,
+                                    current.copy(
+                                        speed = StreamRecoveryPolicy
+                                            .sanitizeSpeed(
+                                                selected,
+                                                SavedPodcast.SPEEDS,
+                                            ),
+                                    ),
+                                )
+                                showPrefsRevision++
+                            } else {
+                                // Unknown show: global speed,
+                                // so a later resume comes
+                                // back at this speed.
+                                prefs.edit().putFloat(
+                                    SavedPodcastStore.KEY_SPEED,
+                                    StreamRecoveryPolicy
+                                        .sanitizeSpeed(
+                                            selected,
+                                            SavedPodcast.SPEEDS,
+                                        ),
+                                ).apply()
+                            }
                             savedPodcast = savedPodcast?.copy(speed = selected)
                         },
                         onStop = {
                             // Save the resume point before stopping, so
                             // reopening the tab offers to continue here.
+                            // Outro finish (v4.59 slice A) saves
+                            // nothing: it already closed.
                             if (videoId != track.videoId &&
+                                !PodcastShowPrefPolicy
+                                    .outroReached(
+                                        showPrefsStore.read(
+                                            playingEpisodeForPrefs
+                                                ?.sourceSubscriptionUrl,
+                                            playingEpisodeForPrefs
+                                                ?.show
+                                                ?.takeIf {
+                                                    it.isNotBlank()
+                                                } ?: track.artist,
+                                        ),
+                                        positionMs, durationMs,
+                                    ) &&
                                 positionMs >= SAVE_MIN_POSITION_MS &&
                                 !(durationMs > 0 &&
                                     positionMs >=
@@ -1339,6 +1499,39 @@ fun PodcastScreen(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
+        }
+        if (episodes.isNotEmpty()) {
+            // Catch-up pack (v4.59 slice C): oldest
+            // unplayed episodes inside a 15/30/60 minute
+            // budget, planned locally from the rows
+            // already here. Tap plays through the same
+            // playEpisode path as an episode card; this
+            // card never downloads, deletes or marks.
+            item(key = "episodeCatchup") {
+                PodcastCatchupCard(
+                    episodes = episodes,
+                    isOfflinePlayable = { episode ->
+                        viewModel
+                            .isDownloadedEpisodePlayable(
+                                episode,
+                            )
+                    },
+                    onPlay = { episode ->
+                        prefs.getFloat(
+                            SavedPodcastStore.KEY_SPEED, 1f,
+                        ).let { saved ->
+                            transport?.setPlaybackSpeed(
+                                StreamRecoveryPolicy
+                                    .sanitizeSpeed(
+                                        saved,
+                                        SavedPodcast.SPEEDS,
+                                    ),
+                            )
+                        }
+                        viewModel.playEpisode(episode)
+                    },
+                )
+            }
         }
         if (episodes.isEmpty()) {
         item(key = "episodesEmpty") {
@@ -1608,13 +1801,22 @@ fun PodcastScreen(
                 PodcastEpisodeCard(
                     episode = episode,
                     onPlay = {
-                        prefs.getFloat(SavedPodcastStore.KEY_SPEED, 1f).let { saved ->
-                            transport?.setPlaybackSpeed(
-                                StreamRecoveryPolicy.sanitizeSpeed(
-                                    saved, SavedPodcast.SPEEDS,
+                        // Per-show speed when set (v4.59
+                        // slice A), else the global speed;
+                        // the service re-applies it on the
+                        // transition either way.
+                        transport?.setPlaybackSpeed(
+                            PodcastShowPrefPolicy.effectiveSpeed(
+                                showPrefsStore.read(
+                                    episode.sourceSubscriptionUrl,
+                                    episode.show,
                                 ),
-                            )
-                        }
+                                prefs.getFloat(
+                                    SavedPodcastStore.KEY_SPEED,
+                                    1f,
+                                ),
+                            ),
+                        )
                         viewModel.playEpisode(episode)
                     },
                     onWatch = {
@@ -1967,6 +2169,35 @@ fun PodcastScreen(
                     },
                     onRemove = {
                         unsubscribeConfirmUrl = subscription.url
+                    },
+                    showPref = remember(
+                        subscription.url, showPrefsRevision,
+                    ) {
+                        showPrefsStore.read(
+                            subscription.url, subscription.title,
+                        ) ?: PodcastShowPref()
+                    },
+                    onShowPrefChanged = { pref ->
+                        showPrefsStore.write(
+                            subscription.url,
+                            subscription.title, pref,
+                        )
+                        showPrefsRevision++
+                        // Live-apply when this show is the
+                        // one sounding: speed at once, gain
+                        // through the service loudness path.
+                        // Intro/outro are read by the skip
+                        // monitor on its next tick.
+                        if (playingEpisodeForPrefs
+                                ?.sourceSubscriptionUrl ==
+                            subscription.url
+                        ) {
+                            pref.speed?.let { speed ->
+                                transport
+                                    ?.setPlaybackSpeed(speed)
+                            }
+                            transport?.applyEqualizer()
+                        }
                     },
                 )
             }
@@ -3329,6 +3560,264 @@ private fun PodcastEpisodeCard(
 
 
 
+/**
+ * Catch-up pack card (v4.59 slice C): 15 / 30 / 60
+ * minute chips over the oldest unplayed episodes,
+ * planned locally by [PodcastCatchupPlanner] from the
+ * rows already on the phone — no network, no Gemini,
+ * no store; the chip choice is rememberSaveable only,
+ * so rotation keeps it and nothing is persisted.
+ * Summary says the packed total and the time left;
+ * oversize, not-fitted and unknown-length counts are
+ * each said plainly when they happen. A row tap plays
+ * through the caller's existing playEpisode path and
+ * carries an Offline / Stream badge from the real
+ * downloaded-file truth. There is deliberately no
+ * download, delete or mark-played action here, and
+ * episodes stay podcast-only. FlowRows and stacked
+ * row text keep 360dp / RTL / large font clear; each
+ * chip and row is one TalkBack stop.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PodcastCatchupCard(
+    episodes: List<PodcastEpisode>,
+    isOfflinePlayable: (PodcastEpisode) -> Boolean,
+    onPlay: (PodcastEpisode) -> Unit,
+) {
+    var budgetMinutes by rememberSaveable {
+        mutableStateOf(PodcastCatchupBudget.THIRTY.minutes)
+    }
+    val budget = PodcastCatchupBudget
+        .fromMinutes(budgetMinutes)
+    val plan = remember(episodes, budget) {
+        PodcastCatchupPlanner.plan(episodes, budget)
+    }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.v459c_catchup_title,
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(
+                    R.string.v459c_catchup_note,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement =
+                    Arrangement.spacedBy(8.dp),
+                verticalArrangement =
+                    Arrangement.spacedBy(4.dp),
+            ) {
+                PodcastCatchupBudget.entries.forEach { choice ->
+                    val selected = choice == budget
+                    val chipA11y = stringResource(
+                        if (selected) {
+                            R.string
+                                .v459c_catchup_chip_a11y_selected
+                        } else {
+                            R.string
+                                .v459c_catchup_chip_a11y_not_selected
+                        },
+                        choice.minutes,
+                    )
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            budgetMinutes = choice.minutes
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = chipA11y
+                            },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.v459c_catchup_chip,
+                                    choice.minutes,
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+            Text(
+                text = stringResource(
+                    R.string.v459c_catchup_summary,
+                    plan.packedCount,
+                    formatDurationMillis(
+                        plan.totalRemainingMs,
+                    ),
+                    formatDurationMillis(
+                        plan.remainingBudgetMs,
+                    ),
+                    budget.minutes,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+            if (plan.items.isEmpty()) {
+                Text(
+                    text = stringResource(
+                        R.string.v459c_catchup_empty,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            if (plan.oversizeCount > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.v459c_catchup_oversize,
+                        plan.oversizeCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            if (plan.notFittedCount > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.v459c_catchup_not_fitted,
+                        plan.notFittedCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            if (plan.unknownDurationCount > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.v459c_catchup_unknown,
+                        plan.unknownDurationCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            plan.items.forEach { item ->
+                val episode = item.episode
+                val offline = isOfflinePlayable(episode)
+                val badge = stringResource(
+                    if (offline) {
+                        R.string.v459c_catchup_badge_offline
+                    } else {
+                        R.string.v459c_catchup_badge_stream
+                    },
+                )
+                val show = episode.show.ifBlank {
+                    stringResource(
+                        R.string.pc_episode_unknown_show,
+                    )
+                }
+                val remaining = formatDurationMillis(
+                    item.remainingMs,
+                )
+                val rowA11y = stringResource(
+                    R.string.v459c_catchup_row_a11y,
+                    episode.title.ifBlank { episode.id },
+                    show,
+                    remaining,
+                    badge,
+                )
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { onPlay(episode) }
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = rowA11y
+                            role = Role.Button
+                        }
+                        .padding(vertical = 6.dp),
+                ) {
+                    Text(
+                        text = episode.title
+                            .ifBlank { episode.id },
+                        style = MaterialTheme.typography
+                            .bodyLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    FlowRow(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = show,
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .v457_episode_remaining,
+                                remaining,
+                            ),
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    MaterialTheme.colorScheme
+                                        .secondaryContainer,
+                                )
+                                .padding(
+                                    horizontal = 10.dp,
+                                    vertical = 4.dp,
+                                ),
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme
+                                    .typography.labelMedium,
+                                color = MaterialTheme
+                                    .colorScheme
+                                    .onSecondaryContainer,
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = stringResource(
+                    R.string.v459c_catchup_tap_note,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+        }
+    }
+}
+
 /** Salees EN/UR label for a podcast category (v4.46). */
 @Composable
 private fun podcastCategoryLabel(
@@ -3936,6 +4425,8 @@ private fun PodcastSubscriptionCard(
     onAutoChargingOnly: (Boolean) -> Unit,
     onAutoMaxQueue: (Int) -> Unit,
     onRemove: () -> Unit,
+    showPref: PodcastShowPref = PodcastShowPref(),
+    onShowPrefChanged: (PodcastShowPref) -> Unit = {},
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -4168,6 +4659,254 @@ private fun PodcastSubscriptionCard(
                             modifier = Modifier.semantics {
                                 contentDescription = optionLabel
                             },
+                        )
+                    }
+            }
+            // Per-show playback (v4.59 slice A): speed,
+            // intro/outro skip and volume gain for this
+            // show only, phone-only. FlowRow chips wrap at
+            // 360dp and in RTL; every chip carries a
+            // TalkBack label naming the show and value.
+            val showName = subscription.title
+                .ifBlank { subscription.url }
+            Text(
+                text = stringResource(
+                    R.string.v459a_show_prefs_title,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(
+                    R.string.v459a_show_prefs_desc,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.v459a_show_speed),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val defaultLabel = stringResource(
+                    R.string.v459a_show_speed_default_option,
+                    showName,
+                )
+                FilterChip(
+                    selected = showPref.speed == null,
+                    onClick = {
+                        onShowPrefChanged(
+                            showPref.copy(speed = null),
+                        )
+                    },
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .v459a_show_speed_default,
+                            ),
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = defaultLabel
+                        },
+                )
+                SavedPodcast.SPEEDS.forEach { option ->
+                    val optionLabel = stringResource(
+                        R.string.v459a_show_speed_option,
+                        showName, formatSpeed(option),
+                    )
+                    FilterChip(
+                        selected = showPref.speed == option,
+                        onClick = {
+                            onShowPrefChanged(
+                                showPref.copy(speed = option),
+                            )
+                        },
+                        label = { Text(formatSpeed(option)) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = optionLabel
+                            },
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.v459a_show_intro),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PodcastShowPrefPolicy.SKIP_SEC_CHOICES
+                    .forEach { sec ->
+                        val optionLabel = if (sec == 0) {
+                            stringResource(
+                                R.string
+                                    .v459a_show_intro_off_option,
+                                showName,
+                            )
+                        } else {
+                            stringResource(
+                                R.string
+                                    .v459a_show_intro_option,
+                                showName, sec,
+                            )
+                        }
+                        FilterChip(
+                            selected = showPref.introSec == sec,
+                            onClick = {
+                                onShowPrefChanged(
+                                    showPref.copy(introSec = sec),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    if (sec == 0) {
+                                        stringResource(
+                                            R.string
+                                                .v459a_show_skip_off,
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string
+                                                .v459a_show_skip_seconds,
+                                            sec,
+                                        )
+                                    },
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription =
+                                        optionLabel
+                                },
+                        )
+                    }
+            }
+            Text(
+                text = stringResource(R.string.v459a_show_outro),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PodcastShowPrefPolicy.SKIP_SEC_CHOICES
+                    .forEach { sec ->
+                        val optionLabel = if (sec == 0) {
+                            stringResource(
+                                R.string
+                                    .v459a_show_outro_off_option,
+                                showName,
+                            )
+                        } else {
+                            stringResource(
+                                R.string
+                                    .v459a_show_outro_option,
+                                showName, sec,
+                            )
+                        }
+                        FilterChip(
+                            selected = showPref.outroSec == sec,
+                            onClick = {
+                                onShowPrefChanged(
+                                    showPref.copy(outroSec = sec),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    if (sec == 0) {
+                                        stringResource(
+                                            R.string
+                                                .v459a_show_skip_off,
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string
+                                                .v459a_show_skip_seconds,
+                                            sec,
+                                        )
+                                    },
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription =
+                                        optionLabel
+                                },
+                        )
+                    }
+            }
+            Text(
+                text = stringResource(R.string.v459a_show_gain),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PodcastShowPrefPolicy.GAIN_CHOICES
+                    .forEach { db ->
+                        val dbText = if (
+                            db == db.toInt().toFloat()
+                        ) {
+                            db.toInt().toString()
+                        } else {
+                            db.toString()
+                        }
+                        val optionLabel = if (db == 0f) {
+                            stringResource(
+                                R.string
+                                    .v459a_show_gain_off_option,
+                                showName,
+                            )
+                        } else {
+                            stringResource(
+                                R.string
+                                    .v459a_show_gain_option,
+                                showName, dbText,
+                            )
+                        }
+                        FilterChip(
+                            selected = showPref.gainDb == db,
+                            onClick = {
+                                onShowPrefChanged(
+                                    showPref.copy(gainDb = db),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    if (db == 0f) {
+                                        stringResource(
+                                            R.string
+                                                .v459a_show_gain_off,
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string
+                                                .v459a_show_gain_value,
+                                            dbText,
+                                        )
+                                    },
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription =
+                                        optionLabel
+                                },
                         )
                     }
             }

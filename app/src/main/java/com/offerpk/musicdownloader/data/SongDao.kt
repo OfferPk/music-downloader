@@ -92,6 +92,21 @@ interface SongDao {
     suspend fun getSongsByVideoId(videoId: String): List<Song>
 
     /**
+     * Every live copy of many videoIds (v4.59 playlist
+     * preview marking). Read-only; the caller chunks
+     * the id list so the bound-variable count stays
+     * far below SQLite's limit on every Android
+     * version. Trashed rows never mark a song owned.
+     */
+    @Query(
+        "SELECT * FROM songs WHERE videoId IN (:videoIds) " +
+            "AND trashedAt IS NULL",
+    )
+    suspend fun getSongsByVideoIds(
+        videoIds: List<String>,
+    ): List<Song>
+
+    /**
      * New rows only (id 0). Never REPLACE: SQLite deletes the
      * conflicting row first, and the ON DELETE CASCADE foreign
      * keys from library_songs / track_bookmarks would silently

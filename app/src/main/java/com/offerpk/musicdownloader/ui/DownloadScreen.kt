@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -39,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -84,6 +86,9 @@ import com.offerpk.musicdownloader.download.DownloadQualityPolicy
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.download.PasteAutoDownloadDecision
 import com.offerpk.musicdownloader.download.PasteAutoDownloadPolicy
+import com.offerpk.musicdownloader.download.PlaylistPreviewPolicy
+import com.offerpk.musicdownloader.download.PlaylistPreviewState
+import com.offerpk.musicdownloader.download.PlaylistQueueState
 import com.offerpk.musicdownloader.download.CookiePlatform
 import com.offerpk.musicdownloader.download.YtdlpUpdateState
 import com.offerpk.musicdownloader.MusicApp
@@ -253,7 +258,11 @@ fun DownloadScreen(
                 pasteMessageRes = R.string.paste_auto_started
             }
             is PasteAutoDownloadDecision.OpenPlaylistPreview -> {
-                viewModel.previewPlaylist(decision.url)
+                viewModel.previewPlaylist(
+                    decision.url,
+                    PlaylistPreviewPolicy
+                        .lockedSection(batchCategory),
+                )
                 pasteMessageRes = null
             }
             PasteAutoDownloadDecision.Duplicate ->
@@ -665,7 +674,14 @@ fun DownloadScreen(
                         intake.items.size > 1 &&
                             intake.readyItems.isNotEmpty() ->
                             onBatchDownload(intake)
-                        url.contains("list=") -> viewModel.previewPlaylist(url)
+                        url.contains("list=") ->
+                            viewModel.previewPlaylist(
+                                url,
+                                PlaylistPreviewPolicy
+                                    .lockedSection(
+                                        batchCategory,
+                                    ),
+                            )
                         else -> viewModel.download(url)
                     }
                 },
@@ -1559,101 +1575,60 @@ fun DownloadScreen(
             },
         )
 
-        val preview by viewModel.playlistPreview.collectAsState()
-        preview?.let { entries ->
-            var selected by rememberSaveable(entries) {
-                mutableStateOf(entries.map { it.videoId }.toSet())
-            }
-            ResponsiveAlertDialog(
-                onDismissRequest = { viewModel.clearPlaylistPreview() },
-                title = { Text(stringResource(R.string.playlist_count, entries.size)) },
-                text = {
-                    Column {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            androidx.compose.material3.TextButton(onClick = {
-                                selected = entries.map { it.videoId }.toSet()
-                            }) { Text(stringResource(R.string.select_all)) }
-                            androidx.compose.material3.TextButton(onClick = {
-                                selected = emptySet()
-                            }) { Text(stringResource(R.string.deselect_all)) }
-                        }
-                        // Total estimated MB for the
-                        // selected songs (v4.58): from
-                        // known durations at the quality
-                        // these jobs will snapshot — the
-                        // batch section's quality, else
-                        // the global choice. Songs with
-                        // no length are named as not
-                        // counted, never guessed.
-                        run {
-                            val estimateQuality =
-                                batchCategory?.let {
-                                    sectionQualities[it]
-                                } ?: quality
-                            val estimateLabel = when (
-                                estimateQuality
-                            ) {
-                                SettingsStore
-                                    .QUALITY_MP3_128 ->
-                                    "MP3 128k"
-                                SettingsStore
-                                    .QUALITY_M4A_BEST ->
-                                    stringResource(
-                                        R.string
-                                            .download_m4a_best,
-                                    )
-                                else -> "MP3 320k"
-                            }
-                            val estimate =
-                                DownloadQualityPolicy
-                                    .playlistEstimate(
-                                        estimateQuality,
-                                        entries
-                                            .filter {
-                                                it.videoId in
-                                                    selected
-                                            }
-                                            .map {
-                                                it.durationSec
-                                            },
-                                    )
-                            Text(
-                                text = when {
-                                    estimate.knownCount == 0 ->
-                                        stringResource(
-                                            R.string
-                                                .v458_playlist_estimate_none,
-                                        )
-                                    estimate.unknownCount > 0 ->
-                                        stringResource(
-                                            R.string
-                                                .v458_playlist_estimate_unknown,
-                                            DownloadQualityPolicy
-                                                .formatMb(
-                                                    estimate
-                                                        .totalMb,
-                                                ),
-                                            estimateLabel,
-                                            estimate
-                                                .unknownCount,
-                                        )
-                                    else -> stringResource(
-                                        R.string
-                                            .v458_playlist_estimate,
-                                        DownloadQualityPolicy
-                                            .formatMb(
-                                                estimate.totalMb,
-                                            ),
-                                        estimateLabel,
-                                    )
-                                },
-                                style = MaterialTheme
-                                    .typography.bodySmall,
-                                color = MaterialTheme
-                                    .colorScheme
-                                    .onSurfaceVariant,
+        // Playlist batch preview (v4.59 slice B):
+        // loading and error are shown honestly with
+        // Retry, owned/queued songs are marked in the
+        // one locked section and start deselected
+        // (reselect allowed), the estimate excludes
+        // owned/queued bytes, the storage verdict
+        // warns but never blocks, cap refusals are
+        // named, and confirming queues in chunks
+        // straight through the engine — no 200-link
+        // reparse trap — with refusal counts shown.
+        val previewState by
+            viewModel.playlistPreview.collectAsState()
+        val queueState by
+            viewModel.playlistQueue.collectAsState()
+        when (val state = previewState) {
+            PlaylistPreviewState.Idle -> Unit
+            is PlaylistPreviewState.Loading ->
+                ResponsiveAlertDialog(
+                    onDismissRequest = {
+                        viewModel.clearPlaylistPreview()
+                    },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .v459_playlist_loading,
+                            ),
+                        )
+                    },
+                    text = {
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(12.dp),
+                        ) {
+                            val loadingLabel =
+                                stringResource(
+                                    R.string
+                                        .v459_playlist_loading,
+                                )
+                            CircularProgressIndicator(
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .semantics {
+                                        contentDescription =
+                                            loadingLabel
+                                    },
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string
+                                        .v459_playlist_loading_note,
+                                ),
+                                style = MaterialTheme
+                                    .typography.bodyMedium,
+                                modifier = Modifier
                                     .semantics {
                                         liveRegion =
                                             LiveRegionMode
@@ -1661,70 +1636,899 @@ fun DownloadScreen(
                                     },
                             )
                         }
-                        androidx.compose.foundation.lazy.LazyColumn(
-                            modifier = Modifier.fillMaxWidth(),
+                    },
+                    confirmButton = {
+                        androidx.compose.material3
+                            .TextButton(
+                                onClick = {},
+                                enabled = false,
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .v459_playlist_loading,
+                                    ),
+                                )
+                            }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3
+                            .TextButton(
+                                onClick = {
+                                    viewModel
+                                        .clearPlaylistPreview()
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .library_cancel,
+                                    ),
+                                )
+                            }
+                    },
+                )
+            is PlaylistPreviewState.Error ->
+                ResponsiveAlertDialog(
+                    onDismissRequest = {
+                        viewModel.clearPlaylistPreview()
+                    },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .v459_playlist_error_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp),
                         ) {
-                            items(
-                                entries,
-                                key = { it.videoId },
-                            ) { entry ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val selectLabel = stringResource(
-                                        R.string.a11y_select_item,
-                                        entry.title,
-                                    )
-                                    androidx.compose.material3.Checkbox(
-                                        checked = entry.videoId in selected,
-                                        onCheckedChange = { checked ->
-                                            selected = if (checked) {
-                                                selected + entry.videoId
-                                            } else {
-                                                selected - entry.videoId
-                                            }
-                                        },
-                                        modifier = Modifier.semantics {
-                                            contentDescription = selectLabel
-                                        },
-                                    )
+                            Text(
+                                text = stringResource(
+                                    R.string
+                                        .v459_playlist_error,
+                                ),
+                                style = MaterialTheme
+                                    .typography.bodyMedium,
+                                modifier = Modifier
+                                    .semantics {
+                                        liveRegion =
+                                            LiveRegionMode
+                                                .Polite
+                                    },
+                            )
+                            state.message
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { detail ->
                                     Text(
-                                        text = entry.title +
-                                            if (entry.durationSec > 0) {
-                                                " · ${entry.durationSec / 60}:" +
-                                                    "%02d".format(entry.durationSec % 60)
-                                            } else {
-                                                ""
-                                            },
-                                        maxLines = 1,
+                                        text = detail,
+                                        style = MaterialTheme
+                                            .typography
+                                            .bodySmall,
+                                        color = MaterialTheme
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                    )
+                                }
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3
+                            .TextButton(
+                                onClick = {
+                                    viewModel
+                                        .retryPlaylistPreview()
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.search_retry,
+                                    ),
+                                )
+                            }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3
+                            .TextButton(
+                                onClick = {
+                                    viewModel
+                                        .clearPlaylistPreview()
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .library_cancel,
+                                    ),
+                                )
+                            }
+                    },
+                )
+            is PlaylistPreviewState.Ready -> {
+                val preview = state.preview
+                val entries = preview.entries
+                var sectionName by rememberSaveable(
+                    state.url, state.initialCategory,
+                ) {
+                    mutableStateOf(
+                        state.initialCategory.name,
+                    )
+                }
+                val section = ContentCategory.entries
+                    .firstOrNull { it.name == sectionName }
+                    ?: state.initialCategory
+                val ownedIds = preview.ownedIds(section)
+                val queuedIds = preview.queuedIds(section)
+                var selected by rememberSaveable(
+                    state.url, state.initialCategory,
+                ) {
+                    mutableStateOf(
+                        PlaylistPreviewPolicy
+                            .defaultSelected(
+                                entries.map { it.videoId },
+                                preview.ownedIds(
+                                    state.initialCategory,
+                                ),
+                                preview.queuedIds(
+                                    state.initialCategory,
+                                ),
+                            ),
+                    )
+                }
+                val queueing = queueState is
+                    PlaylistQueueState.Queueing
+                val queueDone = queueState as?
+                    PlaylistQueueState.Done
+                val cap = PlaylistPreviewPolicy
+                    .capHonesty(
+                        preview.totalDistinct,
+                        entries.size,
+                        preview.refusedBeyondCap,
+                    )
+                ResponsiveAlertDialog(
+                    onDismissRequest = {
+                        // Queueing is never abandoned
+                        // half-counted by a stray tap.
+                        if (!queueing) {
+                            viewModel.clearPlaylistPreview()
+                        }
+                    },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string.playlist_count,
+                                cap.totalDistinct,
+                            ),
+                        )
+                    },
+                    text = {
+                        if (queueDone != null) {
+                            Column(
+                                verticalArrangement =
+                                    Arrangement
+                                        .spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string
+                                            .v459_playlist_queue_result,
+                                        stringResource(
+                                            queueDone
+                                                .category
+                                                .labelRes,
+                                        ),
+                                        queueDone.tally
+                                            .accepted,
+                                        queueDone.tally
+                                            .alreadyQueued,
+                                        queueDone.tally
+                                            .waiting,
+                                        queueDone.tally
+                                            .heldSaved,
+                                        queueDone.tally
+                                            .refused,
+                                    ),
+                                    style = MaterialTheme
+                                        .typography
+                                        .bodyMedium,
+                                    modifier = Modifier
+                                        .semantics {
+                                            liveRegion =
+                                                LiveRegionMode
+                                                    .Polite
+                                        },
+                                )
+                                if (queueDone.tally
+                                        .refused > 0
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string
+                                                .v459_playlist_queue_refused,
+                                            queueDone.tally
+                                                .refused,
+                                        ),
+                                        style = MaterialTheme
+                                            .typography
+                                            .bodySmall,
+                                        color = MaterialTheme
+                                            .colorScheme
+                                            .error,
                                     )
                                 }
                             }
-                        }
-                    }
-                },
-                confirmButton = {
-                    androidx.compose.material3.TextButton(
-                        enabled = selected.isNotEmpty(),
-                        onClick = {
-                            val chosen = entries.filter { it.videoId in selected }
-                            viewModel.clearPlaylistPreview()
-                            onBatchDownload(
-                                BatchLinkIntake.parse(
-                                    chosen.joinToString("\n") {
-                                        "https://www.youtube.com/watch?v=" +
-                                            it.videoId
-                                    },
-                                    batchCategory,
+                        } else if (entries.isEmpty()) {
+                            Text(
+                                text = stringResource(
+                                    R.string
+                                        .v459_playlist_empty,
                                 ),
+                                style = MaterialTheme
+                                    .typography.bodyMedium,
                             )
-                        },
-                    ) { Text(stringResource(R.string.download_count, selected.size)) }
-                },
-                dismissButton = {
-                    androidx.compose.material3.TextButton(
-                        onClick = { viewModel.clearPlaylistPreview() },
-                    ) { Text(stringResource(R.string.library_cancel)) }
-                },
-            )
+                        } else {
+                            Column(
+                                verticalArrangement =
+                                    Arrangement
+                                        .spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string
+                                            .batch_category_label,
+                                    ),
+                                    style = MaterialTheme
+                                        .typography
+                                        .labelLarge,
+                                    modifier = Modifier
+                                        .semantics {
+                                            heading()
+                                        },
+                                )
+                                SingleChoiceSegmentedButtonRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth(),
+                                ) {
+                                    ContentCategory.entries
+                                        .forEachIndexed {
+                                            index, option ->
+                                            SegmentedButton(
+                                                selected =
+                                                    section ==
+                                                        option,
+                                                onClick = {
+                                                    if (!queueing &&
+                                                        option !=
+                                                        section
+                                                    ) {
+                                                        sectionName =
+                                                            option
+                                                                .name
+                                                        // Re-mark
+                                                        // for the
+                                                        // new exact
+                                                        // section;
+                                                        // selection
+                                                        // resets to
+                                                        // its new
+                                                        // songs.
+                                                        selected =
+                                                            PlaylistPreviewPolicy
+                                                                .defaultSelected(
+                                                                    entries
+                                                                        .map {
+                                                                            it.videoId
+                                                                        },
+                                                                    preview
+                                                                        .ownedIds(
+                                                                            option,
+                                                                        ),
+                                                                    preview
+                                                                        .queuedIds(
+                                                                            option,
+                                                                        ),
+                                                                )
+                                                    }
+                                                },
+                                                enabled =
+                                                    !queueing,
+                                                shape =
+                                                    SegmentedButtonDefaults
+                                                        .itemShape(
+                                                            index =
+                                                                index,
+                                                            count =
+                                                                ContentCategory
+                                                                    .entries
+                                                                    .size,
+                                                        ),
+                                            ) {
+                                                Text(
+                                                    stringResource(
+                                                        option
+                                                            .labelRes,
+                                                    ),
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                }
+                                Text(
+                                    text = stringResource(
+                                        R.string
+                                            .v459_playlist_section_note,
+                                        stringResource(
+                                            section.labelRes,
+                                        ),
+                                    ),
+                                    style = MaterialTheme
+                                        .typography
+                                        .bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                )
+                                val counts =
+                                    PlaylistPreviewPolicy
+                                        .counts(
+                                            entries.map {
+                                                it.videoId
+                                            },
+                                            ownedIds,
+                                            queuedIds,
+                                        )
+                                Text(
+                                    text = stringResource(
+                                        R.string
+                                            .v459_playlist_counts,
+                                        counts.owned,
+                                        counts.queued,
+                                        counts.new,
+                                        stringResource(
+                                            section.labelRes,
+                                        ),
+                                    ),
+                                    style = MaterialTheme
+                                        .typography
+                                        .bodySmall,
+                                    modifier = Modifier
+                                        .semantics {
+                                            liveRegion =
+                                                LiveRegionMode
+                                                    .Polite
+                                        },
+                                )
+                                if (cap.hasRefused) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string
+                                                .v459_playlist_cap_refused,
+                                            cap.totalDistinct,
+                                            cap.shown,
+                                            cap
+                                                .refusedBeyondCap,
+                                        ),
+                                        style = MaterialTheme
+                                            .typography
+                                            .bodySmall,
+                                        color = MaterialTheme
+                                            .colorScheme
+                                            .error,
+                                    )
+                                }
+                                // Estimate + storage
+                                // verdict (v4.59): the
+                                // locked section's own
+                                // quality, owned/queued
+                                // bytes excluded, warn
+                                // but never block.
+                                val estimateQuality =
+                                    sectionQualities[
+                                        section,
+                                    ] ?: quality
+                                val estimateLabel = when (
+                                    estimateQuality
+                                ) {
+                                    SettingsStore
+                                        .QUALITY_MP3_128 ->
+                                        "MP3 128k"
+                                    SettingsStore
+                                        .QUALITY_M4A_BEST ->
+                                        stringResource(
+                                            R.string
+                                                .download_m4a_best,
+                                        )
+                                    else -> "MP3 320k"
+                                }
+                                val estimate =
+                                    PlaylistPreviewPolicy
+                                        .estimate(
+                                            estimateQuality,
+                                            entries.map {
+                                                it.videoId to
+                                                    it.durationSec
+                                            },
+                                            selected,
+                                            ownedIds,
+                                            queuedIds,
+                                        )
+                                Text(
+                                    text = when {
+                                        estimate
+                                            .knownCount == 0 ->
+                                            stringResource(
+                                                R.string
+                                                    .v458_playlist_estimate_none,
+                                            )
+                                        estimate
+                                            .unknownCount > 0 ->
+                                            stringResource(
+                                                R.string
+                                                    .v458_playlist_estimate_unknown,
+                                                DownloadQualityPolicy
+                                                    .formatMb(
+                                                        estimate
+                                                            .totalMb,
+                                                    ),
+                                                estimateLabel,
+                                                estimate
+                                                    .unknownCount,
+                                            )
+                                        else ->
+                                            stringResource(
+                                                R.string
+                                                    .v458_playlist_estimate,
+                                                DownloadQualityPolicy
+                                                    .formatMb(
+                                                        estimate
+                                                            .totalMb,
+                                                    ),
+                                                estimateLabel,
+                                            )
+                                    },
+                                    style = MaterialTheme
+                                        .typography
+                                        .bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics {
+                                            liveRegion =
+                                                LiveRegionMode
+                                                    .Polite
+                                        },
+                                )
+                                val storage =
+                                    PlaylistPreviewPolicy
+                                        .storageAssessment(
+                                            estimate,
+                                            preview.freeBytes,
+                                        )
+                                Text(
+                                    text = when (
+                                        storage.verdict
+                                    ) {
+                                        PlaylistPreviewPolicy
+                                            .StorageVerdict
+                                            .FITS ->
+                                            stringResource(
+                                                R.string
+                                                    .v459_playlist_storage_fits,
+                                                PlaylistPreviewPolicy
+                                                    .formatSpace(
+                                                        storage
+                                                            .estimatedBytes,
+                                                    ),
+                                                PlaylistPreviewPolicy
+                                                    .formatSpace(
+                                                        storage
+                                                            .freeBytes,
+                                                    ),
+                                            )
+                                        PlaylistPreviewPolicy
+                                            .StorageVerdict
+                                            .TIGHT ->
+                                            stringResource(
+                                                R.string
+                                                    .v459_playlist_storage_tight,
+                                                PlaylistPreviewPolicy
+                                                    .formatSpace(
+                                                        storage
+                                                            .estimatedBytes,
+                                                    ),
+                                                PlaylistPreviewPolicy
+                                                    .formatSpace(
+                                                        storage
+                                                            .freeBytes,
+                                                    ),
+                                            )
+                                        PlaylistPreviewPolicy
+                                            .StorageVerdict
+                                            .NOT_ENOUGH ->
+                                            stringResource(
+                                                R.string
+                                                    .v459_playlist_storage_not_enough,
+                                                PlaylistPreviewPolicy
+                                                    .formatSpace(
+                                                        storage
+                                                            .estimatedBytes,
+                                                    ),
+                                                PlaylistPreviewPolicy
+                                                    .formatSpace(
+                                                        storage
+                                                            .freeBytes,
+                                                    ),
+                                            )
+                                        PlaylistPreviewPolicy
+                                            .StorageVerdict
+                                            .UNKNOWN ->
+                                            stringResource(
+                                                R.string
+                                                    .v459_playlist_storage_unknown,
+                                            )
+                                    },
+                                    style = MaterialTheme
+                                        .typography
+                                        .bodySmall,
+                                    color = if (
+                                        storage.verdict ==
+                                        PlaylistPreviewPolicy
+                                            .StorageVerdict
+                                            .NOT_ENOUGH
+                                    ) {
+                                        MaterialTheme
+                                            .colorScheme.error
+                                    } else {
+                                        MaterialTheme
+                                            .colorScheme
+                                            .onSurfaceVariant
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics {
+                                            liveRegion =
+                                                LiveRegionMode
+                                                    .Polite
+                                        },
+                                )
+                                if (selected.size >
+                                    BatchLinkIntake
+                                        .MAX_LINKS
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string
+                                                .v459_playlist_queue_all,
+                                            selected.size,
+                                        ),
+                                        style = MaterialTheme
+                                            .typography
+                                            .bodySmall,
+                                        color = MaterialTheme
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                    )
+                                }
+                                Row(
+                                    horizontalArrangement =
+                                        Arrangement
+                                            .spacedBy(8.dp),
+                                ) {
+                                    androidx.compose
+                                        .material3
+                                        .TextButton(
+                                            onClick = {
+                                                selected =
+                                                    entries
+                                                        .map {
+                                                            it.videoId
+                                                        }
+                                                        .toSet()
+                                            },
+                                            enabled = !queueing,
+                                        ) {
+                                            Text(
+                                                stringResource(
+                                                    R.string
+                                                        .select_all,
+                                                ),
+                                            )
+                                        }
+                                    androidx.compose
+                                        .material3
+                                        .TextButton(
+                                            onClick = {
+                                                selected =
+                                                    emptySet()
+                                            },
+                                            enabled = !queueing,
+                                        ) {
+                                            Text(
+                                                stringResource(
+                                                    R.string
+                                                        .deselect_all,
+                                                ),
+                                            )
+                                        }
+                                }
+                                (queueState as?
+                                    PlaylistQueueState
+                                        .Queueing)?.let {
+                                    progress ->
+                                    Text(
+                                        text = stringResource(
+                                            R.string
+                                                .v459_playlist_queueing,
+                                            progress.done,
+                                            progress.total,
+                                        ),
+                                        style = MaterialTheme
+                                            .typography
+                                            .bodySmall,
+                                        modifier = Modifier
+                                            .semantics {
+                                                liveRegion =
+                                                    LiveRegionMode
+                                                        .Polite
+                                            },
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = {
+                                            if (progress
+                                                    .total > 0
+                                            ) {
+                                                progress.done
+                                                    .toFloat() /
+                                                    progress
+                                                        .total
+                                            } else {
+                                                0f
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth(),
+                                    )
+                                }
+                                androidx.compose.foundation
+                                    .lazy.LazyColumn(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(
+                                                max = 320.dp,
+                                            ),
+                                    ) {
+                                    items(
+                                        entries,
+                                        key = { it.videoId },
+                                    ) { entry ->
+                                        val mark =
+                                            PlaylistPreviewPolicy
+                                                .mark(
+                                                    entry.videoId,
+                                                    ownedIds,
+                                                    queuedIds,
+                                                )
+                                        val badge = when (
+                                            mark
+                                        ) {
+                                            PlaylistPreviewPolicy
+                                                .Mark.OWNED ->
+                                                stringResource(
+                                                    R.string
+                                                        .v459_playlist_badge_owned,
+                                                    stringResource(
+                                                        section
+                                                            .labelRes,
+                                                    ),
+                                                )
+                                            PlaylistPreviewPolicy
+                                                .Mark.QUEUED ->
+                                                stringResource(
+                                                    R.string
+                                                        .v459_playlist_badge_queued,
+                                                )
+                                            PlaylistPreviewPolicy
+                                                .Mark.NEW ->
+                                                stringResource(
+                                                    R.string
+                                                        .v459_playlist_badge_new,
+                                                )
+                                        }
+                                        Row(
+                                            verticalAlignment =
+                                                Alignment
+                                                    .CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(
+                                                    min = 48.dp,
+                                                ),
+                                        ) {
+                                            val selectLabel =
+                                                stringResource(
+                                                    R.string
+                                                        .v459_playlist_row_a11y,
+                                                    entry.title,
+                                                    badge,
+                                                )
+                                            androidx.compose
+                                                .material3
+                                                .Checkbox(
+                                                    checked =
+                                                        entry
+                                                            .videoId in
+                                                            selected,
+                                                    onCheckedChange = {
+                                                        checked ->
+                                                        selected =
+                                                            PlaylistPreviewPolicy
+                                                                .toggle(
+                                                                    selected,
+                                                                    entry
+                                                                        .videoId,
+                                                                    checked,
+                                                                )
+                                                    },
+                                                    enabled =
+                                                        !queueing,
+                                                    modifier =
+                                                        Modifier
+                                                            .semantics {
+                                                                contentDescription =
+                                                                    selectLabel
+                                                            },
+                                                )
+                                            Column(
+                                                modifier =
+                                                    Modifier
+                                                        .weight(1f),
+                                            ) {
+                                                Text(
+                                                    text =
+                                                        entry.title +
+                                                            if (entry
+                                                                    .durationSec >
+                                                                0
+                                                            ) {
+                                                                " · ${entry.durationSec / 60}:" +
+                                                                    "%02d"
+                                                                        .format(
+                                                                            entry
+                                                                                .durationSec %
+                                                                                60,
+                                                                        )
+                                                            } else {
+                                                                ""
+                                                            },
+                                                    maxLines = 2,
+                                                )
+                                                if (mark !=
+                                                    PlaylistPreviewPolicy
+                                                        .Mark.NEW
+                                                ) {
+                                                    Surface(
+                                                        color =
+                                                            MaterialTheme
+                                                                .colorScheme
+                                                                .secondaryContainer,
+                                                        shape =
+                                                            RoundedCornerShape(
+                                                                50,
+                                                            ),
+                                                    ) {
+                                                        Text(
+                                                            text =
+                                                                badge,
+                                                            style =
+                                                                MaterialTheme
+                                                                    .typography
+                                                                    .labelSmall,
+                                                            color =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .onSecondaryContainer,
+                                                            modifier =
+                                                                Modifier
+                                                                    .padding(
+                                                                        horizontal =
+                                                                            8.dp,
+                                                                        vertical =
+                                                                            2.dp,
+                                                                    ),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        if (queueDone != null) {
+                            androidx.compose.material3
+                                .TextButton(
+                                    onClick = {
+                                        viewModel
+                                            .clearPlaylistPreview()
+                                        onOpenDownloads()
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .downloads_title,
+                                        ),
+                                    )
+                                }
+                        } else {
+                            androidx.compose.material3
+                                .TextButton(
+                                    // Warn-not-block: the
+                                    // storage verdict
+                                    // never disables
+                                    // this button.
+                                    enabled =
+                                        selected
+                                            .isNotEmpty() &&
+                                            !queueing,
+                                    onClick = {
+                                        val chosen =
+                                            entries.filter {
+                                                it.videoId in
+                                                    selected
+                                            }
+                                        viewModel
+                                            .queuePlaylistPreview(
+                                                chosen,
+                                                section,
+                                            )
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .download_count,
+                                            selected.size,
+                                        ),
+                                    )
+                                }
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3
+                            .TextButton(
+                                onClick = {
+                                    if (!queueing) {
+                                        viewModel
+                                            .clearPlaylistPreview()
+                                    }
+                                },
+                                enabled = !queueing,
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (queueDone !=
+                                            null
+                                        ) {
+                                            R.string
+                                                .downloads_done
+                                        } else {
+                                            R.string
+                                                .library_cancel
+                                        },
+                                    ),
+                                )
+                            }
+                    },
+                )
+            }
         }
 
         // Battery guide card (v3.33, Gemini P6): permanent

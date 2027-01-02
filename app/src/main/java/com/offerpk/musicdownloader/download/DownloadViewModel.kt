@@ -2,12 +2,61 @@ package com.offerpk.musicdownloader.download
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Playlist batch-preview dialog state (v4.59).
+ * Loading and Error are first-class: before this a
+ * slow preview showed nothing and a failed preview
+ * showed an empty list that looked like an empty
+ * playlist. [initialCategory] is the hard section
+ * lock the dialog opens with (batch choice, else
+ * Songs); the dialog selector may move the whole
+ * batch, never split it.
+ */
+sealed interface PlaylistPreviewState {
+    data object Idle : PlaylistPreviewState
+
+    data class Loading(
+        val url: String,
+        val initialCategory: ContentCategory,
+    ) : PlaylistPreviewState
+
+    data class Ready(
+        val url: String,
+        val initialCategory: ContentCategory,
+        val preview: DownloadEngine.PlaylistPreview,
+    ) : PlaylistPreviewState
+
+    data class Error(
+        val url: String,
+        val initialCategory: ContentCategory,
+        val message: String?,
+    ) : PlaylistPreviewState
+}
+
+/** Confirm-queue progress/result for the dialog. */
+sealed interface PlaylistQueueState {
+    data object Idle : PlaylistQueueState
+
+    data class Queueing(
+        val done: Int,
+        val total: Int,
+    ) : PlaylistQueueState
+
+    data class Done(
+        val tally: PlaylistPreviewPolicy.QueueTally,
+        val category: ContentCategory,
+    ) : PlaylistQueueState
+}
 
 class DownloadViewModel(
     private val engine: DownloadEngine,
@@ -112,20 +161,117 @@ class DownloadViewModel(
     ) = engine.cancelActiveOnly(identity)
 
     private val _playlistPreview =
-        MutableStateFlow<List<DownloadEngine.PlaylistEntry>?>(null)
-    val playlistPreview: StateFlow<List<DownloadEngine.PlaylistEntry>?> =
+        MutableStateFlow<PlaylistPreviewState>(
+            PlaylistPreviewState.Idle,
+        )
+    val playlistPreview: StateFlow<PlaylistPreviewState> =
         _playlistPreview.asStateFlow()
 
-    fun previewPlaylist(url: String) {
-        viewModelScope.launch {
-            _playlistPreview.value = runCatching {
-                engine.previewPlaylist(url)
-            }.getOrDefault(emptyList())
+    private var previewJob: Job? = null
+
+    /**
+     * Open the batch preview for [url] locked to
+     * [initialCategory] (v4.59). A newer preview
+     * cancels the older fetch, so a slow first
+     * playlist can never overwrite a second one.
+     */
+    fun previewPlaylist(
+        url: String,
+        initialCategory: ContentCategory =
+            ContentCategory.SONGS,
+    ) {
+        previewJob?.cancel()
+        _playlistQueue.value = PlaylistQueueState.Idle
+        _playlistPreview.value =
+            PlaylistPreviewState.Loading(url, initialCategory)
+        previewJob = viewModelScope.launch {
+            try {
+                val preview = engine.previewPlaylist(url)
+                _playlistPreview.value =
+                    PlaylistPreviewState.Ready(
+                        url, initialCategory, preview,
+                    )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _playlistPreview.value =
+                    PlaylistPreviewState.Error(
+                        url, initialCategory, e.message,
+                    )
+            }
         }
     }
 
+    /** Retry the failed preview exactly as asked. */
+    fun retryPlaylistPreview() {
+        val error = _playlistPreview.value as?
+            PlaylistPreviewState.Error ?: return
+        previewPlaylist(error.url, error.initialCategory)
+    }
+
     fun clearPlaylistPreview() {
-        _playlistPreview.value = null
+        previewJob?.cancel()
+        previewJob = null
+        _playlistPreview.value = PlaylistPreviewState.Idle
+        _playlistQueue.value = PlaylistQueueState.Idle
+    }
+
+    private val _playlistQueue =
+        MutableStateFlow<PlaylistQueueState>(
+            PlaylistQueueState.Idle,
+        )
+    val playlistQueue: StateFlow<PlaylistQueueState> =
+        _playlistQueue.asStateFlow()
+
+    private var queueJob: Job? = null
+
+    /**
+     * Queue the confirmed preview songs (v4.59):
+     * straight through the engine in chunks, all in
+     * the one locked [category] — never re-parsed
+     * as pasted text, so the paste intake's
+     * 200-link cap cannot silently drop the rest,
+     * and never auto-classified per title, so
+     * sections cannot mix. Every outcome is tallied
+     * (accepted / already queued / waiting / held /
+     * refused) for the dialog result line. A second
+     * confirm while queueing is a no-op.
+     */
+    fun queuePlaylistPreview(
+        entries: List<DownloadEngine.PlaylistEntry>,
+        category: ContentCategory,
+    ) {
+        if (queueJob?.isActive == true) return
+        if (entries.isEmpty()) return
+        _playlistQueue.value =
+            PlaylistQueueState.Queueing(0, entries.size)
+        queueJob = viewModelScope.launch {
+            var tally = PlaylistPreviewPolicy.QueueTally()
+            var done = 0
+            for (chunk in PlaylistPreviewPolicy
+                .queueChunks(entries)) {
+                for (entry in chunk) {
+                    tally += engine.download(
+                        "https://www.youtube.com/watch?v=" +
+                            entry.videoId,
+                        category = category,
+                        manualAsk = true,
+                        heldLabel = entry.title,
+                    )
+                    done++
+                }
+                _playlistQueue.value =
+                    PlaylistQueueState.Queueing(
+                        done, entries.size,
+                    )
+                // Let the dialog paint progress and
+                // the duplicate checks start between
+                // chunks instead of freezing on 2,000.
+                yield()
+            }
+            _playlistQueue.value =
+                PlaylistQueueState.Done(tally, category)
+        }
     }
     fun cancel() = engine.cancelCurrent()
     fun clearState() = engine.reset()
