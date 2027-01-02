@@ -10,6 +10,7 @@ import com.offerpk.musicdownloader.playback.SavedPlaybackSession
 import com.offerpk.musicdownloader.playback.EqOutputPolicy
 import com.offerpk.musicdownloader.playback.EqOutputRoute
 import com.offerpk.musicdownloader.download.DownloadDataSaver
+import com.offerpk.musicdownloader.download.DownloadQualityPolicy
 import com.offerpk.musicdownloader.download.DownloadScheduler
 import com.offerpk.musicdownloader.download.GateWakePolicy
 import com.offerpk.musicdownloader.download.PendingUsageRegistry
@@ -148,6 +149,66 @@ class SettingsStore(context: Context) {
                 )
                 .apply()
         }
+
+    /**
+     * Per-section download quality (v4.58 slice B):
+     * Songs / Naat / Qawwali each keep their own key, so
+     * setting one section never changes another. A
+     * section never set reads SEEDED from the global
+     * [downloadQuality] (the old single choice), so the
+     * upgrade alone changes no download. The seed is
+     * read-only — absence stays absence for backup,
+     * reset and undo. Only a new job whose section is
+     * known at submit time snapshots this; queued jobs
+     * keep the quality they were submitted with.
+     */
+    fun qualityForCategory(category: ContentCategory): String =
+        DownloadQualityPolicy.resolveSectionQuality(
+            prefs.getString(qualityKeyFor(category), null),
+            downloadQuality,
+        )
+
+    /**
+     * The section's own stored quality, or null when it
+     * was never set (still seeded from global on read).
+     * Backup carries exactly this: null = the backup
+     * says nothing about the section, so an older
+     * backup restores without touching section choices.
+     */
+    fun rawQualityForCategory(
+        category: ContentCategory,
+    ): String? = DownloadQualityPolicy.normalize(
+        prefs.getString(qualityKeyFor(category), null),
+    )
+
+    /**
+     * Set one section's quality; null (or an invalid
+     * value) removes its key, returning the section to
+     * the global seed — the restore-undo path. The
+     * global quality and [audioFormat] are untouched:
+     * each job's snapshot carries its own format.
+     */
+    fun setQualityForCategory(
+        category: ContentCategory,
+        value: String?,
+    ) {
+        val editor = prefs.edit()
+        val normalized = DownloadQualityPolicy.normalize(value)
+        if (normalized == null) {
+            editor.remove(qualityKeyFor(category))
+        } else {
+            editor.putString(qualityKeyFor(category), normalized)
+        }
+        editor.apply()
+    }
+
+    private fun qualityKeyFor(
+        category: ContentCategory,
+    ): String = when (category) {
+        ContentCategory.SONGS -> KEY_QUALITY_SONGS
+        ContentCategory.NAAT -> KEY_QUALITY_NAAT
+        ContentCategory.QAWWALI -> KEY_QUALITY_QAWWALI
+    }
 
     /**
      * All-songs default synced-lyrics timing offset. A track with its
@@ -1838,6 +1899,10 @@ class SettingsStore(context: Context) {
         const val KEY_AUTO_START_SHARE = "auto_start_share_downloads"
         const val KEY_FORMAT = "audio_format"
         const val KEY_QUALITY = "download_quality"
+        const val KEY_QUALITY_SONGS = "download_quality_songs"
+        const val KEY_QUALITY_NAAT = "download_quality_naat"
+        const val KEY_QUALITY_QAWWALI =
+            "download_quality_qawwali"
         const val QUALITY_MP3_128 = "mp3_128"
         const val QUALITY_MP3_320 = "mp3_320"
         const val QUALITY_M4A_BEST = "m4a_best"

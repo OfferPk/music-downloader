@@ -3645,12 +3645,13 @@ private fun MainScreen(
                     // Undo put-back for restore-tightened
                     // toggles (v4.43); never unsubscribes.
                     podcastToggleRestorer =
-                        { url, auto, wifi ->
+                        { url, auto, wifi, charging, maxQueue ->
                             com.offerpk.musicdownloader
                                 .download
                                 .PodcastSubscriptionManager
                                 .restoreToggleUndo(
                                     url, auto, wifi,
+                                    charging, maxQueue,
                                 )
                         },
                     // Restore category moves use the safe

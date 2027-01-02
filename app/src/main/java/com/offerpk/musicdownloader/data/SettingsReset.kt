@@ -82,6 +82,12 @@ object SettingsResetPolicy {
                 "sched_scope",
                 "audio_format",
                 "download_quality",
+                // Per-section quality (v4.58): reset
+                // with downloads; absence (global seed)
+                // restores exactly on undo.
+                "download_quality_songs",
+                "download_quality_naat",
+                "download_quality_qawwali",
                 "auto_start_share_downloads",
                 "discover_wifi_only_refresh",
             )

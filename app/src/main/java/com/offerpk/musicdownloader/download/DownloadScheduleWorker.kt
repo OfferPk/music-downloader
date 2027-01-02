@@ -113,6 +113,7 @@ object DownloadScheduleWork {
     private const val UNIQUE_WORK = "download-scheduler-wake"
     private const val WIFI_WORK = "download-wifi-wake"
     private const val BUDGET_WORK = "download-budget-wake"
+    private const val CHARGING_WORK = "download-charging-wake"
 
     /**
      * (Re)schedule every wake-up. Called on app start,
@@ -172,6 +173,74 @@ object DownloadScheduleWork {
         syncBudgetWake(
             settings, workManager, savedJobs, nowMs,
             budgetStatus,
+        )
+        syncChargingWake(
+            context, settings, workManager,
+            budgetPausedNow = budgetStatus.decision ==
+                BudgetDecision.PAUSE,
+            podcastScheduleBlocked =
+                podcastSchedule.decision ==
+                    ScheduleDecision.WAIT,
+        )
+    }
+
+    /**
+     * Charging wake (v4.58 slice C): the existing
+     * gate-wake worker under a requiresCharging
+     * constraint, armed while a per-show
+     * charging-only auto episode waits to start.
+     * Process death / reboot cannot strand it: the
+     * charger arriving fires this wake, the poke
+     * re-checks Wi-Fi, budget, schedule, storage
+     * and charging before anything starts, and a
+     * still-held episode re-arms bounded
+     * (GateWakePolicy) — never a loop, and manual
+     * work never arms it.
+     */
+    private fun syncChargingWake(
+        context: Context,
+        settings: SettingsStore,
+        workManager: WorkManager,
+        budgetPausedNow: Boolean,
+        podcastScheduleBlocked: Boolean,
+    ) {
+        val chargingNow = isCharging(context)
+        val meteredNow = isMetered(context)
+        val otherBlockerNow = budgetPausedNow ||
+            podcastScheduleBlocked ||
+            (settings.wifiOnlyDownloads && meteredNow)
+        val needed = GateWakePolicy
+            .podcastChargingWakeNeeded(
+                episodes = PodcastDownloadManager
+                    .episodeWakeStates(
+                        meteredNow = meteredNow,
+                        globalWifiOnly =
+                            settings.wifiOnlyDownloads,
+                    ),
+                chargingNow = chargingNow,
+                otherBlockerNow = otherBlockerNow,
+            )
+        if (!needed) {
+            workManager.cancelUniqueWork(CHARGING_WORK)
+            return
+        }
+        val delaySeconds = GateWakePolicy
+            .chargingWakeDelaySeconds(
+                pluggedNow = isPlugged(context),
+                chargingNow = chargingNow,
+            )
+        val request = OneTimeWorkRequestBuilder<DownloadScheduleWorker>()
+            .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiresCharging(true)
+                    .build(),
+            )
+            .build()
+        workManager.enqueueUniqueWork(
+            CHARGING_WORK,
+            ExistingWorkPolicy.REPLACE,
+            request,
         )
     }
 
@@ -661,6 +730,16 @@ object DownloadScheduleWork {
     } catch (_: Exception) {
         true
     }
+
+    /** Plugged in at all (v4.58), charging or not. */
+    private fun isPlugged(context: Context): Boolean = try {
+        val intent = context.registerReceiver(
+            null, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+        )
+        (intent?.getIntExtra(
+            BatteryManager.EXTRA_PLUGGED, 0,
+        ) ?: 0) != 0
+    } catch (_: Exception) { false }
 
     private fun isCharging(context: Context): Boolean = try {
         val intent = context.registerReceiver(

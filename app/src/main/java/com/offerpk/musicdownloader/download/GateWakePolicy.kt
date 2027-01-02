@@ -538,6 +538,12 @@ object GateWakePolicy {
     data class PodcastWakeEpisode(
         val status: PodcastDownloadStatus,
         val wifiGated: Boolean,
+        /**
+         * The per-show charging-only rule blocks
+         * this auto episode's start right now
+         * (v4.58 slice C), computed by the caller.
+         */
+        val chargingGated: Boolean = false,
     )
 
     /**
@@ -583,5 +589,58 @@ object GateWakePolicy {
         if (!wifiHeld) return false
         return !(!meteredNow &&
             (budgetPausedNow || scheduleBlockedNow))
+    }
+
+    /**
+     * Charging wake for a charging-held auto episode
+     * (v4.58 slice C), reusing the existing gate-wake
+     * worker: WorkManager's requiresCharging
+     * constraint holds the wake at no battery cost
+     * until the charger arrives, then the same poke
+     * re-checks every gate. Suppression mirrors the
+     * Wi-Fi wake: while charging is already here and
+     * another known blocker (Wi-Fi / budget /
+     * schedule) still holds the episode, charging is
+     * not the blocker and the bounded backstop must
+     * not loop into it — that blocker's wake carries
+     * the episode and re-checks charging then.
+     */
+    fun podcastChargingWakeNeeded(
+        episodes: List<PodcastWakeEpisode>,
+        chargingNow: Boolean,
+        otherBlockerNow: Boolean,
+    ): Boolean {
+        val held = episodes.any { episode ->
+            episode.chargingGated &&
+                episode.status in setOf(
+                    PodcastDownloadStatus.QUEUED,
+                    PodcastDownloadStatus.WAITING_WIFI,
+                    PodcastDownloadStatus.WAITING_BUDGET,
+                    PodcastDownloadStatus.WAITING_SCHEDULE,
+                )
+        }
+        if (!held) return false
+        return !(chargingNow && otherBlockerNow)
+    }
+
+    /**
+     * Delay before the charging wake may fire
+     * (v4.58 slice C). Not plugged in: zero delay,
+     * the requiresCharging constraint itself waits.
+     * Plugged in but not charging by the shared
+     * truth (discharging / not-charging status):
+     * the constraint is already satisfied, so a
+     * zero-delay wake would refire and loop — re-arm
+     * bounded, like captive Wi-Fi. Charging already:
+     * bounded backstop only, the live release paths
+     * handle the start.
+     */
+    fun chargingWakeDelaySeconds(
+        pluggedNow: Boolean,
+        chargingNow: Boolean,
+    ): Long = when {
+        !pluggedNow -> 0L
+        !chargingNow -> CAPTIVE_REARM_SECONDS
+        else -> VALIDATED_BACKSTOP_SECONDS
     }
 }

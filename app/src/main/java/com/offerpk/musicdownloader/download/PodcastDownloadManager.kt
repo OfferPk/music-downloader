@@ -2,6 +2,8 @@ package com.offerpk.musicdownloader.download
 
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.net.ConnectivityManager
 import android.net.Network
 import androidx.core.content.ContextCompat
@@ -134,6 +136,36 @@ object PodcastDownloadManager {
     @Volatile
     private var cachedFreeBytes: Long = -1L
 
+    /**
+     * Last charging reading (v4.58 slice C), cached
+     * so progress-tick status publishing never
+     * touches the battery intent; refreshed on
+     * queue / wake / start, where the gate reads
+     * the fresh truth anyway.
+     */
+    @Volatile
+    private var cachedCharging: Boolean = false
+
+    /** Fresh charging truth (ChargingPolicy). */
+    fun isChargingNow(): Boolean {
+        val context = appContext ?: return cachedCharging
+        val intent = runCatching {
+            context.registerReceiver(
+                null,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            )
+        }.getOrNull()
+        cachedCharging = ChargingPolicy.isCharging(
+            plugged = intent?.getIntExtra(
+                BatteryManager.EXTRA_PLUGGED, 0,
+            ) ?: 0,
+            status = intent?.getIntExtra(
+                BatteryManager.EXTRA_STATUS, -1,
+            ) ?: -1,
+        )
+        return cachedCharging
+    }
+
     /** Measure free space now and refresh banner/FGS. */
     fun refreshStorageFreeBytes(): Long {
         val eng = engine
@@ -179,6 +211,9 @@ object PodcastDownloadManager {
         // being opened by hand. Idempotent with the
         // MusicApp boot sync that follows.
         syncGateWakes()
+        // v4.58 slice C: first charging reading, so
+        // the foreground truth is right from start.
+        isChargingNow()
         // v4.34: first storage reading, so a restored
         // auto queue under 500 MiB free halts (and the
         // banner/FGS truth lands) from process start.
@@ -250,6 +285,10 @@ object PodcastDownloadManager {
             // v4.34: storage-held auto work alone keeps
             // no foreground service.
             storageHaltAuto = storageHaltAuto,
+            // v4.58 slice C: same for charging-held
+            // auto work (cached reading; the start
+            // gate itself always reads fresh).
+            charging = cachedCharging,
         )
     }
 
@@ -323,6 +362,44 @@ object PodcastDownloadManager {
         syncGateWakes()
         refreshEpisodeQueue()
     }
+
+    /**
+     * Charging-only toggle on (v4.58 slice C):
+     * queued auto episodes of this show take the
+     * rule now and arm the existing charging wake;
+     * manual work and a running episode are never
+     * touched.
+     */
+    fun applyAutoChargingOnly(sourceSubscriptionUrl: String) {
+        updateEpisodes { current ->
+            PodcastEpisodePlanner.applyAutoChargingOnly(
+                current, sourceSubscriptionUrl,
+            )
+        }
+        syncGateWakes()
+    }
+
+    /** Charging rule off (v4.58): flag clears, queue runs. */
+    fun clearAutoChargingOnly(sourceSubscriptionUrl: String) {
+        updateEpisodes(commit = true) { current ->
+            PodcastEpisodePlanner.clearAutoChargingOnly(
+                current, sourceSubscriptionUrl,
+            )
+        }
+        syncGateWakes()
+        refreshEpisodeQueue()
+    }
+
+    /**
+     * True while an auto episode waits only for the
+     * charger (v4.58 slice C): the charging wake
+     * arms for it exactly like WAITING_WIFI arms
+     * the UNMETERED wake.
+     */
+    fun hasChargingWaitingEpisode(): Boolean =
+        _episodes.value.any {
+            PodcastEpisodePlanner.showChargingOnlyCue(it)
+        }
 
     /** Auto-download off (v3.81): only auto-queued work leaves. */
     fun dequeueAutoQueued(sourceSubscriptionUrl: String) {
@@ -584,6 +661,7 @@ object PodcastDownloadManager {
         manualOverride: Boolean = false,
         forceWifiOnly: Boolean = false,
         autoQueued: Boolean = false,
+        forceChargingOnly: Boolean = false,
     ) {
         val eng = engine ?: return
         // v4.34 storage halt: subscription auto-queueing
@@ -630,7 +708,12 @@ object PodcastDownloadManager {
                 // instead of starting on metered data.
                 keepAutoWifiOnly = manualOverride,
                 scheduleOverride = manualOverride,
-                autoQueued = autoQueued,)
+                autoQueued = autoQueued,
+                // v4.58 slice C: the show's charging
+                // rule rides the auto queue; a manual
+                // tap (autoQueued = false, no force)
+                // clears it in the planner.
+                forceChargingOnly = forceChargingOnly,)
         }
         // v4.45: budget-held episodes arm the boundary
         // wake too, not only schedule-held ones.
@@ -642,6 +725,7 @@ object PodcastDownloadManager {
         // when Wi-Fi arrives after process death.
         if (scheduleBlocked || budgetPaused ||
             hasWifiWaitingEpisode() ||
+            hasChargingWaitingEpisode() ||
             GateWakePolicy.podcastStrandedWifiWakeNeeded(
                 episodes = episodeWakeStates(
                     meteredNow = eng.isMetered(),
@@ -752,11 +836,20 @@ object PodcastDownloadManager {
                     (globalWifiOnly ||
                         episode.autoWifiOnly ||
                         episode.forcedWifiOnly),
+                // v4.58 slice C: charging-held auto
+                // work arms the charging wake; manual
+                // work never does.
+                chargingGated = episode.autoChargingOnly &&
+                    episode.autoQueued,
             )
         }
 
     /** Re-check Wi-Fi gating and start the next queued episode. */
     fun refreshEpisodeQueue() {
+        // v4.58 slice C: fresh charging reading on
+        // every wake (charger wake included), so a
+        // charging-held auto episode starts then.
+        isChargingNow()
         // v4.34: fresh storage reading on every wake, so
         // freed space releases the auto halt (and a
         // filling phone raises it) without a restart.
@@ -819,6 +912,11 @@ object PodcastDownloadManager {
             // episodes stop, manual behind them runs,
             // and a running episode is never killed.
             storageHaltAuto = autoStorageHalted(),
+            // v4.58 slice C: fresh charging truth at
+            // start time; only charging-only auto
+            // episodes wait, manual behind them runs,
+            // and a running episode is never killed.
+            charging = isChargingNow(),
         )
         if (next == null) {
             publishStatus()

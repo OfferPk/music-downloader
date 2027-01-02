@@ -38,8 +38,10 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
@@ -111,6 +113,11 @@ import com.offerpk.musicdownloader.playback.PlayerController
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
 import com.offerpk.musicdownloader.podcast.PodcastLanguage
+import com.offerpk.musicdownloader.podcast.PodcastNote
+import com.offerpk.musicdownloader.podcast.PodcastNotePolicy
+import com.offerpk.musicdownloader.podcast.PodcastNoteTapAction
+import com.offerpk.musicdownloader.podcast.PodcastNoteWriteResult
+import com.offerpk.musicdownloader.podcast.PodcastNotesStore
 import com.offerpk.musicdownloader.podcast.PodcastOriginalVolume
 import com.offerpk.musicdownloader.podcast.PodcastUrduController
 import com.offerpk.musicdownloader.podcast.PodcastUrduPolicy
@@ -267,6 +274,19 @@ fun PodcastScreen(
             1
         } else {
             0
+        }) +
+        // v4.58 notes panel: one more conditional item
+        // above the categories when a focus episode
+        // (loaded, or the saved resume episode) exists.
+        (if (state is PodcastState.Playing ||
+            (savedPodcast?.isResumable() == true &&
+                PodcastVideoPolicy.videoIdFromLink(
+                    savedPodcast?.url,
+                ) != null)
+        ) {
+            1
+        } else {
+            0
         })
     val categoryClassifyState by viewModel
         .categoryClassifyState.collectAsState()
@@ -353,6 +373,12 @@ fun PodcastScreen(
         mutableStateOf(false)
     }
     var cleanupConfirm by remember { mutableStateOf(false) }
+    // Played-cleanup review selection (v4.58 slice
+    // C): ticked ids snapshot when the dialog opens
+    // (all candidates ticked); confirm revalidates.
+    var cleanupSelected by remember {
+        mutableStateOf<Set<String>>(emptySet())
+    }
     var unsubscribeConfirmUrl by remember { mutableStateOf<String?>(null) }
 
     val resolving = state is PodcastState.Resolving
@@ -575,6 +601,38 @@ fun PodcastScreen(
                 savedPodcast = toSave
             }
         }
+    }
+
+    // Episode notes timeline (v4.58 slice A): the panel
+    // follows the episode that is loaded, else the saved
+    // resume episode, so notes stay reachable after Stop.
+    // Notes live in their own phone-only store — never in
+    // backup, never sent to Gemini (see PodcastNotes.kt).
+    val notesStore = remember {
+        PodcastNotesStore.fromContext(context)
+    }
+    val savedNotesVideoId = savedPodcast?.takeIf {
+        it.isResumable()
+    }?.let { PodcastVideoPolicy.videoIdFromLink(it.url) }
+    val notesFocusId = playingTrack?.videoId ?: savedNotesVideoId
+    val notesFocusEpisode = episodes.firstOrNull {
+        it.id == notesFocusId
+    }
+    val notesFocusTitle = playingTrack?.title
+        ?: notesFocusEpisode?.title
+        ?: savedPodcast?.title.orEmpty()
+    var notesRevision by rememberSaveable { mutableStateOf(0) }
+    val focusNotes = remember(notesFocusId, notesRevision) {
+        notesFocusId?.let { notesStore.notesFor(it) }
+            ?: emptyList()
+    }
+    val notesDurationMs = if (
+        playingTrack?.videoId == notesFocusId && durationMs > 0
+    ) {
+        durationMs
+    } else {
+        notesFocusEpisode?.durationMs?.takeIf { it > 0 }
+            ?: savedPodcast?.durationMs ?: 0L
     }
 
     // Single LazyColumn (v4.38): episode and
@@ -1171,6 +1229,107 @@ fun PodcastScreen(
                     onAction = { viewModel.clearError() },
                 )
             }
+        }
+        if (notesFocusId != null) item(key = "episodeNotes") {
+            PodcastNotesPanel(
+                episodeTitle = notesFocusTitle,
+                notes = focusNotes,
+                canAddAtCurrent =
+                    playingTrack?.videoId == notesFocusId,
+                currentPositionMs = positionMs,
+                onAdd = { position, title, note ->
+                    val (updated, result) = notesStore.add(
+                        notesFocusId, position, title, note,
+                        notesDurationMs,
+                    )
+                    if (result ==
+                        PodcastNoteWriteResult.SAVED
+                    ) {
+                        notesRevision++
+                    }
+                    result to updated.size
+                },
+                onEdit = { noteId, position, title, note ->
+                    val (_, result) = notesStore.edit(
+                        notesFocusId, noteId, position,
+                        title, note, notesDurationMs,
+                    )
+                    if (result ==
+                        PodcastNoteWriteResult.SAVED
+                    ) {
+                        notesRevision++
+                    }
+                    result
+                },
+                onDelete = { noteId ->
+                    val (_, result) = notesStore.delete(
+                        notesFocusId, noteId,
+                    )
+                    if (result ==
+                        PodcastNoteWriteResult.SAVED
+                    ) {
+                        notesRevision++
+                    }
+                    result
+                },
+                onTapNote = { note ->
+                    when (
+                        PodcastNotePolicy.tapAction(
+                            note.videoId,
+                            playingTrack?.videoId,
+                            isPlaying,
+                        )
+                    ) {
+                        PodcastNoteTapAction.SEEK_ONLY -> {
+                            // Same episode sounding: seek
+                            // inside it, nothing else moves.
+                            playerViewModel.seekTo(
+                                note.positionMs,
+                            )
+                            true
+                        }
+                        PodcastNoteTapAction.SEEK_AND_PLAY -> {
+                            playerViewModel.seekTo(
+                                note.positionMs,
+                            )
+                            if (!isPlaying) {
+                                playerViewModel
+                                    .togglePlayPause()
+                            }
+                            true
+                        }
+                        PodcastNoteTapAction.PLAY_FROM_NOTE -> {
+                            val episode = episodes
+                                .firstOrNull {
+                                    it.id == note.videoId
+                                }
+                            if (episode != null) {
+                                viewModel.playEpisodeAt(
+                                    episode, note.positionMs,
+                                )
+                                true
+                            } else if (
+                                PodcastNotePolicy
+                                    .validVideoId(
+                                        note.videoId,
+                                    ) != null
+                            ) {
+                                viewModel.play(
+                                    "https://www.youtube.com" +
+                                        "/watch?v=" +
+                                        note.videoId,
+                                    note.positionMs,
+                                )
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        PodcastNoteTapAction.UNAVAILABLE ->
+                            false
+                    }
+                },
+            )
         }
         item(key = "episodesTitle") {
             // Episode manager: queue/status, resume, played state,
@@ -1795,6 +1954,17 @@ fun PodcastScreen(
                             subscription.url, enabled,
                         )
                     },
+                    onAutoChargingOnly = { enabled ->
+                        viewModel
+                            .setSubscriptionAutoChargingOnly(
+                                subscription.url, enabled,
+                            )
+                    },
+                    onAutoMaxQueue = { choice ->
+                        viewModel.setSubscriptionAutoMaxQueue(
+                            subscription.url, choice,
+                        )
+                    },
                     onRemove = {
                         unsubscribeConfirmUrl = subscription.url
                     },
@@ -1812,7 +1982,11 @@ fun PodcastScreen(
         ) {
             if (cleanupCandidates.isNotEmpty()) {
                 OutlinedButton(
-                    onClick = { cleanupConfirm = true },
+                    onClick = {
+                        cleanupSelected = cleanupCandidates
+                            .map { it.id }.toSet()
+                        cleanupConfirm = true
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -1865,6 +2039,18 @@ fun PodcastScreen(
         }
         if (cleanupConfirm) item(key = "cleanupDialog") {
             if (cleanupConfirm) {
+                // Review list (v4.58 slice C): every
+                // played downloaded file with title,
+                // show and size, ticked by default;
+                // only ticked files are deleted and
+                // the selection is revalidated at
+                // confirm in the manager.
+                val reviewItems = PodcastSubscriptionPlanner
+                    .playedCleanupReview(episodes)
+                val selectedNow = PodcastSubscriptionPlanner
+                    .playedCleanupSelection(
+                        episodes, cleanupSelected,
+                    )
                 ResponsiveAlertDialog(
                     onDismissRequest = { cleanupConfirm = false },
                     title = {
@@ -1875,25 +2061,156 @@ fun PodcastScreen(
                         )
                     },
                     text = {
-                        Text(
-                            stringResource(
-                                R.string.pc_cleanup_confirm_body,
-                                cleanupCandidates.size,
-                                formatFileSize(
-                                    PodcastSubscriptionPlanner
-                                        .playedCleanupBytes(episodes),
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .pc_cleanup_review_body,
                                 ),
-                            ),
-                        )
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.pc_cleanup_selected,
+                                    selectedNow.size,
+                                    formatFileSize(
+                                        PodcastSubscriptionPlanner
+                                            .playedCleanupSelectedBytes(
+                                                episodes,
+                                                cleanupSelected,
+                                            ),
+                                    ),
+                                ),
+                                style = MaterialTheme
+                                    .typography.bodyMedium,
+                            )
+                            Row(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp),
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        cleanupSelected =
+                                            reviewItems
+                                                .map { it.id }
+                                                .toSet()
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string.select_all,
+                                        ),
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        cleanupSelected =
+                                            emptySet()
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string.deselect_all,
+                                        ),
+                                    )
+                                }
+                            }
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 320.dp),
+                            ) {
+                                items(
+                                    reviewItems,
+                                    key = { it.id },
+                                ) { item ->
+                                    val ticked =
+                                        item.id in cleanupSelected
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .semantics(
+                                                mergeDescendants =
+                                                    true,
+                                            ) {}
+                                            .toggleable(
+                                                value = ticked,
+                                                role = Role.Checkbox,
+                                                onValueChange = {
+                                                    cleanupSelected =
+                                                        if (it) {
+                                                            cleanupSelected +
+                                                                item.id
+                                                        } else {
+                                                            cleanupSelected -
+                                                                item.id
+                                                        }
+                                                },
+                                            )
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment =
+                                            Alignment
+                                                .CenterVertically,
+                                    ) {
+                                        Checkbox(
+                                            checked = ticked,
+                                            onCheckedChange = null,
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f),
+                                        ) {
+                                            Text(
+                                                text = item.title
+                                                    .ifBlank {
+                                                        item.show
+                                                    },
+                                                style = MaterialTheme
+                                                    .typography
+                                                    .bodyMedium,
+                                                maxLines = 2,
+                                                overflow =
+                                                    TextOverflow
+                                                        .Ellipsis,
+                                            )
+                                            Text(
+                                                text = stringResource(
+                                                    R.string
+                                                        .pc_cleanup_item_desc,
+                                                    item.show,
+                                                    formatFileSize(
+                                                        item.sizeBytes,
+                                                    ),
+                                                ),
+                                                style = MaterialTheme
+                                                    .typography
+                                                    .bodySmall,
+                                                color = MaterialTheme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow =
+                                                    TextOverflow
+                                                        .Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     },
                     confirmButton = {
                         TextButton(
                             onClick = {
                                 viewModel.cleanupPlayedEpisodes(
                                     confirmed = true,
+                                    selectedIds = cleanupSelected,
                                 )
                                 cleanupConfirm = false
                             },
+                            enabled = selectedNow.isNotEmpty(),
                         ) {
                             Text(
                                 stringResource(
@@ -2817,10 +3134,23 @@ private fun PodcastEpisodeCard(
             } else {
                 ""
             }
+            // Charging-only cue (v4.58 slice C): the
+            // row says why this auto episode waits.
+            val chargingCue = if (
+                PodcastEpisodePlanner
+                    .showChargingOnlyCue(episode)
+            ) {
+                " • " + stringResource(
+                    R.string.podcast_auto_charging_only,
+                )
+            } else {
+                ""
+            }
             val resumeMs = PodcastEpisodePlanner
                 .resumePositionMs(episode)
             Text(
-                text = statusText + autoQueuedCue + " • " +
+                text = statusText + autoQueuedCue +
+                    chargingCue + " • " +
                     stringResource(
                     if (episode.played) {
                         R.string.pc_played
@@ -3603,6 +3933,8 @@ private fun PodcastSubscriptionCard(
     onCheckNow: () -> Unit,
     onAutoDownload: (Boolean) -> Unit,
     onAutoWifiOnly: (Boolean) -> Unit,
+    onAutoChargingOnly: (Boolean) -> Unit,
+    onAutoMaxQueue: (Int) -> Unit,
     onRemove: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -3771,6 +4103,74 @@ private fun PodcastSubscriptionCard(
                     enabled = subscription.autoDownload,
                 )
             }
+            // Charging-only (v4.58 slice C): same
+            // switch shape as Wi-Fi-only; a manual
+            // Download tap is always exempt.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {}
+                    .toggleable(
+                        value = subscription.autoChargingOnly,
+                        enabled = subscription.autoDownload,
+                        role = Role.Switch,
+                        onValueChange = onAutoChargingOnly,
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.pc_subs_auto_charging,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = subscription.autoChargingOnly,
+                    onCheckedChange = null,
+                    enabled = subscription.autoDownload,
+                )
+            }
+            // Per-show queue choice (v4.58 slice C):
+            // 1 / 3 / 5 radio chips; lowering never
+            // cancels queued episodes.
+            Text(
+                text = stringResource(
+                    R.string.pc_subs_auto_max_queue,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = stringResource(
+                    R.string.pc_subs_auto_max_desc,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PodcastSubscriptionPlanner
+                    .AUTO_MAX_QUEUE_CHOICES.forEach { choice ->
+                        val optionLabel = stringResource(
+                            R.string.pc_subs_auto_max_option,
+                            choice,
+                        )
+                        FilterChip(
+                            selected =
+                                subscription.autoMaxQueue ==
+                                    choice,
+                            onClick = { onAutoMaxQueue(choice) },
+                            label = { Text(choice.toString()) },
+                            modifier = Modifier.semantics {
+                                contentDescription = optionLabel
+                            },
+                        )
+                    }
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -3794,6 +4194,499 @@ private fun PodcastSubscriptionCard(
                 }
             }
         }
+    }
+}
+
+/**
+ * Episode notes timeline panel (v4.58 slice A).
+ *
+ * Notes only: the header count is the note count, rows are
+ * in timeline order, and a timestamp tap is guarded by
+ * [PodcastNotePolicy.tapAction] at the call site (seek only
+ * inside the sounding episode; otherwise play this episode
+ * from the note). Adding needs this episode loaded so the
+ * note lands at the exact moment being heard; otherwise a
+ * clear hint says to play it first. Edit keeps the note in
+ * its episode; delete always asks first and deletes only
+ * the note. Layout is column/flow based so 360dp, RTL and
+ * large fonts never squeeze a row, and every action carries
+ * a spoken-time TalkBack label.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PodcastNotesPanel(
+    episodeTitle: String,
+    notes: List<PodcastNote>,
+    canAddAtCurrent: Boolean,
+    currentPositionMs: Long,
+    onAdd: (
+        positionMs: Long, title: String, note: String,
+    ) -> Pair<PodcastNoteWriteResult, Int>,
+    onEdit: (
+        noteId: String, positionMs: Long,
+        title: String, note: String,
+    ) -> PodcastNoteWriteResult,
+    onDelete: (noteId: String) -> PodcastNoteWriteResult,
+    onTapNote: (PodcastNote) -> Boolean,
+) {
+    var messageRes by rememberSaveable { mutableStateOf(0) }
+    var messageArg by rememberSaveable { mutableStateOf("") }
+    // Editor: adding (editingId null) or editing one note.
+    var editorOpen by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    var editorTime by rememberSaveable { mutableStateOf("") }
+    var editorTitle by rememberSaveable { mutableStateOf("") }
+    var editorNote by rememberSaveable { mutableStateOf("") }
+    var editorErrorRes by rememberSaveable { mutableStateOf(0) }
+    var saving by rememberSaveable { mutableStateOf(false) }
+    var deleteTargetId by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+
+    fun showResult(
+        result: PodcastNoteWriteResult,
+        savedPositionMs: Long,
+    ): Boolean = when (result) {
+        PodcastNoteWriteResult.SAVED -> {
+            messageRes = R.string.v458a_note_saved
+            messageArg = formatDurationMillis(savedPositionMs)
+            true
+        }
+        PodcastNoteWriteResult.DUPLICATE -> {
+            editorErrorRes = R.string.v458a_note_duplicate
+            false
+        }
+        PodcastNoteWriteResult.CAP_REACHED -> {
+            editorErrorRes = R.string.v458a_note_cap
+            false
+        }
+        PodcastNoteWriteResult.EMPTY -> {
+            editorErrorRes = R.string.v458a_note_empty
+            false
+        }
+        PodcastNoteWriteResult.NOT_FOUND,
+        PodcastNoteWriteResult.INVALID_EPISODE,
+        -> {
+            messageRes = R.string.v458a_note_not_found
+            messageArg = ""
+            true
+        }
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.v458a_notes_title,
+                    PodcastNotePolicy.noteCount(notes),
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (episodeTitle.isNotBlank()) {
+                Text(
+                    text = stringResource(
+                        R.string.v458a_notes_for, episodeTitle,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = stringResource(
+                    R.string.v458a_notes_privacy,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            if (messageRes != 0) {
+                Text(
+                    text = if (messageArg.isBlank()) {
+                        stringResource(messageRes)
+                    } else {
+                        stringResource(messageRes, messageArg)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+            }
+            FlowRow(
+                horizontalArrangement =
+                    Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Button(
+                    onClick = {
+                        editingId = null
+                        editorTime = PodcastNotePolicy
+                            .formatTimestamp(currentPositionMs)
+                        editorTitle = ""
+                        editorNote = ""
+                        editorErrorRes = 0
+                        saving = false
+                        editorOpen = true
+                    },
+                    enabled = canAddAtCurrent,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.v458a_notes_add_at,
+                            formatDurationMillis(
+                                currentPositionMs,
+                            ),
+                        ),
+                    )
+                }
+            }
+            if (!canAddAtCurrent) {
+                Text(
+                    text = stringResource(
+                        R.string.v458a_notes_add_hint,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            if (notes.isEmpty()) {
+                Text(
+                    text = stringResource(
+                        R.string.v458a_notes_empty,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            PodcastNotePolicy.sorted(notes).forEach { note ->
+                val displayTitle = note.title.ifBlank {
+                    stringResource(R.string.v458a_note_untitled)
+                }
+                val spokenTime =
+                    formatSpokenDurationMillis(note.positionMs)
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    FlowRow(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                    ) {
+                        val goLabel = stringResource(
+                            R.string.v458a_note_go_a11y,
+                            spokenTime, displayTitle,
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (!onTapNote(note)) {
+                                    messageRes = R.string
+                                        .v458a_note_unavailable
+                                    messageArg = ""
+                                }
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = goLabel
+                                },
+                        ) {
+                            Text(
+                                "▶ " + formatDurationMillis(
+                                    note.positionMs,
+                                ),
+                            )
+                        }
+                        Text(
+                            text = displayTitle,
+                            style = MaterialTheme.typography
+                                .titleSmall,
+                            modifier = Modifier
+                                .padding(top = 12.dp),
+                        )
+                    }
+                    if (note.note.isNotBlank()) {
+                        Text(
+                            text = note.note,
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                    ) {
+                        val editLabel = stringResource(
+                            R.string.v458a_note_edit_a11y,
+                            spokenTime, displayTitle,
+                        )
+                        TextButton(
+                            onClick = {
+                                editingId = note.id
+                                editorTime = PodcastNotePolicy
+                                    .formatTimestamp(
+                                        note.positionMs,
+                                    )
+                                editorTitle = note.title
+                                editorNote = note.note
+                                editorErrorRes = 0
+                                saving = false
+                                editorOpen = true
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription =
+                                        editLabel
+                                },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.v458a_note_edit,
+                                ),
+                            )
+                        }
+                        val deleteLabel = stringResource(
+                            R.string.v458a_note_delete_a11y,
+                            spokenTime, displayTitle,
+                        )
+                        TextButton(
+                            onClick = {
+                                deleteTargetId = note.id
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription =
+                                        deleteLabel
+                                },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.v458a_note_delete,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (editorOpen) {
+        AlertDialog(
+            onDismissRequest = { editorOpen = false },
+            title = {
+                Text(
+                    stringResource(
+                        if (editingId == null) {
+                            R.string.v458a_note_add_title
+                        } else {
+                            R.string.v458a_note_edit_title
+                        },
+                    ),
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = editorTime,
+                        onValueChange = { editorTime = it },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .v458a_note_time_hint,
+                                ),
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = editorTitle,
+                        onValueChange = { editorTitle = it },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .v458a_note_title_hint,
+                                ),
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = editorNote,
+                        onValueChange = { editorNote = it },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .v458a_note_text_hint,
+                                ),
+                            )
+                        },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (editorErrorRes != 0) {
+                        Text(
+                            text = if (
+                                editorErrorRes ==
+                                R.string.v458a_note_cap
+                            ) {
+                                stringResource(
+                                    editorErrorRes,
+                                    PodcastNotePolicy
+                                        .MAX_PER_EPISODE,
+                                )
+                            } else {
+                                stringResource(editorErrorRes)
+                            },
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                            color = MaterialTheme.colorScheme
+                                .error,
+                            modifier = Modifier.semantics {
+                                liveRegion =
+                                    LiveRegionMode.Polite
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (saving) return@TextButton
+                        val position = PodcastNotePolicy
+                            .parseTimestamp(editorTime)
+                        if (position == null) {
+                            editorErrorRes = R.string
+                                .v458a_note_time_invalid
+                            return@TextButton
+                        }
+                        saving = true
+                        val result = if (editingId == null) {
+                            onAdd(
+                                position, editorTitle,
+                                editorNote,
+                            ).first
+                        } else {
+                            onEdit(
+                                editingId!!, position,
+                                editorTitle, editorNote,
+                            )
+                        }
+                        saving = false
+                        if (showResult(result, position)) {
+                            editorOpen = false
+                        }
+                    },
+                    enabled = !saving,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.v458a_note_save,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { editorOpen = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.v458a_note_cancel,
+                        ),
+                    )
+                }
+            },
+        )
+    }
+
+    val deleteTarget = notes.firstOrNull {
+        it.id == deleteTargetId
+    }
+    if (deleteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { deleteTargetId = null },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.v458a_note_delete_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.v458a_note_delete_body,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val result = onDelete(deleteTarget.id)
+                        deleteTargetId = null
+                        if (result ==
+                            PodcastNoteWriteResult.SAVED
+                        ) {
+                            messageRes =
+                                R.string.v458a_note_deleted
+                            messageArg = ""
+                        } else {
+                            messageRes =
+                                R.string.v458a_note_not_found
+                            messageArg = ""
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string
+                                .v458a_note_delete_confirm,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deleteTargetId = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.v458a_note_cancel,
+                        ),
+                    )
+                }
+            },
+        )
     }
 }
 

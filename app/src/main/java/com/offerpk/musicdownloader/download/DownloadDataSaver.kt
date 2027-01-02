@@ -323,6 +323,43 @@ object DownloadDataSaver {
             cooldownMs.coerceAtLeast(0L)
     }
 
+    /** Mobile-data warn toast cooldown (v4.58): ~10 min. */
+    const val MOBILE_WARN_COOLDOWN_MS = 10L * 60L * 1000L
+
+    /**
+     * Mobile-data warn-not-block truth (v4.58 slice B):
+     * a MANUAL download that really queued on a metered
+     * connection, with Wi-Fi Only off (so nothing held
+     * it for Wi-Fi) and no budget warning standing
+     * (WARN/PAUSE already told the user — never two
+     * data toasts for one start), earns one plain
+     * "this uses mobile data" toast. It NEVER blocks,
+     * holds or changes the job; automatic downloads
+     * never toast. A batch warns at most once per
+     * [MOBILE_WARN_COOLDOWN_MS]; a clock reading before
+     * the last warning counts as inside the cooldown
+     * (backwards-clock safe, like the budget warn).
+     */
+    fun shouldWarnMobileData(
+        manual: Boolean,
+        metered: Boolean,
+        wifiOnlyEnabled: Boolean,
+        budgetDecision: BudgetDecision,
+        lastWarnAtMs: Long,
+        nowMs: Long,
+        cooldownMs: Long = MOBILE_WARN_COOLDOWN_MS,
+    ): Boolean {
+        if (!manual || !metered || wifiOnlyEnabled) {
+            return false
+        }
+        if (budgetDecision != BudgetDecision.ALLOW) {
+            return false
+        }
+        if (lastWarnAtMs <= 0L) return true
+        return nowMs - lastWarnAtMs >=
+            cooldownMs.coerceAtLeast(0L)
+    }
+
     /**
      * Whether progress bytes on this connection count toward the
      * budget: metered bytes always count; unmetered bytes count

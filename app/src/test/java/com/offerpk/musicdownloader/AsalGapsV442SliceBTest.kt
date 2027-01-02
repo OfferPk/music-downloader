@@ -179,7 +179,7 @@ class AsalGapsV442SliceBTest {
         // Owner merge shares the counted policy.
         val mgr = source("download/PodcastSubscriptionManager.kt")
         assertTrue(mgr.contains("restrictiveBackupByUrl(restored)"))
-        assertTrue(mgr.contains("restrictiveMergedToggles("))
+        assertTrue(mgr.contains("restrictiveMergedAutoRules("))
     }
 
     // ---- 6: process-wide mutex ----

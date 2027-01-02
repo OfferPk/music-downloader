@@ -20,7 +20,7 @@ import com.offerpk.musicdownloader.data.BackupPodcastSubscription
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.restrictiveBackupByUrl
 import com.offerpk.musicdownloader.data.restrictiveBackupSubscription
-import com.offerpk.musicdownloader.data.restrictiveMergedToggles
+import com.offerpk.musicdownloader.data.restrictiveMergedAutoRules
 import com.offerpk.musicdownloader.data.podcastSubscriptionsToAdd
 import com.offerpk.musicdownloader.search.SearchEngine
 import java.util.concurrent.TimeUnit
@@ -202,6 +202,55 @@ object PodcastSubscriptionManager {
             PodcastDownloadManager.applyAutoWifiOnly(url)
         } else {
             PodcastDownloadManager.clearAutoWifiOnly(url)
+        }
+    }
+
+    /**
+     * Charging-only toggle (v4.58 slice C): queued
+     * auto episodes of this show take the rule at
+     * once (manual work exempt, running episode
+     * never stopped); turning it off clears the
+     * flag and the queue runs.
+     */
+    fun setAutoChargingOnly(url: String, enabled: Boolean) {
+        save(_subscriptions.value.map { sub ->
+            if (sub.url == url) {
+                sub.copy(autoChargingOnly = enabled)
+            } else {
+                sub
+            }
+        })
+        if (enabled) {
+            PodcastDownloadManager.applyAutoChargingOnly(url)
+        } else {
+            PodcastDownloadManager.clearAutoChargingOnly(url)
+        }
+    }
+
+    /**
+     * Per-show auto queue choice (v4.58 slice C):
+     * 1, 3 or 5. Lowering it NEVER cancels queued
+     * work — the planner simply queues no more
+     * until the active count drains below the
+     * choice. Raising it promotes cap-held work
+     * into the new room at once.
+     */
+    fun setAutoMaxQueue(url: String, choice: Int) {
+        val normalized = PodcastSubscriptionPlanner
+            .normalizedAutoMaxQueue(choice)
+        val before = _subscriptions.value
+            .firstOrNull { it.url == url } ?: return
+        if (before.autoMaxQueue == normalized) return
+        save(_subscriptions.value.map { sub ->
+            if (sub.url == url) {
+                sub.copy(autoMaxQueue = normalized)
+            } else {
+                sub
+            }
+        })
+        if (normalized > before.autoMaxQueue) {
+            promoteCapHeld()
+            runBacklogPrefetch()
         }
     }
 
@@ -444,13 +493,19 @@ object PodcastSubscriptionManager {
             // v3.80 flood guard: at most 3 newest auto-queue
             // per check, 10 auto active in total; the rest
             // stay listed, manual tap never capped.
+            val episodesNow =
+                PodcastDownloadManager.episodes.value
             val autoActive = PodcastSubscriptionPlanner
-                .autoActiveCount(
-                    PodcastDownloadManager.episodes.value,
-                )
+                .autoActiveCount(episodesNow)
             val autoQueue = PodcastSubscriptionPlanner
                 .autoQueueIds(
                     newEntries.map { it.id }, autoActive,
+                    perShowAutoActive =
+                    PodcastSubscriptionPlanner
+                        .autoActiveCountForShow(
+                            episodesNow, updated.url,
+                        ),
+                    autoMaxQueue = updated.autoMaxQueue,
                 )
             for (entry in newEntries) {
                 PodcastDownloadManager.upsertResolved(
@@ -479,11 +534,15 @@ object PodcastSubscriptionManager {
                     PodcastAutoDownload.QUEUE ->
                         PodcastDownloadManager.queueEpisodeDownload(
                             entry.id, autoQueued = true,
+                            forceChargingOnly =
+                            updated.autoChargingOnly,
                         )
                     PodcastAutoDownload.QUEUE_WIFI_ONLY ->
                         PodcastDownloadManager.queueEpisodeDownload(
                             entry.id, forceWifiOnly = true,
                             autoQueued = true,
+                            forceChargingOnly =
+                            updated.autoChargingOnly,
                         )
                 }
             }
@@ -603,9 +662,19 @@ object PodcastSubscriptionManager {
                 },
                 nowMs = nowMs,
             )
+        val subsByUrl = _subscriptions.value
+            .associateBy { it.url }
         for (id in ids) {
+            val episode = episodes.firstOrNull { it.id == id }
             PodcastDownloadManager.queueEpisodeDownload(
                 id, forceWifiOnly = true, autoQueued = true,
+                // v4.58 slice C: prefetch is auto work,
+                // so the show's charging rule gates
+                // its start exactly like auto-download.
+                forceChargingOnly = episode
+                    ?.sourceSubscriptionUrl
+                    ?.let { subsByUrl[it]?.autoChargingOnly }
+                    ?: false,
             )
         }
     }
@@ -650,6 +719,7 @@ object PodcastSubscriptionManager {
                 interestWeights =
                 interestWeights(currentEpisodes, nowMs),
                 nowMs = nowMs,
+                subscriptions = _subscriptions.value,
             )
         for (id in ids) {
             val episode = PodcastDownloadManager.episodes.value
@@ -668,6 +738,8 @@ object PodcastSubscriptionManager {
                         .queueEpisodeDownload(
                             id, forceWifiOnly = true,
                             autoQueued = true,
+                            forceChargingOnly =
+                            sub.autoChargingOnly,
                         )
                 }
                 continue
@@ -681,11 +753,15 @@ object PodcastSubscriptionManager {
                 PodcastAutoDownload.QUEUE ->
                     PodcastDownloadManager.queueEpisodeDownload(
                         id, autoQueued = true,
+                        forceChargingOnly =
+                        sub.autoChargingOnly,
                     )
                 PodcastAutoDownload.QUEUE_WIFI_ONLY ->
                     PodcastDownloadManager.queueEpisodeDownload(
                         id, forceWifiOnly = true,
                         autoQueued = true,
+                        forceChargingOnly =
+                        sub.autoChargingOnly,
                     )
             }
         }
@@ -726,6 +802,8 @@ object PodcastSubscriptionManager {
                 autoDownload = sub.autoDownload,
                 autoWifiOnly = sub.autoWifiOnly,
                 addedAtMs = sub.addedAtMs,
+                autoChargingOnly = sub.autoChargingOnly,
+                autoMaxQueue = sub.autoMaxQueue,
             )
         }
 
@@ -761,14 +839,24 @@ object PodcastSubscriptionManager {
         val mergedExisting = current.map { existing ->
             val incoming = backupByUrl[existing.url]
                 ?: return@map existing
-            val (auto, wifi) = restrictiveMergedToggles(
-                existing.autoDownload,
-                existing.autoWifiOnly,
+            // v4.58 slice C: charging OR, queue
+            // choice minimum — never loosened.
+            val rules = restrictiveMergedAutoRules(
+                BackupPodcastSubscription(
+                    url = existing.url,
+                    autoDownload = existing.autoDownload,
+                    autoWifiOnly = existing.autoWifiOnly,
+                    autoChargingOnly =
+                        existing.autoChargingOnly,
+                    autoMaxQueue = existing.autoMaxQueue,
+                ),
                 incoming,
             )
             val merged = existing.copy(
-                autoDownload = auto,
-                autoWifiOnly = wifi,
+                autoDownload = rules.autoDownload,
+                autoWifiOnly = rules.autoWifiOnly,
+                autoChargingOnly = rules.autoChargingOnly,
+                autoMaxQueue = rules.autoMaxQueue,
             )
             if (merged != existing) restricted++
             merged
@@ -781,6 +869,11 @@ object PodcastSubscriptionManager {
                     autoDownload = sub.autoDownload,
                     autoWifiOnly = restrictiveBackupSubscription(sub).autoWifiOnly,
                     addedAtMs = sub.addedAtMs,
+                    autoChargingOnly = sub.autoChargingOnly,
+                    autoMaxQueue = PodcastSubscriptionPlanner
+                        .normalizedAutoMaxQueue(
+                            sub.autoMaxQueue,
+                        ),
                 )
             },
         )
@@ -797,6 +890,13 @@ object PodcastSubscriptionManager {
         for (url in changes.wifiTurnedOn) {
             PodcastDownloadManager.applyAutoWifiOnly(url)
         }
+        for (url in changes.chargingTurnedOn) {
+            PodcastDownloadManager
+                .applyAutoChargingOnly(url)
+        }
+        // A lowered queue choice live-applies by
+        // doing nothing: queued work is never
+        // cancelled, the planner queues no more.
         if (changes.autoTurnedOff.isNotEmpty()) {
             promoteCapHeld()
             runBacklogPrefetch()
@@ -818,11 +918,18 @@ object PodcastSubscriptionManager {
         url: String,
         autoDownload: Boolean,
         autoWifiOnly: Boolean,
+        autoChargingOnly: Boolean = false,
+        autoMaxQueue: Int =
+            PodcastSubscriptionPlanner.AUTO_MAX_QUEUE_DEFAULT,
     ): Boolean {
         val current = _subscriptions.value
             .firstOrNull { it.url == url } ?: return false
+        val normalizedMax = PodcastSubscriptionPlanner
+            .normalizedAutoMaxQueue(autoMaxQueue)
         if (current.autoDownload == autoDownload &&
-            current.autoWifiOnly == autoWifiOnly
+            current.autoWifiOnly == autoWifiOnly &&
+            current.autoChargingOnly == autoChargingOnly &&
+            current.autoMaxQueue == normalizedMax
         ) {
             return true
         }
@@ -831,6 +938,8 @@ object PodcastSubscriptionManager {
                 sub.copy(
                     autoDownload = autoDownload,
                     autoWifiOnly = autoWifiOnly,
+                    autoChargingOnly = autoChargingOnly,
+                    autoMaxQueue = normalizedMax,
                 )
             } else {
                 sub
@@ -846,6 +955,19 @@ object PodcastSubscriptionManager {
         } else {
             PodcastDownloadManager.clearAutoWifiOnly(url)
         }
+        // v4.58 slice C live effects mirror the
+        // manual toggles; a queue choice put back
+        // lower never cancels queued work, higher
+        // promotes into the room.
+        if (autoChargingOnly) {
+            PodcastDownloadManager.applyAutoChargingOnly(url)
+        } else {
+            PodcastDownloadManager.clearAutoChargingOnly(url)
+        }
+        if (normalizedMax > current.autoMaxQueue) {
+            promoteCapHeld()
+            runBacklogPrefetch()
+        }
         return true
     }
 
@@ -855,12 +977,30 @@ object PodcastSubscriptionManager {
      * names. Episode entries, resume points and unplayed
      * downloads stay; library audio is never reachable here.
      */
-    fun cleanupPlayed(confirmed: Boolean): Int {
+    fun cleanupPlayed(
+        confirmed: Boolean,
+        selectedIds: Set<String>? = null,
+    ): Int {
         if (!confirmed) return 0
-        val candidates = PodcastSubscriptionPlanner
-            .playedCleanupCandidates(
-                PodcastDownloadManager.episodes.value,
-            )
+        // v4.58 slice C: the review dialog confirms
+        // a ticked selection; it is revalidated
+        // against the CURRENT episode list here, so
+        // only still-played downloaded files the
+        // user ticked are deleted. Null keeps the
+        // legacy whole-candidate behaviour for
+        // callers with no review list.
+        val candidates = if (selectedIds == null) {
+            PodcastSubscriptionPlanner
+                .playedCleanupCandidates(
+                    PodcastDownloadManager.episodes.value,
+                )
+        } else {
+            PodcastSubscriptionPlanner
+                .playedCleanupSelection(
+                    PodcastDownloadManager.episodes.value,
+                    selectedIds,
+                )
+        }
         // Honest count (v3.15): only episodes whose file was
         // actually deleted, never every candidate.
         return candidates.count { episode ->

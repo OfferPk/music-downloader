@@ -271,7 +271,7 @@ class PodcastCategoryAiV446bTest {
         // 20) absent entirely.
         val legacy = PodcastEpisodeStoreCodec
             .encode(listOf(ep))
-            .split("\t").dropLast(3).joinToString("\t")
+            .split("\t").dropLast(4).joinToString("\t")
         val legacyDecoded =
             PodcastEpisodeStoreCodec.decode(legacy)
         assertEquals(1, legacyDecoded.size)
