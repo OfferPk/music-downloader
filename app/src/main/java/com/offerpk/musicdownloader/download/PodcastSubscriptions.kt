@@ -105,6 +105,12 @@ data class PodcastFeedEntry(
     val title: String,
     val show: String = "",
     val durationMs: Long = 0L,
+    /**
+     * Cleaned, capped feed description (v4.61 slice
+     * C) for local topic/guest search; blank when
+     * the listing reported none. Phone only.
+     */
+    val description: String = "",
 )
 
 enum class PodcastAutoDownload {

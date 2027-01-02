@@ -126,8 +126,12 @@ class PodcastAutoV458SliceCTest {
             PodcastEpisodeStoreCodec.encode(listOf(ep)),
         )
         assertTrue(decoded[0].autoChargingOnly)
+        // Strip field 22 (v4.61 description) and then
+        // field 21 (charging) to build the pre-v4.58
+        // legacy row this test is about.
         val legacy = PodcastEpisodeStoreCodec
             .encode(listOf(ep)).substringBeforeLast("\t")
+            .substringBeforeLast("\t")
         assertFalse(
             PodcastEpisodeStoreCodec.decode(legacy)[0]
                 .autoChargingOnly,

@@ -799,14 +799,22 @@ object PodcastCategoryPlanner {
     }
 
     /**
-     * Episode search match (v4.49 Core 5): every
-     * folded query word must match a folded title or
-     * show word, in any order across the two fields.
-     * Roman-Urdu alias words match by word prefix in
-     * either script ("dil" finds دل, "دل" finds
-     * Dilbar, never Adil), exactly like library/radio
-     * search; ordinary words keep substring matching.
-     * A blank or punctuation-only query matches all.
+     * Episode search match (v4.49 Core 5, widened
+     * v4.61 slice C): every folded query word must
+     * match a folded title, show or description
+     * word, in any order across the three fields —
+     * so a topic or guest named only in the feed
+     * description is findable, entirely on the
+     * phone. Roman-Urdu alias words match by word
+     * prefix in either script ("dil" finds دل,
+     * "دل" finds Dilbar, never Adil), exactly like
+     * library/radio search; ordinary words keep
+     * substring matching. A blank or
+     * punctuation-only query matches all. The
+     * description (up to 2,000 chars) is folded
+     * only when title/show leave a token unmatched,
+     * so plain title searches stay as cheap as
+     * before.
      */
     fun matchesSearch(
         episode: PodcastEpisode,
@@ -815,13 +823,12 @@ object PodcastCategoryPlanner {
         val queryTokens = searchFold(query)
             .split(' ').filter { it.isNotEmpty() }
         if (queryTokens.isEmpty()) return true
-        val words = searchFold(
-            "${episode.title} ${episode.show}",
-        ).split(' ').filter { it.isNotEmpty() }
-        if (words.isEmpty()) return false
-        return queryTokens.all { token ->
+        fun tokenMatches(
+            token: String,
+            words: List<String>,
+        ): Boolean {
             val forms = RomanUrduAliases.expandToken(token)
-            if (RomanUrduAliases.isAliasToken(token)) {
+            return if (RomanUrduAliases.isAliasToken(token)) {
                 words.any { word ->
                     forms.any { word.startsWith(it) }
                 }
@@ -830,6 +837,20 @@ object PodcastCategoryPlanner {
                     forms.any { it in word }
                 }
             }
+        }
+        val titleShowWords = searchFold(
+            "${episode.title} ${episode.show}",
+        ).split(' ').filter { it.isNotEmpty() }
+        val unmatched = queryTokens.filterNot { token ->
+            tokenMatches(token, titleShowWords)
+        }
+        if (unmatched.isEmpty()) return true
+        if (episode.description.isBlank()) return false
+        val descriptionWords = searchFold(episode.description)
+            .split(' ').filter { it.isNotEmpty() }
+        if (descriptionWords.isEmpty()) return false
+        return unmatched.all { token ->
+            tokenMatches(token, descriptionWords)
         }
     }
 

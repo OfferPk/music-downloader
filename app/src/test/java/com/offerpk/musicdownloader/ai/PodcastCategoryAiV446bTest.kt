@@ -268,10 +268,11 @@ class PodcastCategoryAiV446bTest {
             decoded[0].categorySource,
         )
         // Legacy row: fields 18/19 (and v4.50 field
-        // 20) absent entirely.
+        // 20, v4.58 field 21, v4.61 field 22) absent
+        // entirely.
         val legacy = PodcastEpisodeStoreCodec
             .encode(listOf(ep))
-            .split("\t").dropLast(4).joinToString("\t")
+            .split("\t").dropLast(5).joinToString("\t")
         val legacyDecoded =
             PodcastEpisodeStoreCodec.decode(legacy)
         assertEquals(1, legacyDecoded.size)

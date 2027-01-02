@@ -963,6 +963,118 @@ fun DownloadScreen(
                 onAction = { viewModel.clearState() },
             )
             is DownloadState.Duplicate -> {
+                // v4.61 cross-section warning: live in
+                // another section, not in the picked
+                // one. The dialog names that section
+                // and offers keep-both / cancel only —
+                // keep downloads a separate copy into
+                // the picked section (the other copy
+                // is never moved or deleted, sections
+                // never mix), cancel/dismiss touches
+                // nothing. Warning, never a block:
+                // keep-both goes straight to the same
+                // downloadAnyway path as before.
+                val crossSections = s.crossSectionSections
+                val chosenSection = s.category
+                if (crossSections.isNotEmpty() &&
+                    chosenSection != null
+                ) {
+                    // Fixed three labels, entry order,
+                    // so EN/UR names wrap whole at
+                    // 360px instead of clipping.
+                    val sectionLabels =
+                        ContentCategory.entries
+                            .associateWith {
+                                stringResource(it.labelRes)
+                            }
+                    val existingNames =
+                        ContentCategory.entries
+                            .filter { it in crossSections }
+                            .joinToString(", ") {
+                                sectionLabels.getValue(it)
+                            }
+                    ResponsiveAlertDialog(
+                        onDismissRequest = {
+                            viewModel.clearState()
+                        },
+                        title = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .v461_cross_title,
+                                ),
+                            )
+                        },
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .v461_cross_body,
+                                    s.title,
+                                    existingNames,
+                                    sectionLabels
+                                        .getValue(
+                                            chosenSection,
+                                        ),
+                                ),
+                            )
+                        },
+                        confirmButton = {
+                            androidx.compose.material3
+                                .TextButton(
+                                    onClick = {
+                                        // v4.41: this tap
+                                        // mints no gate
+                                        // grant; only the
+                                        // job's own live
+                                        // grant + Wi-Fi
+                                        // flag ride along.
+                                        viewModel
+                                            .downloadAnyway(
+                                                s.url,
+                                                s.category,
+                                                s.options,
+                                                gateOverride =
+                                                    s.gateOverride,
+                                                gateOverrideAtMs =
+                                                    s.gateOverrideAtMs,
+                                                wifiOnly =
+                                                    s.wifiOnly,
+                                                aiOrigin =
+                                                    s.aiOrigin,
+                                                manualAsk =
+                                                    true,
+                                                heldLabel =
+                                                    s.heldLabel,
+                                            )
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .v461_cross_keep,
+                                        ),
+                                    )
+                                }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3
+                                .TextButton(
+                                    onClick = {
+                                        viewModel
+                                            .clearState()
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .library_cancel,
+                                        ),
+                                    )
+                                }
+                        },
+                    )
+                } else {
                 ResponsiveAlertDialog(
                     onDismissRequest = { viewModel.clearState() },
                     title = { Text(stringResource(R.string.duplicate_title)) },
@@ -1007,6 +1119,7 @@ fun DownloadScreen(
                         }
                     },
                 )
+                }
             }
             is DownloadState.QueuedForWifi -> StatusCard(
                 icon = {

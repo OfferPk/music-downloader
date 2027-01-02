@@ -10,6 +10,7 @@ import com.offerpk.musicdownloader.download.CookieStore
 import com.offerpk.musicdownloader.download.ExtractorUsers
 import com.offerpk.musicdownloader.download.NetworkTimeouts
 import com.offerpk.musicdownloader.download.PodcastFetchPolicy
+import com.offerpk.musicdownloader.download.PodcastTopicGuestFilter
 import com.offerpk.musicdownloader.download.YoutubeClients
 import com.offerpk.musicdownloader.download.withNetworkTimeouts
 import com.offerpk.musicdownloader.playback.PreviewTrack
@@ -580,6 +581,17 @@ IllegalStateException(NO_AUDIO_STREAM),
                         viewCount = viewCount,
                         likeCount = likeCount,
                         uploadDateMs = uploadDateMs,
+                        // v4.61 C: keep the description
+                        // the listing already carries
+                        // (flat listings often report
+                        // none — blank then, never
+                        // guessed), cleaned/capped on
+                        // the phone for local podcast
+                        // topic/guest search only.
+                        description = PodcastTopicGuestFilter
+                            .cleanDescription(
+                                json.optString("description"),
+                            ),
                     ),
                 )
             } catch (_: JSONException) {

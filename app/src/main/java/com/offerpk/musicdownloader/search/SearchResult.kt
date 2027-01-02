@@ -26,6 +26,12 @@ data class SearchResult(
     val uploadDateMs: Long? = null,
     /** v4.32: YouTube's own order; -1 = unknown (legacy). */
     val originalIndex: Int = -1,
+    /** v4.61 slice C: feed description, cleaned and
+     *  capped on the phone (links/e-mails stripped)
+     *  for local podcast topic/guest search; blank
+     *  when the listing reported none. Never sent
+     *  anywhere. */
+    val description: String = "",
 ) {
     /** The video page, for downloading or resolving a preview stream. */
     val watchUrl: String

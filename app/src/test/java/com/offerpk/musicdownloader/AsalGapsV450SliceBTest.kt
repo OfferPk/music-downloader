@@ -324,10 +324,12 @@ class AsalGapsV450SliceBTest {
             PodcastEpisodeStoreCodec.encode(listOf(marked)),
         )
         assertTrue(decoded.single().userDeleted)
-        // Legacy row without field 20 decodes false.
+        // Legacy row without fields 20-22 (userDeleted,
+        // v4.58 charging, v4.61 description) decodes
+        // false.
         val legacy = PodcastEpisodeStoreCodec
             .encode(listOf(ep("two", 2L)))
-            .split("\t").dropLast(1)
+            .split("\t").dropLast(3)
             .joinToString("\t")
         assertFalse(
             PodcastEpisodeStoreCodec.decode(legacy)

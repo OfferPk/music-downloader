@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -86,7 +87,11 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -99,6 +104,8 @@ import com.offerpk.musicdownloader.download.PodcastCategoryClassifyState
 import com.offerpk.musicdownloader.download.PodcastCategoryInterest
 import com.offerpk.musicdownloader.download.PodcastCategoryPlanner
 import com.offerpk.musicdownloader.download.PodcastCatchupBudget
+import com.offerpk.musicdownloader.download.PodcastDurationFilter
+import com.offerpk.musicdownloader.download.PodcastTopicGuestFilter
 import com.offerpk.musicdownloader.download.PodcastCatchupPlanner
 import com.offerpk.musicdownloader.download.PodcastDownloadStatus
 import com.offerpk.musicdownloader.download.PodcastEpisode
@@ -122,6 +129,9 @@ import com.offerpk.musicdownloader.podcast.PodcastChapter
 import com.offerpk.musicdownloader.podcast.PodcastChapterFetcher
 import com.offerpk.musicdownloader.podcast.PodcastChapterPolicy
 import com.offerpk.musicdownloader.podcast.PodcastChaptersFetchResult
+import com.offerpk.musicdownloader.podcast.CaptionFetchResult
+import com.offerpk.musicdownloader.podcast.CaptionSentence
+import com.offerpk.musicdownloader.podcast.PodcastCaptionFetcher
 import com.offerpk.musicdownloader.podcast.PodcastChaptersStore
 import com.offerpk.musicdownloader.podcast.PodcastLanguage
 import com.offerpk.musicdownloader.podcast.PodcastResumeRecap
@@ -134,6 +144,8 @@ import com.offerpk.musicdownloader.podcast.PodcastOriginalVolume
 import com.offerpk.musicdownloader.podcast.PodcastShowPref
 import com.offerpk.musicdownloader.podcast.PodcastShowPrefPolicy
 import com.offerpk.musicdownloader.podcast.PodcastShowPrefsStore
+import com.offerpk.musicdownloader.podcast.PodcastTranscriptHit
+import com.offerpk.musicdownloader.podcast.PodcastTranscriptSearch
 import com.offerpk.musicdownloader.podcast.PodcastUrduController
 import com.offerpk.musicdownloader.podcast.PodcastUrduPolicy
 import com.offerpk.musicdownloader.podcast.PodcastUrduSpeaker
@@ -283,6 +295,23 @@ fun PodcastScreen(
         runCatching { PodcastCategory.valueOf(name) }.getOrNull()
     }
     var episodeSearch by rememberSaveable { mutableStateOf("") }
+    // Topic/guest filter (v4.61 slice C): per-show
+    // chip + duration bucket, display-only and
+    // combined with category, All/Unplayed/
+    // Downloaded and the title/show/description
+    // search above. Stored by name so rotation and
+    // process death restore them; a show that no
+    // longer exists simply matches nothing and
+    // Show-all clears it.
+    var selectedShow by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    var durationFilterName by rememberSaveable {
+        mutableStateOf(PodcastDurationFilter.ANY.name)
+    }
+    val durationFilter = runCatching {
+        PodcastDurationFilter.valueOf(durationFilterName)
+    }.getOrDefault(PodcastDurationFilter.ANY)
     // Scroll-up on category/search change (v4.47
     // Enh1): results restart from their top instead of
     // leaving the user deep in the old list. Only when
@@ -881,6 +910,124 @@ fun PodcastScreen(
             chapters, chaptersFocusPositionMs,
             notesDurationMs,
         )
+    }
+
+    // Episode transcript search (v4.61 slice A): the
+    // same focus episode as notes/chapters. Captions
+    // load only when the user asks (the load button),
+    // through the same fetcher Podcast Urdu uses —
+    // creator manual captions first, original-language
+    // auto captions as fallback, cached on this phone
+    // only. The search itself is local
+    // (PodcastTranscriptSearch): no backup, no Gemini,
+    // no key/taste/history. No captions is its own
+    // honest state; a transcript is never made up.
+    // Every state carries its episode id so one
+    // episode's words can never show under another.
+    val transcriptCaptionFetcher = remember {
+        PodcastCaptionFetcher(context)
+    }
+    var transcriptState by remember {
+        mutableStateOf<PodcastTranscriptUiState>(
+            PodcastTranscriptUiState.Idle(null),
+        )
+    }
+    var transcriptLoadNonce by rememberSaveable {
+        mutableStateOf(0)
+    }
+    var transcriptLoadForId by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    LaunchedEffect(notesFocusId) {
+        // A new focus episode starts unloaded: the old
+        // episode's words leave with it.
+        if (transcriptState.videoId != notesFocusId) {
+            transcriptState =
+                PodcastTranscriptUiState.Idle(notesFocusId)
+        }
+    }
+    LaunchedEffect(transcriptLoadNonce) {
+        val loadId = transcriptLoadForId
+        if (transcriptLoadNonce == 0 || loadId == null ||
+            loadId != notesFocusId
+        ) {
+            return@LaunchedEffect
+        }
+        transcriptState =
+            PodcastTranscriptUiState.Loading(loadId)
+        transcriptState = when (
+            val result =
+                transcriptCaptionFetcher.fetch(loadId)
+        ) {
+            is CaptionFetchResult.Found ->
+                if (result.sentences.isEmpty()) {
+                    PodcastTranscriptUiState.NoCaptions(
+                        loadId,
+                    )
+                } else {
+                    PodcastTranscriptUiState.Ready(
+                        loadId,
+                        result.sentences,
+                        manual = result.manual,
+                    )
+                }
+            CaptionFetchResult.NoCaptions ->
+                PodcastTranscriptUiState.NoCaptions(loadId)
+            is CaptionFetchResult.Failed ->
+                PodcastTranscriptUiState.Failed(loadId)
+        }
+    }
+
+    // One guarded jump for chapters and transcript
+    // hits alike (v4.61 slice A): seek inside the
+    // loaded episode, else play this episode from the
+    // exact moment. False only when this episode
+    // cannot be opened from here at all.
+    val jumpToFocusTime: (Long) -> Boolean = { startMs ->
+        when (
+            PodcastChapterPolicy.tapAction(
+                notesFocusId,
+                playingTrack?.videoId,
+                isPlaying,
+            )
+        ) {
+            PodcastNoteTapAction.SEEK_ONLY -> {
+                playerViewModel.seekTo(startMs)
+                true
+            }
+            PodcastNoteTapAction.SEEK_AND_PLAY -> {
+                playerViewModel.seekTo(startMs)
+                if (!isPlaying) {
+                    playerViewModel.togglePlayPause()
+                }
+                true
+            }
+            PodcastNoteTapAction.PLAY_FROM_NOTE -> {
+                val episode = episodes.firstOrNull {
+                    it.id == notesFocusId
+                }
+                if (episode != null) {
+                    viewModel.playEpisodeAt(
+                        episode, startMs,
+                    )
+                    true
+                } else if (
+                    PodcastChapterPolicy.validVideoId(
+                        notesFocusId,
+                    ) != null
+                ) {
+                    viewModel.play(
+                        "https://www.youtube.com" +
+                            "/watch?v=" + notesFocusId,
+                        startMs,
+                    )
+                    true
+                } else {
+                    false
+                }
+            }
+            PodcastNoteTapAction.UNAVAILABLE -> false
+        }
     }
 
     // Single LazyColumn (v4.38): episode and
@@ -1694,59 +1841,23 @@ fun PodcastScreen(
                     chaptersRetryNonce++
                 },
                 onTapChapter = { chapter ->
-                    when (
-                        PodcastChapterPolicy.tapAction(
-                            notesFocusId,
-                            playingTrack?.videoId,
-                            isPlaying,
-                        )
-                    ) {
-                        PodcastNoteTapAction.SEEK_ONLY -> {
-                            playerViewModel.seekTo(
-                                chapter.startMs,
-                            )
-                            true
-                        }
-                        PodcastNoteTapAction.SEEK_AND_PLAY -> {
-                            playerViewModel.seekTo(
-                                chapter.startMs,
-                            )
-                            if (!isPlaying) {
-                                playerViewModel
-                                    .togglePlayPause()
-                            }
-                            true
-                        }
-                        PodcastNoteTapAction.PLAY_FROM_NOTE -> {
-                            val episode = episodes
-                                .firstOrNull {
-                                    it.id == notesFocusId
-                                }
-                            if (episode != null) {
-                                viewModel.playEpisodeAt(
-                                    episode, chapter.startMs,
-                                )
-                                true
-                            } else if (
-                                PodcastChapterPolicy
-                                    .validVideoId(
-                                        notesFocusId,
-                                    ) != null
-                            ) {
-                                viewModel.play(
-                                    "https://www.youtube.com" +
-                                        "/watch?v=" +
-                                        notesFocusId,
-                                    chapter.startMs,
-                                )
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        PodcastNoteTapAction.UNAVAILABLE ->
-                            false
-                    }
+                    jumpToFocusTime(chapter.startMs)
+                },
+            )
+        }
+        if (notesFocusId != null) item(
+            key = "episodeTranscript",
+        ) {
+            PodcastTranscriptPanel(
+                episodeTitle = notesFocusTitle,
+                state = transcriptState,
+                focusVideoId = notesFocusId,
+                onLoad = {
+                    transcriptLoadForId = notesFocusId
+                    transcriptLoadNonce++
+                },
+                onTapHit = { hit ->
+                    jumpToFocusTime(hit.startMs)
                 },
             )
         }
@@ -1998,24 +2109,224 @@ fun PodcastScreen(
                     }
                 }
             }
-            // Chip + filter + search combine exactly;
-            // only the plain All view ranks by interest
-            // (more-listened up, less down, none hidden).
-            val filteredEpisodes = PodcastCategoryPlanner
+            // Topic/guest filter (v4.61 slice C):
+            // per-show chips + duration buckets,
+            // display-only. Search above already
+            // matches title/show/description locally;
+            // these chips combine with it and with
+            // category + All/Unplayed/Downloaded.
+            item(key = "episodeTopicGuestFilter") {
+                val showOptions = PodcastTopicGuestFilter
+                    .showOptions(episodes)
+                val durationCounts = PodcastTopicGuestFilter
+                    .durationCounts(episodes)
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.v461c_topic_guest_title,
+                        ),
+                        style = MaterialTheme.typography
+                            .titleMedium,
+                        modifier = Modifier.semantics {
+                            heading()
+                        },
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.v461c_topic_guest_note,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    if (showOptions.isNotEmpty()) {
+                        val selectedShowIndex = showOptions
+                            .indexOfFirst { option ->
+                                PodcastTopicGuestFilter
+                                    .matchesShow(
+                                        PodcastEpisode(
+                                            id = "",
+                                            url = "",
+                                            title = "",
+                                            show = option.name,
+                                        ),
+                                        selectedShow,
+                                    ) &&
+                                    selectedShow != null
+                            }
+                        SelectedChipScrollRow(
+                            selectedIndex =
+                                selectedShowIndex + 1,
+                            topPadding = 4.dp,
+                            bottomPadding = 4.dp,
+                            horizontalPadding = 0.dp,
+                        ) { chipModifier ->
+                            FilterChip(
+                                selected = selectedShow == null,
+                                onClick = {
+                                    selectedShow = null
+                                },
+                                modifier = chipModifier(0),
+                                label = {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .v461c_show_all,
+                                            episodes.size,
+                                        ),
+                                        maxLines = 1,
+                                        overflow =
+                                            TextOverflow
+                                                .Ellipsis,
+                                    )
+                                },
+                            )
+                            showOptions.forEachIndexed {
+                                    index, option ->
+                                FilterChip(
+                                    selected =
+                                        index ==
+                                        selectedShowIndex,
+                                    onClick = {
+                                        selectedShow =
+                                            option.name
+                                    },
+                                    modifier =
+                                        chipModifier(index + 1)
+                                            .widthIn(
+                                                max = 220.dp,
+                                            ),
+                                    label = {
+                                        Text(
+                                            stringResource(
+                                                R.string
+                                                    .v446c_chip_label_count,
+                                                option.name,
+                                                option.count,
+                                            ),
+                                            maxLines = 1,
+                                            overflow =
+                                                TextOverflow
+                                                    .Ellipsis,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = stringResource(
+                            R.string.v461c_duration_title,
+                        ),
+                        style = MaterialTheme.typography
+                            .labelLarge,
+                    )
+                    FlowRow(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                    ) {
+                        PodcastDurationFilter.entries
+                            .forEach { bucket ->
+                                FilterChip(
+                                    selected =
+                                        durationFilter == bucket,
+                                    onClick = {
+                                        durationFilterName =
+                                            bucket.name
+                                    },
+                                    label = {
+                                        Text(
+                                            stringResource(
+                                                when (bucket) {
+                                                    PodcastDurationFilter
+                                                        .ANY ->
+                                                        R.string
+                                                            .v461c_duration_any
+                                                    PodcastDurationFilter
+                                                        .UP_TO_15 ->
+                                                        R.string
+                                                            .v461c_duration_up_to_15
+                                                    PodcastDurationFilter
+                                                        .MIN_15_TO_30 ->
+                                                        R.string
+                                                            .v461c_duration_15_30
+                                                    PodcastDurationFilter
+                                                        .MIN_30_TO_60 ->
+                                                        R.string
+                                                            .v461c_duration_30_60
+                                                    PodcastDurationFilter
+                                                        .OVER_60 ->
+                                                        R.string
+                                                            .v461c_duration_over_60
+                                                    PodcastDurationFilter
+                                                        .UNKNOWN ->
+                                                        R.string
+                                                            .v461c_duration_unknown
+                                                },
+                                                durationCounts[bucket]
+                                                    ?: 0,
+                                            ),
+                                            maxLines = 1,
+                                        )
+                                    },
+                                )
+                            }
+                    }
+                }
+            }
+            // Chip + filter + search + show + duration
+            // combine exactly; only the plain All view
+            // ranks by interest (more-listened up,
+            // less down, none hidden).
+            val filteredEpisodes = PodcastTopicGuestFilter
                 .filter(
-                    episodes, selectedCategory,
-                    episodeFilter, episodeSearch,
+                    PodcastCategoryPlanner.filter(
+                        episodes, selectedCategory,
+                        episodeFilter, episodeSearch,
+                    ),
+                    selectedShow, durationFilter,
                 )
             val visibleEpisodes = if (
                 selectedCategory == null &&
                 episodeFilter == PodcastEpisodeFilter.ALL &&
-                episodeSearch.isBlank()
+                episodeSearch.isBlank() &&
+                !PodcastTopicGuestFilter.isActive(
+                    selectedShow, durationFilter,
+                )
             ) {
                 PodcastCategoryPlanner.rankedByInterest(
                     filteredEpisodes, categoryWeights,
                 )
             } else {
                 filteredEpisodes
+            }
+            if (visibleEpisodes.isNotEmpty() &&
+                (selectedCategory != null ||
+                    episodeFilter !=
+                    PodcastEpisodeFilter.ALL ||
+                    episodeSearch.isNotBlank() ||
+                    PodcastTopicGuestFilter.isActive(
+                        selectedShow, durationFilter,
+                    ))
+            ) {
+                item(key = "episodeFilterResultsCount") {
+                    Text(
+                        text = stringResource(
+                            R.string.v461c_results_count,
+                            visibleEpisodes.size,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
             }
             if (visibleEpisodes.isEmpty()) {
                 item(key = "episodeFilterEmpty") {
@@ -2042,6 +2353,10 @@ fun PodcastScreen(
                                 episodeFilter =
                                     PodcastEpisodeFilter.ALL
                                 selectedCategoryName = null
+                                selectedShow = null
+                                durationFilterName =
+                                    PodcastDurationFilter
+                                        .ANY.name
                             },
                         ) {
                             Text(
@@ -5394,6 +5709,428 @@ private fun PodcastSubscriptionCard(
                 }
                 OutlinedButton(onClick = onRemove) {
                     Text(stringResource(R.string.pc_subs_remove))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Transcript panel state (v4.61 slice A). Every state
+ * carries its episode id: a late caption answer for an
+ * episode the user already left can never show under
+ * the new focus episode. Idle is "not asked yet" (the
+ * load button), NoCaptions is the episode's own honest
+ * "no captions", Failed is a read that did not finish
+ * — three different truths, never merged.
+ */
+private sealed interface PodcastTranscriptUiState {
+    val videoId: String?
+
+    data class Idle(override val videoId: String?) :
+        PodcastTranscriptUiState
+
+    data class Loading(override val videoId: String) :
+        PodcastTranscriptUiState
+
+    data class Ready(
+        override val videoId: String,
+        val sentences: List<CaptionSentence>,
+        /** True for the creator's own manual captions. */
+        val manual: Boolean,
+    ) : PodcastTranscriptUiState
+
+    data class NoCaptions(override val videoId: String) :
+        PodcastTranscriptUiState
+
+    data class Failed(override val videoId: String) :
+        PodcastTranscriptUiState
+}
+
+/**
+ * Episode transcript search panel (v4.61 slice A).
+ *
+ * Captions load only on the user's tap, through the
+ * same fetcher Podcast Urdu uses; the search then runs
+ * on this phone only over those real caption sentences
+ * ([PodcastTranscriptSearch]) — nothing is stored new,
+ * nothing goes to backup or Gemini. A result tap jumps
+ * to the exact caption start through the call site's
+ * guarded jump (seek inside the sounding episode, else
+ * play this episode from there), with the chapters
+ * double-tap guard so one tap never starts two
+ * resolves. No captions says so plainly and shows no
+ * invented transcript. Layout is column based so
+ * 360dp, RTL and large fonts never squeeze a row, and
+ * every result carries a spoken-time TalkBack label.
+ */
+@Composable
+private fun PodcastTranscriptPanel(
+    episodeTitle: String,
+    state: PodcastTranscriptUiState,
+    focusVideoId: String,
+    onLoad: () -> Unit,
+    onTapHit: (PodcastTranscriptHit) -> Boolean,
+) {
+    var query by rememberSaveable(focusVideoId) {
+        mutableStateOf("")
+    }
+    var unavailable by rememberSaveable {
+        mutableStateOf(false)
+    }
+    var lastTapKey by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    var lastTapAtMs by rememberSaveable { mutableStateOf(0L) }
+    val ready = (state as? PodcastTranscriptUiState.Ready)
+        ?.takeIf { it.videoId == focusVideoId }
+    val loading =
+        (state as? PodcastTranscriptUiState.Loading)
+            ?.takeIf { it.videoId == focusVideoId }
+    val noCaptions =
+        (state as? PodcastTranscriptUiState.NoCaptions)
+            ?.takeIf { it.videoId == focusVideoId }
+    val failed = (state as? PodcastTranscriptUiState.Failed)
+        ?.takeIf { it.videoId == focusVideoId }
+    // Keyed on sentences + query only: the player clock
+    // recomposes this panel every tick while playing,
+    // and the search must not re-run with it.
+    val result = remember(ready?.sentences, query) {
+        ready?.let {
+            PodcastTranscriptSearch.search(it.sentences, query)
+        }
+    }
+    val highlightBackground =
+        MaterialTheme.colorScheme.primaryContainer
+    val highlightText =
+        MaterialTheme.colorScheme.onPrimaryContainer
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.v461a_transcript_title,
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (episodeTitle.isNotBlank()) {
+                Text(
+                    text = stringResource(
+                        R.string.v461a_transcript_for,
+                        episodeTitle,
+                    ),
+                    style = MaterialTheme.typography
+                        .bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = stringResource(
+                    R.string.v461a_transcript_privacy,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            if (unavailable) {
+                Text(
+                    text = stringResource(
+                        R.string
+                            .v461a_transcript_unavailable,
+                    ),
+                    style = MaterialTheme.typography
+                        .bodyMedium,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+            }
+            when {
+                loading != null -> {
+                    Row(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .v461a_transcript_loading,
+                            ),
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                            modifier = Modifier
+                                .padding(top = 2.dp),
+                        )
+                    }
+                }
+                failed != null -> {
+                    Text(
+                        text = stringResource(
+                            R.string.v461a_transcript_failed,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodyMedium,
+                    )
+                    OutlinedButton(
+                        onClick = onLoad,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .v461a_transcript_retry,
+                            ),
+                        )
+                    }
+                }
+                noCaptions != null -> {
+                    Text(
+                        text = stringResource(
+                            R.string.v461a_transcript_none,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                ready != null -> {
+                    Text(
+                        text = stringResource(
+                            if (ready.manual) {
+                                R.string
+                                    .v461a_transcript_source_manual
+                            } else {
+                                R.string
+                                    .v461a_transcript_source_auto
+                            },
+                            ready.sentences.size,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .v461a_transcript_hint,
+                                ),
+                            )
+                        },
+                        singleLine = true,
+                        trailingIcon = if (query.isNotEmpty()) {
+                            {
+                                TextButton(
+                                    onClick = { query = "" },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp),
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .v461a_transcript_clear,
+                                        ),
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!PodcastTranscriptSearch
+                            .searchable(query)
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .v461a_transcript_type_hint,
+                                PodcastTranscriptSearch
+                                    .MIN_QUERY_CHARS,
+                            ),
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    } else if (result != null &&
+                        result.totalMatches == 0
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .v461a_transcript_no_results,
+                                PodcastTranscriptSearch
+                                    .cleanQuery(query),
+                            ),
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                            modifier = Modifier.semantics {
+                                liveRegion =
+                                    LiveRegionMode.Polite
+                            },
+                        )
+                    } else if (result != null) {
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .v461a_transcript_results,
+                                result.totalMatches,
+                            ),
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                            modifier = Modifier.semantics {
+                                liveRegion =
+                                    LiveRegionMode.Polite
+                            },
+                        )
+                        if (result.truncated) {
+                            Text(
+                                text = stringResource(
+                                    R.string
+                                        .v461a_transcript_truncated,
+                                    result.hits.size,
+                                ),
+                                style = MaterialTheme
+                                    .typography.bodySmall,
+                                color = MaterialTheme
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                            )
+                        }
+                        result.hits.forEach { hit ->
+                            val rowLabel = stringResource(
+                                R.string
+                                    .v461a_transcript_row_a11y,
+                                formatSpokenDurationMillis(
+                                    hit.startMs,
+                                ),
+                                hit.text,
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val nowMs = System
+                                        .currentTimeMillis()
+                                    val tapKey =
+                                        focusVideoId + ":" +
+                                            hit.sentenceIndex +
+                                            ":" + hit.startMs
+                                    if (PodcastChapterPolicy
+                                            .tapAllowed(
+                                                lastTapKey,
+                                                lastTapAtMs,
+                                                tapKey,
+                                                nowMs,
+                                            )
+                                    ) {
+                                        lastTapKey = tapKey
+                                        lastTapAtMs = nowMs
+                                        unavailable =
+                                            !onTapHit(hit)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .semantics {
+                                        contentDescription =
+                                            rowLabel
+                                    },
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth(),
+                                    verticalArrangement =
+                                        Arrangement
+                                            .spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "▶ " +
+                                            formatDurationMillis(
+                                                hit.startMs,
+                                            ),
+                                        style = MaterialTheme
+                                            .typography
+                                            .titleSmall,
+                                        color = MaterialTheme
+                                            .colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = buildAnnotatedString {
+                                            append(
+                                                hit.text.substring(
+                                                    0,
+                                                    hit.matchStart,
+                                                ),
+                                            )
+                                            withStyle(
+                                                SpanStyle(
+                                                    fontWeight =
+                                                        FontWeight
+                                                            .Bold,
+                                                    background =
+                                                        highlightBackground,
+                                                    color =
+                                                        highlightText,
+                                                ),
+                                            ) {
+                                                append(
+                                                    hit.text
+                                                        .substring(
+                                                            hit.matchStart,
+                                                            hit.matchEnd,
+                                                        ),
+                                                )
+                                            }
+                                            append(
+                                                hit.text.substring(
+                                                    hit.matchEnd,
+                                                ),
+                                            )
+                                        },
+                                        style = MaterialTheme
+                                            .typography
+                                            .bodyMedium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    Text(
+                        text = stringResource(
+                            R.string.v461a_transcript_intro,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodyMedium,
+                    )
+                    OutlinedButton(
+                        onClick = onLoad,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .v461a_transcript_load,
+                            ),
+                        )
+                    }
                 }
             }
         }
