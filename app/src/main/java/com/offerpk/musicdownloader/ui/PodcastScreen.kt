@@ -329,6 +329,30 @@ fun PodcastScreen(
     }
 
     var url by rememberSaveable { mutableStateOf(savedPodcast?.url ?: "") }
+    // In-app YouTube video (v4.56, Chief hukm): official
+    // IFrame embed only; audio path below is untouched.
+    var videoId by rememberSaveable { mutableStateOf<String?>(null) }
+    var videoTitle by rememberSaveable { mutableStateOf("") }
+    var videoUrl by rememberSaveable { mutableStateOf("") }
+    var videoStartSec by rememberSaveable { mutableStateOf(0L) }
+    var videoBadLink by remember { mutableStateOf(false) }
+    fun openVideo(link: String, title: String, startSec: Long) {
+        val id = PodcastVideoPolicy.videoIdFromLink(link)
+        if (id == null) {
+            videoBadLink = true
+        } else {
+            videoBadLink = false
+            videoId = id
+            videoTitle = title
+            videoUrl = link
+            videoStartSec = startSec
+        }
+    }
+    LaunchedEffect(videoId) {
+        if (videoId != null) {
+            runCatching { podcastListState.animateScrollToItem(1) }
+        }
+    }
     var episodeToDelete by remember {
         mutableStateOf<PodcastEpisode?>(null)
     }
@@ -449,6 +473,120 @@ fun PodcastScreen(
                 modifier = Modifier.semantics { heading() },
             )
         }
+        if (videoId != null) item(key = "videoPlayer") {
+            PodcastVideoCard(
+                videoId = videoId!!,
+                title = videoTitle,
+                startSeconds = videoStartSec,
+                onAudioOnly = { positionSec ->
+                    val link = videoUrl
+                    videoId = null
+                    if (link.isNotBlank()) {
+                        viewModel.play(link, positionSec * 1000)
+                    }
+                },
+                onClose = { videoId = null },
+            )
+        }
+        if (videoBadLink) item(key = "videoBadLink") {
+            StatusCard(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                },
+                text = stringResource(R.string.v456_video_bad_link),
+                actionLabel = stringResource(R.string.library_cancel),
+                onAction = { videoBadLink = false },
+            )
+        }
+        item(key = "quickActions") {
+            // Quick actions + honest counts (v4.56): one
+            // glance at episodes/downloaded/queue, big
+            // wrap-safe buttons at 360dp.
+            val downloadedCount = episodes.count {
+                it.status == PodcastDownloadStatus.DOWNLOADED
+            }
+            val queueCount = episodes.count {
+                it.status == PodcastDownloadStatus.QUEUED ||
+                    it.status == PodcastDownloadStatus.WAITING_WIFI ||
+                    it.status == PodcastDownloadStatus.WAITING_BUDGET ||
+                    it.status == PodcastDownloadStatus.WAITING_SCHEDULE ||
+                    it.status == PodcastDownloadStatus.DOWNLOADING
+            }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.v456_quick_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.v456_quick_summary,
+                            episodes.size, downloadedCount, queueCount,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                openVideo(
+                                    url, "",
+                                    PodcastVideoPolicy
+                                        .startSecondsFromLink(url),
+                                )
+                            },
+                            enabled = url.isNotBlank(),
+                        ) {
+                            Text(stringResource(R.string.v456_video_watch))
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.play(url) },
+                            enabled = url.isNotBlank() && ready &&
+                                !resolving,
+                        ) {
+                            Text(stringResource(R.string.v456_suno))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                episodeFilter =
+                                    PodcastEpisodeFilter.DOWNLOADED
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.pc_filter_downloaded,
+                                    downloadedCount,
+                                ),
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                episodeFilter =
+                                    PodcastEpisodeFilter.UNPLAYED
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.pc_filter_unplayed,
+                                    episodes.count { !it.played },
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         item(key = "ai") {
             PodcastAiCard(
                 episodes = episodes,
@@ -516,6 +654,20 @@ fun PodcastScreen(
                 ) {
                     Text(stringResource(R.string.pc_play))
                 }
+            }
+        }
+        item(key = "watchVideo") {
+            Button(
+                onClick = {
+                    openVideo(
+                        url, "",
+                        PodcastVideoPolicy.startSecondsFromLink(url),
+                    )
+                },
+                enabled = url.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.v456_video_watch))
             }
         }
         item(key = "language") {
@@ -1142,6 +1294,12 @@ fun PodcastScreen(
                             )
                         }
                         viewModel.playEpisode(episode)
+                    },
+                    onWatch = {
+                        openVideo(
+                            episode.url, episode.title,
+                            episode.positionMs / 1000,
+                        )
                     },
                     onDownload = {
                         viewModel.queueEpisodeDownload(episode.id)
@@ -2189,6 +2347,7 @@ private fun PodcastNowPlayingCard(
 private fun PodcastEpisodeCard(
     episode: PodcastEpisode,
     onPlay: () -> Unit,
+    onWatch: () -> Unit = {},
     onDownload: () -> Unit,
     onDownloadNowAnyway: () -> Unit,
     onCancelDownload: () -> Unit,
@@ -2525,6 +2684,13 @@ private fun PodcastEpisodeCard(
             ) {
                 Button(onClick = onPlay) {
                     Text(stringResource(R.string.pc_play))
+                }
+                Button(onClick = onWatch) {
+                    Text(
+                        stringResource(
+                            R.string.v456_video_watch_episode,
+                        ),
+                    )
                 }
                 when (episode.status) {
                     // Scheduler-held (v2.74): manual override or

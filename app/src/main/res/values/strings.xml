@@ -2732,4 +2732,25 @@
     <string name="v452c_car_volume_up">Volume +</string>
     <string name="v452c_car_favourite_already">♥ Already a favourite</string>
     <string name="v453c_widget_no_previous">No previous track</string>
+    <string name="v456_video_title">Watch podcast video</string>
+    <string name="v456_video_watch">👁 Dekho — Watch video</string>
+    <string name="v456_video_watch_episode">▶ Video</string>
+    <string name="v456_video_play">▶ Play video</string>
+    <string name="v456_video_pause">⏸ Pause video</string>
+    <string name="v456_video_back30">−30 sec</string>
+    <string name="v456_video_back15">−15 sec</string>
+    <string name="v456_video_fwd15">+15 sec</string>
+    <string name="v456_video_fwd30">+30 sec</string>
+    <string name="v456_video_fullscreen">⛶ Fullscreen</string>
+    <string name="v456_video_speed">%1$s×</string>
+    <string name="v456_video_audio_only">🎧 Audio only (background)</string>
+    <string name="v456_video_close">Close video</string>
+    <string name="v456_video_position">%1$s / %2$s</string>
+    <string name="v456_video_live_note">Live or loading — position will show when YouTube reports it.</string>
+    <string name="v456_video_error">This video cannot play inside the app (the owner may have blocked embedding). Please use Audio only below — nothing is lost.</string>
+    <string name="v456_video_bad_link">That link has no YouTube video in it, so video cannot open. Please paste a YouTube podcast link.</string>
+    <string name="v456_quick_title">Podcast quick actions</string>
+    <string name="v456_quick_summary">%1$d episodes • %2$d downloaded • %3$d in queue</string>
+    <string name="v456_recent_title">Continue watching / listening</string>
+    <string name="v456_suno">🎧 Suno — Listen (background)</string>
 </resources>
