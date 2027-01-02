@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
@@ -43,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.download.DownloadQualityPolicy
 import com.offerpk.musicdownloader.download.FacebookDownloadOptions
 import com.offerpk.musicdownloader.download.QueueDownloadOptions
 import com.offerpk.musicdownloader.download.ShareNetworkPolicy
@@ -190,6 +192,12 @@ class ShareActivity : ComponentActivity() {
                         engineReady = app.downloadEngine.engineReady
                             .collectAsState().value,
                         initialFormat = app.settings.downloadQuality,
+                        sectionQualities =
+                            ContentCategory.entries
+                                .associateWith {
+                                    app.settings
+                                        .qualityForCategory(it)
+                                },
                         onDownload = { category, format ->
                             val current = sheetShared.value
                             if (current != null) {
@@ -229,15 +237,23 @@ class ShareActivity : ComponentActivity() {
     private fun heldOptionsFor(
         shared: SharedDownload,
         format: String?,
+        category: ContentCategory? = null,
     ): String = when (shared.source) {
+        // v4.58: no sheet format = the known section's
+        // quality (seeded from global); an unknown
+        // section keeps the global choice, never a guess.
         ShareSource.YOUTUBE -> QueueDownloadOptions.snapshot(
             QueueDownloadOptions.Source.YOUTUBE,
-            format ?: app.settings.downloadQuality,
+            format ?: category?.let {
+                app.settings.qualityForCategory(it)
+            } ?: app.settings.downloadQuality,
         ).encode()
         ShareSource.INSTAGRAM, ShareSource.WEB ->
             QueueDownloadOptions.snapshot(
                 QueueDownloadOptions.Source.SHARED,
-                format ?: app.settings.downloadQuality,
+                format ?: category?.let {
+                    app.settings.qualityForCategory(it)
+                } ?: app.settings.downloadQuality,
             ).encode()
         ShareSource.FACEBOOK -> FacebookDownloadOptions.snapshot(
             app.facebookVideoEngine.mode.value,
@@ -265,7 +281,7 @@ class ShareActivity : ComponentActivity() {
         val result = app.downloadEngine.saveHeldLink(
             owner, shared.url, category,
             // v4.44: format snapshot always rides held.
-            options ?: heldOptionsFor(shared, null),
+            options ?: heldOptionsFor(shared, null, category),
             heldGate = ShareHeldFallbackPolicy
                 .heldGate(blocker),
             wifiOnly = ShareHeldFallbackPolicy
@@ -304,7 +320,7 @@ class ShareActivity : ComponentActivity() {
         // v4.44: exact snapshot for every source, so
         // category/format survive queue, waiting and
         // the held fallback alike.
-        val jobOptions = heldOptionsFor(shared, format)
+        val jobOptions = heldOptionsFor(shared, format, category)
         fun persistGlobalIfAccepted(
             outcome: ShareDownloadOutcome,
         ) {
@@ -317,7 +333,17 @@ class ShareActivity : ComponentActivity() {
                 ShareHeldFallbackPolicy
                     .persistGlobalQuality(outcome)
             ) {
-                app.settings.downloadQuality = format
+                // v4.58: an explicit section remembers
+                // the format in its own key only; the
+                // global choice moves only when no
+                // section was chosen (auto-classify).
+                if (category != null) {
+                    app.settings.setQualityForCategory(
+                        category, format,
+                    )
+                } else {
+                    app.settings.downloadQuality = format
+                }
             }
         }
         // No "started" toast yet (v3.16): nothing has started
@@ -470,6 +496,8 @@ private fun ShareSheet(
     hasNetwork: Boolean,
     engineReady: Boolean,
     initialFormat: String,
+    sectionQualities: Map<ContentCategory, String> =
+        emptyMap(),
     // v4.42: format is sheet-local state; it reaches
     // the caller (and the global setting) only through
     // this Download tap, never on a chip tap.
@@ -477,7 +505,21 @@ private fun ShareSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var format by remember { mutableStateOf(initialFormat) }
+    // v4.58: a Naat/Qawwali signal starts on that
+    // section's quality; untouched Songs means the
+    // section is still unknown, so the global quality
+    // shows. A hand-picked format then stays put.
+    var format by remember(shared) {
+        mutableStateOf(
+            shared?.let { preselectedShareCategory(it) }
+                ?.takeIf { it != ContentCategory.SONGS }
+                ?.let { sectionQualities[it] }
+                ?: initialFormat,
+        )
+    }
+    var formatPicked by remember(shared) {
+        mutableStateOf(false)
+    }
     // Auto-classified from the shared caption/subject; one tap on
     // another chip overrides it for this download only.
     var category by remember(shared) {
@@ -549,6 +591,10 @@ private fun ShareSheet(
                             onClick = {
                                 category = option
                                 categoryPicked = true
+                                if (!formatPicked) {
+                                    sectionQualities[option]
+                                        ?.let { format = it }
+                                }
                             },
                             label = { Text(stringResource(option.labelRes)) },
                         )
@@ -581,39 +627,88 @@ private fun ShareSheet(
                             heading()
                         },
                     )
+                    // Per-minute estimate with every
+                    // option (v4.58), TalkBack included.
+                    val formatOptions = listOf(
+                        SettingsStore.QUALITY_MP3_128 to "128k",
+                        SettingsStore.QUALITY_MP3_320 to "320k",
+                        SettingsStore.QUALITY_M4A_BEST to "M4A",
+                    )
                     SingleChoiceSegmentedButtonRow(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        SegmentedButton(
-                            selected = format == SettingsStore.QUALITY_MP3_128,
-                            onClick = {
-                                format = SettingsStore.QUALITY_MP3_128
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = 0,
-                                count = 3,
+                        formatOptions.forEachIndexed {
+                                index, option ->
+                            val (value, label) = option
+                            val optionLabel = stringResource(
+                                R.string
+                                    .v458_quality_option_a11y,
+                                label,
+                                DownloadQualityPolicy
+                                    .formatMb(
+                                        DownloadQualityPolicy
+                                            .mbPerMinute(value),
+                                    ),
+                            )
+                            SegmentedButton(
+                                selected = format == value,
+                                onClick = {
+                                    format = value
+                                    formatPicked = true
+                                },
+                                shape = SegmentedButtonDefaults
+                                    .itemShape(
+                                        index = index,
+                                        count =
+                                            formatOptions.size,
+                                    ),
+                                modifier = Modifier.semantics {
+                                    contentDescription =
+                                        optionLabel
+                                },
+                            ) { Text(label, maxLines = 1) }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        formatOptions.forEach { option ->
+                            Text(
+                                text = stringResource(
+                                    R.string
+                                        .v458_quality_per_minute_short,
+                                    DownloadQualityPolicy
+                                        .formatMb(
+                                            DownloadQualityPolicy
+                                                .mbPerMinute(
+                                                    option.first,
+                                                ),
+                                        ),
+                                ),
+                                style = MaterialTheme
+                                    .typography.bodySmall,
+                                color = MaterialTheme
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                                textAlign = androidx.compose
+                                    .ui.text.style.TextAlign
+                                    .Center,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    if (format ==
+                        SettingsStore.QUALITY_M4A_BEST
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .v458_quality_m4a_note,
                             ),
-                        ) { Text("128k") }
-                        SegmentedButton(
-                            selected = format == SettingsStore.QUALITY_MP3_320,
-                            onClick = {
-                                format = SettingsStore.QUALITY_MP3_320
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = 1,
-                                count = 3,
-                            ),
-                        ) { Text("320k") }
-                        SegmentedButton(
-                            selected = format == SettingsStore.QUALITY_M4A_BEST,
-                            onClick = {
-                                format = SettingsStore.QUALITY_M4A_BEST
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = 2,
-                                count = 3,
-                            ),
-                        ) { Text("M4A") }
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
                     }
                 }
             }

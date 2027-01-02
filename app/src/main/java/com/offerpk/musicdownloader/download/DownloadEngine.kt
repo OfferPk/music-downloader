@@ -1033,9 +1033,70 @@ class DownloadEngine(
         )
     }
 
+    /**
+     * Quality a NEW job snapshots at submit time
+     * (v4.58 slice B): the known section's own quality
+     * (seeded from global until set apart), or the
+     * global quality when the section is still unknown
+     * (auto-classify) — never a guessed section. Only
+     * the snapshot plumbing reads this; the download
+     * itself runs from the job's snapshot exactly as
+     * before, and queued/held jobs keep theirs.
+     */
+    private fun submitQuality(
+        category: ContentCategory?,
+    ): String = DownloadQualityPolicy.snapshotQuality(
+        category = category,
+        storedSection = category?.let {
+            settings.rawQualityForCategory(it)
+        },
+        global = settings.downloadQuality,
+    )
+
     /** Last manual low-storage warning (v4.35). */
     @Volatile
     private var lastLowStorageWarnAtMs = 0L
+
+    /** Last mobile-data warn toast (v4.58 slice B). */
+    @Volatile
+    private var lastMobileWarnAtMs = 0L
+
+    /**
+     * Mobile-data warn-not-block (v4.58 slice B): a
+     * manual job that really queued on a metered
+     * connection with Wi-Fi Only off and no budget
+     * warning standing earns one plain toast that it
+     * uses mobile data — and still starts, always.
+     * Nothing is held, paused or re-gated here; the
+     * policy ([DownloadDataSaver.shouldWarnMobileData])
+     * owns the cooldown so a batch warns once.
+     */
+    private fun warnMobileDataIfNeeded(
+        manual: Boolean,
+        jobWifiOnly: Boolean,
+    ) {
+        val nowMs = System.currentTimeMillis()
+        if (!DownloadDataSaver.shouldWarnMobileData(
+                manual = manual,
+                metered = isMeteredConnection(),
+                wifiOnlyEnabled = settings.wifiOnlyDownloads ||
+                    jobWifiOnly,
+                budgetDecision = budgetStatus().decision,
+                lastWarnAtMs = lastMobileWarnAtMs,
+                nowMs = nowMs,
+            )
+        ) {
+            return
+        }
+        lastMobileWarnAtMs = nowMs
+        scope.launch {
+            android.widget.Toast.makeText(
+                context,
+                R.string.download_mobile_data_warning,
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
 
     /**
      * Last budget WARN toast (v4.49 Enh 1): scope,
@@ -2329,16 +2390,18 @@ class DownloadEngine(
         // nothing starts before the timer + gates pass.
         val backoffRestore =
             retryAtMs > System.currentTimeMillis()
-        // Quality snapshot (v3.40): taken now, at submit time,
-        // or restored from the job's own saved snapshot — a
-        // later global quality change never rewrites this job.
+        // Quality snapshot (v3.40, per-section v4.58):
+        // taken now, at submit time, or restored from
+        // the job's own saved snapshot — a later global
+        // or section quality change never rewrites this
+        // job, and a queued job's quality is unchanged.
         val snapshot = QueueDownloadOptions.decodeSnapshot(options)
             ?.takeIf {
                 it.source == QueueDownloadOptions.Source.YOUTUBE
             }
             ?: QueueDownloadOptions.snapshot(
                 QueueDownloadOptions.Source.YOUTUBE,
-                settings.downloadQuality,
+                submitQuality(category),
             )
         val encodedOptions = snapshot.encode()
         if (!_engineReady.value) {
@@ -3146,7 +3209,7 @@ class DownloadEngine(
             }
             ?: QueueDownloadOptions.snapshot(
                 QueueDownloadOptions.Source.YOUTUBE,
-                settings.downloadQuality,
+                submitQuality(category),
             )
         enqueueDownload(
             url, category, snapshot,
@@ -3331,6 +3394,7 @@ class DownloadEngine(
             )
         } ?: return ShareDownloadOutcome.HELD_REFUSED_FULL
         if (added && manual) warnLowStorageIfNeeded()
+        if (added) warnMobileDataIfNeeded(manual, wifiOnly)
         return if (added) {
             ShareDownloadOutcome.QUEUED
         } else {
@@ -3665,7 +3729,7 @@ class DownloadEngine(
             }
             ?: QueueDownloadOptions.snapshot(
                 QueueDownloadOptions.Source.SHARED,
-                settings.downloadQuality,
+                submitQuality(category),
             )
         val encodedOptions = snapshot.encode()
         if (!_engineReady.value) {
@@ -3949,6 +4013,7 @@ class DownloadEngine(
             )
         }
         if (added && manual) warnLowStorageIfNeeded()
+        if (added) warnMobileDataIfNeeded(manual, wifiOnly)
         return if (added) {
             ShareDownloadOutcome.QUEUED
         } else {
@@ -6101,7 +6166,7 @@ context.getString(R.string.err_file_missing_song),
             }?.encode()
             ?: QueueDownloadOptions.snapshot(
                 QueueDownloadOptions.Source.YOUTUBE,
-                settings.downloadQuality,
+                submitQuality(category),
             ).encode()
         val captured: DownloadState
         synchronized(this) {

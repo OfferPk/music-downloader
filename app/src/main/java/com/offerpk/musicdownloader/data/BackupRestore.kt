@@ -322,6 +322,16 @@ data class PodcastToggleUndoEntry(
     val beforeAutoWifiOnly: Boolean,
     val afterAutoDownload: Boolean,
     val afterAutoWifiOnly: Boolean,
+    /**
+     * Charging-only before/after (v4.58 slice C).
+     * Defaults keep an older journal entry reading
+     * as no charging change.
+     */
+    val beforeAutoChargingOnly: Boolean = false,
+    val afterAutoChargingOnly: Boolean = false,
+    /** Queue choice before/after (v4.58 slice C). */
+    val beforeAutoMaxQueue: Int = 3,
+    val afterAutoMaxQueue: Int = 3,
 )
 
 /**
@@ -335,45 +345,65 @@ data class PodcastTogglePutBack(
     val autoDownload: Boolean?,
     val autoWifiOnly: Boolean?,
     val kept: Int,
+    val autoChargingOnly: Boolean? = null,
+    val autoMaxQueue: Int? = null,
 ) {
     val applies: Boolean
-        get() = autoDownload != null || autoWifiOnly != null
+        get() = autoDownload != null ||
+            autoWifiOnly != null ||
+            autoChargingOnly != null ||
+            autoMaxQueue != null
 }
 
 fun podcastTogglePutBack(
     entry: PodcastToggleUndoEntry,
     currentAutoDownload: Boolean,
     currentAutoWifiOnly: Boolean,
+    currentAutoChargingOnly: Boolean = false,
+    currentAutoMaxQueue: Int = 3,
 ): PodcastTogglePutBack {
     var kept = 0
-    fun decide(
-        before: Boolean,
-        after: Boolean,
-        current: Boolean,
-    ): Boolean? = when {
+    fun <T> decide(
+        before: T,
+        after: T,
+        current: T,
+    ): T? = when {
         before == after -> null
         current == after -> before
         current == before -> null
         else -> {
-            // Boolean toggles have no third value, so
-            // this is unreachable today; kept is the
-            // honest count if the shape ever grows.
+            // The user changed it since the restore;
+            // their newer choice stays and counts kept.
             kept++
             null
         }
     }
+    val auto = decide(
+        entry.beforeAutoDownload,
+        entry.afterAutoDownload,
+        currentAutoDownload,
+    )
+    val wifi = decide(
+        entry.beforeAutoWifiOnly,
+        entry.afterAutoWifiOnly,
+        currentAutoWifiOnly,
+    )
+    val charging = decide(
+        entry.beforeAutoChargingOnly,
+        entry.afterAutoChargingOnly,
+        currentAutoChargingOnly,
+    )
+    val maxQueue = decide(
+        entry.beforeAutoMaxQueue,
+        entry.afterAutoMaxQueue,
+        currentAutoMaxQueue,
+    )
     return PodcastTogglePutBack(
-        autoDownload = decide(
-            entry.beforeAutoDownload,
-            entry.afterAutoDownload,
-            currentAutoDownload,
-        ),
-        autoWifiOnly = decide(
-            entry.beforeAutoWifiOnly,
-            entry.afterAutoWifiOnly,
-            currentAutoWifiOnly,
-        ),
+        autoDownload = auto,
+        autoWifiOnly = wifi,
         kept = kept,
+        autoChargingOnly = charging,
+        autoMaxQueue = maxQueue,
     )
 }
 
@@ -454,6 +484,10 @@ fun backupSettingsFields(
     "hindiUrduOnly" to settings.hindiUrduOnly,
     "autoStartShareDownloads" to settings.autoStartShareDownloads,
     "downloadQuality" to settings.downloadQuality,
+    "songsDownloadQuality" to settings.songsDownloadQuality,
+    "naatDownloadQuality" to settings.naatDownloadQuality,
+    "qawwaliDownloadQuality" to
+        settings.qawwaliDownloadQuality,
     "wifiOnlyDownloads" to settings.wifiOnlyDownloads,
     "maxConcurrentDownloads" to settings.maxConcurrentDownloads,
     "autoRetryDownloads" to settings.autoRetryDownloads,
@@ -747,7 +781,23 @@ object RestoreUndoJournalCodec {
                         entry.beforeAutoWifiOnly,
                     )
                     .put("afterAuto", entry.afterAutoDownload)
-                    .put("afterWifi", entry.afterAutoWifiOnly),
+                    .put("afterWifi", entry.afterAutoWifiOnly)
+                    .put(
+                        "beforeCharging",
+                        entry.beforeAutoChargingOnly,
+                    )
+                    .put(
+                        "afterCharging",
+                        entry.afterAutoChargingOnly,
+                    )
+                    .put(
+                        "beforeMaxQueue",
+                        entry.beforeAutoMaxQueue,
+                    )
+                    .put(
+                        "afterMaxQueue",
+                        entry.afterAutoMaxQueue,
+                    ),
             )
         }
         root.put("podcastToggles", podcastToggles)
@@ -873,6 +923,24 @@ object RestoreUndoJournalCodec {
                 ) {
                     continue
                 }
+                // v4.58 slice C keys are optional: an
+                // older journal has none and reads as
+                // no charging/queue change. A present
+                // but wrong-typed value is noise.
+                if (listOf(
+                        "beforeCharging", "afterCharging",
+                    ).any {
+                        obj.has(it) && obj.opt(it) !is Boolean
+                    } || listOf(
+                        "beforeMaxQueue", "afterMaxQueue",
+                    ).any {
+                        obj.has(it) && obj.opt(it) !is Number
+                    }
+                ) {
+                    continue
+                }
+                val planner = com.offerpk.musicdownloader
+                    .download.PodcastSubscriptionPlanner
                 val entry = PodcastToggleUndoEntry(
                     url = url,
                     beforeAutoDownload =
@@ -883,11 +951,27 @@ object RestoreUndoJournalCodec {
                         obj.optBoolean("afterAuto"),
                     afterAutoWifiOnly =
                         obj.optBoolean("afterWifi"),
+                    beforeAutoChargingOnly =
+                        obj.optBoolean("beforeCharging"),
+                    afterAutoChargingOnly =
+                        obj.optBoolean("afterCharging"),
+                    beforeAutoMaxQueue = planner
+                        .normalizedAutoMaxQueue(
+                            obj.optInt("beforeMaxQueue", 3),
+                        ),
+                    afterAutoMaxQueue = planner
+                        .normalizedAutoMaxQueue(
+                            obj.optInt("afterMaxQueue", 3),
+                        ),
                 )
                 if (entry.beforeAutoDownload !=
                     entry.afterAutoDownload ||
                     entry.beforeAutoWifiOnly !=
-                    entry.afterAutoWifiOnly
+                    entry.afterAutoWifiOnly ||
+                    entry.beforeAutoChargingOnly !=
+                    entry.afterAutoChargingOnly ||
+                    entry.beforeAutoMaxQueue !=
+                    entry.afterAutoMaxQueue
                 ) {
                     podcastToggles += entry
                 }

@@ -80,6 +80,7 @@ import com.offerpk.musicdownloader.download.BatchLinkIntake
 import com.offerpk.musicdownloader.download.BatchLinkReason
 import com.offerpk.musicdownloader.download.BatchLinkStatus
 import com.offerpk.musicdownloader.download.BatchPlatform
+import com.offerpk.musicdownloader.download.DownloadQualityPolicy
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.download.PasteAutoDownloadDecision
 import com.offerpk.musicdownloader.download.PasteAutoDownloadPolicy
@@ -158,6 +159,18 @@ fun DownloadScreen(
         }
     }
     val quality by viewModel.quality.collectAsState()
+    // Per-section quality (v4.58): the selector edits
+    // one section at a time; each keeps its own key.
+    val sectionQualities by
+        viewModel.sectionQualities.collectAsState()
+    var qualitySectionName by rememberSaveable {
+        mutableStateOf(ContentCategory.SONGS.name)
+    }
+    val qualitySection = ContentCategory.entries
+        .firstOrNull { it.name == qualitySectionName }
+        ?: ContentCategory.SONGS
+    val sectionQuality = sectionQualities[qualitySection]
+        ?: quality
     val updateState by updateViewModel.state.collectAsState()
     val geminiSettingsAnchor = remember { BringIntoViewRequester() }
     val downloadAnchors = remember {
@@ -359,11 +372,15 @@ fun DownloadScreen(
         when (group) {
             SettingsResetGroup.DOWNLOADS_NETWORK -> {
                 // Quality state lives in the view model;
-                // setQuality refreshes it but also writes
-                // the keys, so absence is restored after.
-                viewModel.setQuality(settings.downloadQuality)
+                // refreshQualities re-reads global + the
+                // three section keys without writing, so
+                // reset/undo absence stays exact (v4.58).
+                viewModel.refreshQualities()
                 val materialised = listOf(
                     "audio_format", "download_quality",
+                    "download_quality_songs",
+                    "download_quality_naat",
+                    "download_quality_qawwali",
                 ).filter { resetting || it !in snapshot }
                 if (materialised.isNotEmpty()) {
                     SettingsResetStore.removeRaw(
@@ -666,7 +683,12 @@ fun DownloadScreen(
             }
         }
 
-        // Format choice.
+        // Format choice, per section (v4.58 slice B):
+        // Songs / Naat / Qawwali each keep their own
+        // quality; the chips pick which section this
+        // selector edits, and every option shows its
+        // about-MB-per-minute under it. TalkBack reads
+        // the estimate with the option name.
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -679,23 +701,114 @@ fun DownloadScreen(
                 modifier = anchorModifier(DownloadAnchor.QUALITY)
                     .semantics { heading() },
             )
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = quality == SettingsStore.QUALITY_MP3_128,
-                    onClick = { viewModel.setQuality(SettingsStore.QUALITY_MP3_128) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
-                ) { Text("MP3 128k") }
-                SegmentedButton(
-                    selected = quality == SettingsStore.QUALITY_MP3_320,
-                    onClick = { viewModel.setQuality(SettingsStore.QUALITY_MP3_320) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
-                ) { Text("MP3 320k") }
-                SegmentedButton(
-                    selected = quality == SettingsStore.QUALITY_M4A_BEST,
-                    onClick = { viewModel.setQuality(SettingsStore.QUALITY_M4A_BEST) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
-                ) { Text(stringResource(R.string.download_m4a_best)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ContentCategory.entries.forEach { section ->
+                    androidx.compose.material3.FilterChip(
+                        selected = qualitySection == section,
+                        onClick = {
+                            qualitySectionName = section.name
+                        },
+                        label = {
+                            Text(stringResource(section.labelRes))
+                        },
+                    )
+                }
             }
+            val qualityOptions = listOf(
+                SettingsStore.QUALITY_MP3_128 to "MP3 128k",
+                SettingsStore.QUALITY_MP3_320 to "MP3 320k",
+                SettingsStore.QUALITY_M4A_BEST to
+                    stringResource(R.string.download_m4a_best),
+            )
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                qualityOptions.forEachIndexed { index, option ->
+                    val (value, label) = option
+                    val estimate = DownloadQualityPolicy
+                        .formatMb(
+                            DownloadQualityPolicy
+                                .mbPerMinute(value),
+                        )
+                    val optionLabel = stringResource(
+                        R.string.v458_quality_option_a11y,
+                        label,
+                        estimate,
+                    )
+                    SegmentedButton(
+                        selected = sectionQuality == value,
+                        onClick = {
+                            viewModel.setSectionQuality(
+                                qualitySection, value,
+                            )
+                        },
+                        shape = SegmentedButtonDefaults
+                            .itemShape(
+                                index = index,
+                                count = qualityOptions.size,
+                            ),
+                        modifier = Modifier.semantics {
+                            contentDescription = optionLabel
+                        },
+                    ) { Text(label, maxLines = 1) }
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth()) {
+                qualityOptions.forEach { option ->
+                    Text(
+                        text = stringResource(
+                            R.string
+                                .v458_quality_per_minute_short,
+                            DownloadQualityPolicy.formatMb(
+                                DownloadQualityPolicy
+                                    .mbPerMinute(option.first),
+                            ),
+                        ),
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text
+                            .style.TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Text(
+                text = stringResource(
+                    R.string.v458_quality_per_minute,
+                    DownloadQualityPolicy.formatMb(
+                        DownloadQualityPolicy
+                            .mbPerMinute(sectionQuality),
+                    ),
+                ) + " · " + stringResource(
+                    qualitySection.labelRes,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            if (sectionQuality ==
+                SettingsStore.QUALITY_M4A_BEST
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.v458_quality_m4a_note,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            Text(
+                text = stringResource(
+                    R.string.v458_quality_section_note,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
         }
 
         // Status.
@@ -1463,6 +1576,90 @@ fun DownloadScreen(
                             androidx.compose.material3.TextButton(onClick = {
                                 selected = emptySet()
                             }) { Text(stringResource(R.string.deselect_all)) }
+                        }
+                        // Total estimated MB for the
+                        // selected songs (v4.58): from
+                        // known durations at the quality
+                        // these jobs will snapshot — the
+                        // batch section's quality, else
+                        // the global choice. Songs with
+                        // no length are named as not
+                        // counted, never guessed.
+                        run {
+                            val estimateQuality =
+                                batchCategory?.let {
+                                    sectionQualities[it]
+                                } ?: quality
+                            val estimateLabel = when (
+                                estimateQuality
+                            ) {
+                                SettingsStore
+                                    .QUALITY_MP3_128 ->
+                                    "MP3 128k"
+                                SettingsStore
+                                    .QUALITY_M4A_BEST ->
+                                    stringResource(
+                                        R.string
+                                            .download_m4a_best,
+                                    )
+                                else -> "MP3 320k"
+                            }
+                            val estimate =
+                                DownloadQualityPolicy
+                                    .playlistEstimate(
+                                        estimateQuality,
+                                        entries
+                                            .filter {
+                                                it.videoId in
+                                                    selected
+                                            }
+                                            .map {
+                                                it.durationSec
+                                            },
+                                    )
+                            Text(
+                                text = when {
+                                    estimate.knownCount == 0 ->
+                                        stringResource(
+                                            R.string
+                                                .v458_playlist_estimate_none,
+                                        )
+                                    estimate.unknownCount > 0 ->
+                                        stringResource(
+                                            R.string
+                                                .v458_playlist_estimate_unknown,
+                                            DownloadQualityPolicy
+                                                .formatMb(
+                                                    estimate
+                                                        .totalMb,
+                                                ),
+                                            estimateLabel,
+                                            estimate
+                                                .unknownCount,
+                                        )
+                                    else -> stringResource(
+                                        R.string
+                                            .v458_playlist_estimate,
+                                        DownloadQualityPolicy
+                                            .formatMb(
+                                                estimate.totalMb,
+                                            ),
+                                        estimateLabel,
+                                    )
+                                },
+                                style = MaterialTheme
+                                    .typography.bodySmall,
+                                color = MaterialTheme
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics {
+                                        liveRegion =
+                                            LiveRegionMode
+                                                .Polite
+                                    },
+                            )
                         }
                         androidx.compose.foundation.lazy.LazyColumn(
                             modifier = Modifier.fillMaxWidth(),

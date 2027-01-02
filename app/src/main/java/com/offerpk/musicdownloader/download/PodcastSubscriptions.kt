@@ -60,6 +60,24 @@ data class PodcastSubscription(
      * offline phone stops waking the radio every hour.
      */
     val consecutiveFailures: Int = 0,
+    /**
+     * Auto-download only while charging (v4.58 slice C):
+     * an auto-queued episode of this show does not START
+     * until the phone is charging (ChargingPolicy truth).
+     * Default false; appended codec field, so an old save
+     * reads exactly as before. A manual Download tap is
+     * exempt and clears the episode's flag.
+     */
+    val autoChargingOnly: Boolean = false,
+    /**
+     * Most auto episodes of this show queued / waiting /
+     * downloading at once (v4.58 slice C): the user's
+     * choice of 1, 3 or 5, default 3 (the shipped
+     * per-check cap). Appended codec field; old saves
+     * read 3. Lowering it never cancels queued work —
+     * it only stops new auto queueing past the choice.
+     */
+    val autoMaxQueue: Int = 3,
 )
 
 /**
@@ -522,6 +540,35 @@ object PodcastSubscriptionPlanner {
     const val AUTO_QUEUE_GLOBAL = 10
 
     /**
+     * Per-show auto queue choices (v4.58 slice C).
+     * The default is the shipped per-check cap, so a
+     * show the user never touched behaves exactly as
+     * before; the global cap never moves.
+     */
+    val AUTO_MAX_QUEUE_CHOICES = listOf(1, 3, 5)
+    const val AUTO_MAX_QUEUE_DEFAULT = 3
+
+    /** A stored/backup choice, or the default. */
+    fun normalizedAutoMaxQueue(value: Int): Int =
+        if (value in AUTO_MAX_QUEUE_CHOICES) {
+            value
+        } else {
+            AUTO_MAX_QUEUE_DEFAULT
+        }
+
+    /**
+     * Charging start gate (v4.58 slice C), pure: an
+     * auto episode of a charging-only show may start
+     * only while charging. Manual work never asks
+     * this — the caller exempts it, and a manual tap
+     * clears the episode flag besides.
+     */
+    fun autoChargingAllowsStart(
+        autoChargingOnly: Boolean,
+        charging: Boolean,
+    ): Boolean = !autoChargingOnly || charging
+
+    /**
      * Which of this check's new episodes may auto-queue:
      * newest first, at most [AUTO_QUEUE_PER_CHECK] per check
      * and [AUTO_QUEUE_GLOBAL] auto episodes queued/waiting/
@@ -532,19 +579,29 @@ object PodcastSubscriptionPlanner {
     fun autoQueueIds(
         newIdsNewestFirst: List<String>,
         existingAutoActive: Int,
+        perShowAutoActive: Int = 0,
+        autoMaxQueue: Int = AUTO_MAX_QUEUE_DEFAULT,
     ): Set<String> {
         val room = (AUTO_QUEUE_GLOBAL - existingAutoActive)
             .coerceAtLeast(0)
+        // v4.58 slice C: the show's own choice bounds
+        // its active auto episodes (already-queued
+        // work counts, so lowering the choice never
+        // cancels anything — it only leaves no room).
+        val showRoom = (normalizedAutoMaxQueue(autoMaxQueue) -
+            perShowAutoActive.coerceAtLeast(0))
+            .coerceAtLeast(0)
         return newIdsNewestFirst
-            .take(minOf(AUTO_QUEUE_PER_CHECK, room))
+            .take(minOf(showRoom, room))
             .toSet()
     }
 
     /**
      * Cap-held promotion (v3.84): when an auto slot opens,
-     * cap-held episodes promote at most
-     * [AUTO_QUEUE_PER_CHECK] at a time and never past
-     * [AUTO_QUEUE_GLOBAL] active auto episodes. Only
+     * cap-held episodes promote up to each show's own
+     * autoMaxQueue choice (v4.58 slice C; shipped
+     * default 3) and never past [AUTO_QUEUE_GLOBAL]
+     * active auto episodes. Only
      * episodes the cap itself held (marker + subscription
      * provenance + still not downloaded) can promote — a
      * manual not-downloaded episode never auto-queues.
@@ -565,6 +622,8 @@ object PodcastSubscriptionPlanner {
         interestWeights: Map<PodcastCategory, Double> =
             emptyMap(),
         nowMs: Long = 0L,
+        subscriptions: List<PodcastSubscription> =
+            emptyList(),
     ): List<String> {
         val room = (AUTO_QUEUE_GLOBAL - existingAutoActive)
             .coerceAtLeast(0)
@@ -596,19 +655,48 @@ object PodcastSubscriptionPlanner {
                     .thenBy { it.index },
             )
         }
-        return ordered
-            .take(minOf(AUTO_QUEUE_PER_CHECK, room))
-            .map { it.value.id }
+        // v4.58 slice C: each show promotes only up
+        // to its own autoMaxQueue active auto
+        // episodes (already-queued work counts, so a
+        // lowered choice promotes nothing until the
+        // queue drains — and never cancels queued
+        // work). The global cap still bounds the
+        // batch. No subscriptions supplied (legacy
+        // callers) keeps the shipped default of 3
+        // per show; a supplied list with no row for
+        // the show promotes nothing for it.
+        val maxByShow = subscriptions.associate {
+            it.url to normalizedAutoMaxQueue(it.autoMaxQueue)
+        }
+        val activeByShow = autoActiveCountByShow(episodes)
+            .toMutableMap()
+        val promoted = mutableListOf<String>()
+        for (row in ordered) {
+            if (promoted.size >= room) break
+            val show = row.value.sourceSubscriptionUrl
+            val max = if (subscriptions.isEmpty()) {
+                AUTO_MAX_QUEUE_DEFAULT
+            } else {
+                maxByShow[show] ?: continue
+            }
+            val active = activeByShow[show] ?: 0
+            if (active >= max) continue
+            activeByShow[show] = active + 1
+            promoted += row.value.id
+        }
+        return promoted
     }
 
     /**
      * Backlog prefetch (v4.37), pure: which episodes may
      * queue by themselves when the opt-in setting is on.
-     * Per followed show at most ONE — its oldest unplayed,
-     * not-yet-downloaded episode (oldest by added time,
-     * list order breaking ties) — and only while that
-     * show has no auto episode already queued / waiting /
-     * downloading, so a show never runs ahead of itself.
+     * Per followed show at most ONE per trigger — its
+     * oldest unplayed, not-yet-downloaded episode
+     * (oldest by added time, list order breaking ties)
+     * — and only while that show's active auto count
+     * is below its autoMaxQueue choice (v4.58 slice C;
+     * shipped default 3), so a show never runs past
+     * the queue depth its user chose.
      * Played, downloaded, queued, failed and cap-held
      * episodes are all skipped (cap-held already has its
      * own promotion promise), as is any episode with no
@@ -655,18 +743,32 @@ object PodcastSubscriptionPlanner {
             PodcastDownloadStatus.WAITING_SCHEDULE,
             PodcastDownloadStatus.DOWNLOADING,
         )
-        val showsBusy = episodes
+        // v4.58 slice C: a show may prefetch while
+        // its active auto count is below its own
+        // autoMaxQueue choice (default 3). One
+        // candidate per show per trigger and the
+        // gentle per-trigger batch stay as shipped;
+        // lowering the choice never cancels queued
+        // work, it only stops new prefetch queueing.
+        val maxByShow = subscriptions.associate {
+            it.url to normalizedAutoMaxQueue(it.autoMaxQueue)
+        }
+        val activeByShow = episodes
             .filter {
                 it.autoQueued &&
                     it.status in activeStatuses &&
                     it.sourceSubscriptionUrl in followed
             }
-            .map { it.sourceSubscriptionUrl }
-            .toSet()
+            .groupingBy { it.sourceSubscriptionUrl }
+            .eachCount()
         return episodes.withIndex()
             .filter { (_, episode) ->
                 episode.sourceSubscriptionUrl in followed &&
-                    episode.sourceSubscriptionUrl !in showsBusy &&
+                    (activeByShow[
+                        episode.sourceSubscriptionUrl
+                    ] ?: 0) < (maxByShow[
+                        episode.sourceSubscriptionUrl
+                    ] ?: AUTO_MAX_QUEUE_DEFAULT) &&
                     !episode.played &&
                     // v4.50 Core 5: the oldest unplayed
                     // episode the user deleted is
@@ -740,6 +842,37 @@ object PodcastSubscriptionPlanner {
         }
 
     /**
+     * Active auto episodes per show (v4.58 slice C):
+     * the per-show count the autoMaxQueue choice
+     * bounds. Charging-held and gate-waiting auto
+     * episodes count — they occupy the queue.
+     */
+    fun autoActiveCountByShow(
+        episodes: List<PodcastEpisode>,
+    ): Map<String, Int> = episodes
+        .filter {
+            it.autoQueued &&
+                it.sourceSubscriptionUrl.isNotBlank() &&
+                it.status in setOf(
+                    PodcastDownloadStatus.QUEUED,
+                    PodcastDownloadStatus.WAITING_WIFI,
+                    PodcastDownloadStatus.WAITING_BUDGET,
+                    PodcastDownloadStatus.WAITING_SCHEDULE,
+                    PodcastDownloadStatus.DOWNLOADING,
+                )
+        }
+        .groupingBy { it.sourceSubscriptionUrl }
+        .eachCount()
+
+    /** Active auto episodes of one show (v4.58). */
+    fun autoActiveCountForShow(
+        episodes: List<PodcastEpisode>,
+        sourceSubscriptionUrl: String,
+    ): Int = autoActiveCountByShow(episodes)[
+        sourceSubscriptionUrl
+    ] ?: 0
+
+    /**
      * Played-cleanup candidates: downloaded episodes already
      * played, with a safe podcast-folder file name. Nothing else
      * is ever a candidate — unplayed, queued, streaming-only and
@@ -757,6 +890,57 @@ object PodcastSubscriptionPlanner {
     fun playedCleanupBytes(episodes: List<PodcastEpisode>): Long =
         playedCleanupCandidates(episodes)
             .sumOf { it.sizeBytes.coerceAtLeast(0L) }
+
+    /**
+     * One row of the played-cleanup review list
+     * (v4.58 slice C): exactly what the dialog
+     * shows — title, show and size — for a played
+     * downloaded episode file. Nothing else can
+     * become a row.
+     */
+    data class PlayedCleanupReviewItem(
+        val id: String,
+        val title: String,
+        val show: String,
+        val sizeBytes: Long,
+    )
+
+    /** Review rows for the current candidates. */
+    fun playedCleanupReview(
+        episodes: List<PodcastEpisode>,
+    ): List<PlayedCleanupReviewItem> =
+        playedCleanupCandidates(episodes).map { episode ->
+            PlayedCleanupReviewItem(
+                id = episode.id,
+                title = episode.title,
+                show = episode.show,
+                sizeBytes = episode.sizeBytes
+                    .coerceAtLeast(0L),
+            )
+        }
+
+    /**
+     * Revalidate a confirmed selection at confirm
+     * time (v4.58 slice C): only ids the user
+     * ticked AND that are still played downloaded
+     * candidates right now may be deleted. An
+     * episode unplayed, deleted or re-queued while
+     * the dialog was open drops out; an unticked
+     * candidate is never included.
+     */
+    fun playedCleanupSelection(
+        episodes: List<PodcastEpisode>,
+        selectedIds: Set<String>,
+    ): List<PodcastEpisode> =
+        playedCleanupCandidates(episodes)
+            .filter { it.id in selectedIds }
+
+    /** Bytes the ticked, still-valid selection frees. */
+    fun playedCleanupSelectedBytes(
+        episodes: List<PodcastEpisode>,
+        selectedIds: Set<String>,
+    ): Long = playedCleanupSelection(episodes, selectedIds)
+        .sumOf { it.sizeBytes.coerceAtLeast(0L) }
 
     /**
      * Background due-ness (v3.74): the worker may check a
@@ -821,6 +1005,11 @@ object PodcastSubscriptionPlanner {
  */
 object PodcastSubscriptionStoreCodec {
 
+    private fun normalizedAutoMaxQueueForCodec(
+        sub: PodcastSubscription,
+    ): Int = PodcastSubscriptionPlanner
+        .normalizedAutoMaxQueue(sub.autoMaxQueue)
+
     fun encode(subscriptions: List<PodcastSubscription>): String =
         subscriptions.joinToString("\n") { sub ->
             listOf(
@@ -836,6 +1025,11 @@ object PodcastSubscriptionStoreCodec {
                 sub.lastAttemptMs.toString(),
                 sub.lastFailureMs.toString(),
                 sub.consecutiveFailures.toString(),
+                // Fields 13/14 (v4.58 slice C): charging-
+                // only + per-show queue choice, appended
+                // at the codec end only.
+                sub.autoChargingOnly.toString(),
+                normalizedAutoMaxQueueForCodec(sub).toString(),
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -872,6 +1066,18 @@ object PodcastSubscriptionStoreCodec {
                     // streak, which backoff treats as one.
                     consecutiveFailures = fields.getOrNull(11)
                         ?.toIntOrNull() ?: 0,
+                    // Appended in v4.58 slice C; old
+                    // saves read charging-only off and
+                    // the shipped queue choice of 3.
+                    autoChargingOnly = fields.getOrNull(12)
+                        ?.toBoolean() ?: false,
+                    autoMaxQueue = PodcastSubscriptionPlanner
+                        .normalizedAutoMaxQueue(
+                            fields.getOrNull(13)
+                                ?.toIntOrNull()
+                                ?: PodcastSubscriptionPlanner
+                                    .AUTO_MAX_QUEUE_DEFAULT,
+                        ),
                 )
             }.getOrNull()
         }
@@ -896,6 +1102,10 @@ object PodcastSubscriptionStoreCodec {
                             PodcastSubscriptionPlanner
                                 .FAILURE_STREAK_CAP,
                         ),
+                    autoMaxQueue = PodcastSubscriptionPlanner
+                        .normalizedAutoMaxQueue(
+                            sub.autoMaxQueue,
+                        ),
                 )
             }
             .toList()
@@ -916,6 +1126,8 @@ object PodcastRestorePolicy {
     data class Changes(
         val autoTurnedOff: List<String>,
         val wifiTurnedOn: List<String>,
+        /** Charging-only turned on (v4.58 slice C). */
+        val chargingTurnedOn: List<String> = emptyList(),
     )
 
     fun changes(
@@ -925,6 +1137,7 @@ object PodcastRestorePolicy {
         val afterByUrl = after.associateBy { it.url }
         val autoOff = mutableListOf<String>()
         val wifiOn = mutableListOf<String>()
+        val chargingOn = mutableListOf<String>()
         for (old in before) {
             val new = afterByUrl[old.url] ?: continue
             if (old.autoDownload && !new.autoDownload) {
@@ -933,7 +1146,15 @@ object PodcastRestorePolicy {
             if (!old.autoWifiOnly && new.autoWifiOnly) {
                 wifiOn += old.url
             }
+            if (!old.autoChargingOnly &&
+                new.autoChargingOnly
+            ) {
+                chargingOn += old.url
+            }
+            // A lowered autoMaxQueue needs no live
+            // action: it never cancels queued work,
+            // the planner simply queues no more.
         }
-        return Changes(autoOff, wifiOn)
+        return Changes(autoOff, wifiOn, chargingOn)
     }
 }

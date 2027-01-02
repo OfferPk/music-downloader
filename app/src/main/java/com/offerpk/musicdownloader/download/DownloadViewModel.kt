@@ -142,5 +142,43 @@ class DownloadViewModel(
         settings.downloadQuality = quality
         _quality.value = quality
         _audioFormat.value = settings.audioFormat
+        refreshSectionQualities()
+    }
+
+    /**
+     * Per-section quality (v4.58 slice B): Songs /
+     * Naat / Qawwali each read their own key, seeded
+     * from the global quality until set apart. Setting
+     * one section writes only that section's key.
+     */
+    private val _sectionQualities = MutableStateFlow(
+        ContentCategory.entries.associateWith {
+            settings.qualityForCategory(it)
+        },
+    )
+    val sectionQualities:
+        StateFlow<Map<ContentCategory, String>> =
+        _sectionQualities.asStateFlow()
+
+    fun setSectionQuality(
+        category: ContentCategory,
+        quality: String,
+    ) {
+        settings.setQualityForCategory(category, quality)
+        refreshSectionQualities()
+    }
+
+    /** Re-read global + section qualities (reset/undo). */
+    fun refreshQualities() {
+        _quality.value = settings.downloadQuality
+        _audioFormat.value = settings.audioFormat
+        refreshSectionQualities()
+    }
+
+    private fun refreshSectionQualities() {
+        _sectionQualities.value =
+            ContentCategory.entries.associateWith {
+                settings.qualityForCategory(it)
+            }
     }
 }

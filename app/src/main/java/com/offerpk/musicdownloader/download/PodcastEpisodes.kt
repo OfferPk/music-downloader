@@ -110,6 +110,18 @@ data class PodcastEpisode(
      * decode false and keep their old behaviour.
      */
     val userDeleted: Boolean = false,
+    /**
+     * Per-show charging-only auto rule (v4.58 slice
+     * C): this auto-queued episode may only START
+     * while the phone is charging. Set when an auto
+     * queue/promotion/prefetch carries the show's
+     * rule, or retroactively by the toggle on
+     * already-queued auto work. A manual Download
+     * tap clears it (manual is exempt); a running
+     * episode is never stopped by it. Legacy rows
+     * decode false, old behaviour exactly.
+     */
+    val autoChargingOnly: Boolean = false,
 )
 
 /**
@@ -255,6 +267,7 @@ object PodcastEpisodePlanner {
         keepAutoWifiOnly: Boolean = false,
         scheduleOverride: Boolean = false,
         autoQueued: Boolean = false,
+        forceChargingOnly: Boolean = false,
     ): List<PodcastEpisode> = episodes.map { episode ->
         if (episode.id != id) {
             episode
@@ -297,6 +310,17 @@ object PodcastEpisodePlanner {
                         !autoQueued && !keepAutoWifiOnly ->
                             false
                         else -> episode.forcedWifiOnly
+                    },
+                    // v4.58 slice C: an auto re-queue
+                    // carrying the show's charging rule
+                    // sets it; the user's own manual
+                    // tap clears it (manual exempt);
+                    // a schedule override preserves it.
+                    autoChargingOnly = when {
+                        forceChargingOnly -> true
+                        !autoQueued && !keepAutoWifiOnly ->
+                            false
+                        else -> episode.autoChargingOnly
                     },
                     scheduleOverride = episode.scheduleOverride ||
                         scheduleOverride,
@@ -353,6 +377,14 @@ object PodcastEpisodePlanner {
                     forcedWifiOnly = forceWifiOnly ||
                         ((keepAutoWifiOnly || autoQueued) &&
                             episode.forcedWifiOnly),
+                    // v4.58 slice C: same shape as the
+                    // Wi-Fi flags — forced by an auto
+                    // queue, preserved by override/auto
+                    // re-queue, cleared only by the
+                    // user's explicit manual tap.
+                    autoChargingOnly = forceChargingOnly ||
+                        ((keepAutoWifiOnly || autoQueued) &&
+                            episode.autoChargingOnly),
                     scheduleOverride = scheduleOverride,
                     autoQueued = autoQueued,
                     capHeld = false,
@@ -381,6 +413,7 @@ object PodcastEpisodePlanner {
         scheduleBlocked: Boolean = false,
         onlyId: String? = null,
         storageHaltAuto: Boolean = false,
+        charging: Boolean = true,
     ): PodcastEpisode? {
         if (episodes.any {
                 it.status == PodcastDownloadStatus.DOWNLOADING
@@ -409,6 +442,15 @@ object PodcastEpisodePlanner {
                 // episodes stop; a manual episode behind
                 // them still starts.
                 !(storageHaltAuto && it.autoQueued) &&
+                // v4.58 slice C charging start gate:
+                // a charging-only auto episode does
+                // not start unplugged; later episodes
+                // still may. Manual work (not
+                // autoQueued) and the user's own
+                // Download Now Anyway pick (onlyId)
+                // are exempt.
+                !(it.autoChargingOnly && it.autoQueued &&
+                    !charging && it.id != onlyId) &&
                 (it.status == PodcastDownloadStatus.QUEUED ||
                 it.status == PodcastDownloadStatus.WAITING_WIFI ||
                 it.status == PodcastDownloadStatus.WAITING_BUDGET ||
@@ -567,6 +609,69 @@ object PodcastEpisodePlanner {
             }
         }
     }
+
+    /**
+     * Charging-only toggle on (v4.58 slice C):
+     * already-queued AUTO episodes of this show
+     * take the rule at once. Manual queued work is
+     * exempt and a running episode is never
+     * stopped — the gate is on starting, only.
+     */
+    fun applyAutoChargingOnly(
+        episodes: List<PodcastEpisode>,
+        sourceSubscriptionUrl: String,
+    ): List<PodcastEpisode> {
+        if (sourceSubscriptionUrl.isBlank()) return episodes
+        return episodes.map { episode ->
+            if (episode.sourceSubscriptionUrl !=
+                sourceSubscriptionUrl ||
+                !episode.autoQueued ||
+                episode.status !in setOf(
+                    PodcastDownloadStatus.QUEUED,
+                    PodcastDownloadStatus.WAITING_WIFI,
+                    PodcastDownloadStatus.WAITING_BUDGET,
+                    PodcastDownloadStatus.WAITING_SCHEDULE,
+                )
+            ) {
+                episode
+            } else {
+                episode.copy(autoChargingOnly = true)
+            }
+        }
+    }
+
+    /** Charging rule off: clear the flag for the show. */
+    fun clearAutoChargingOnly(
+        episodes: List<PodcastEpisode>,
+        sourceSubscriptionUrl: String,
+    ): List<PodcastEpisode> {
+        if (sourceSubscriptionUrl.isBlank()) return episodes
+        return episodes.map { episode ->
+            if (episode.sourceSubscriptionUrl !=
+                sourceSubscriptionUrl ||
+                !episode.autoChargingOnly
+            ) {
+                episode
+            } else {
+                episode.copy(autoChargingOnly = false)
+            }
+        }
+    }
+
+    /**
+     * Charging-only cue (v4.58 slice C): shown only
+     * while auto work carrying the rule is queued /
+     * waiting — never on a manual, running,
+     * downloaded or failed row.
+     */
+    fun showChargingOnlyCue(episode: PodcastEpisode): Boolean =
+        episode.autoChargingOnly && episode.autoQueued &&
+            episode.status in setOf(
+                PodcastDownloadStatus.QUEUED,
+                PodcastDownloadStatus.WAITING_WIFI,
+                PodcastDownloadStatus.WAITING_BUDGET,
+                PodcastDownloadStatus.WAITING_SCHEDULE,
+            )
 
     /** Toggle-on retroactive Wi-Fi rule for one subscription. */
     fun applyAutoWifiOnly(
@@ -1140,6 +1245,7 @@ object PodcastForegroundPolicy {
         scheduleBlocked: Boolean = false,
         metered: Boolean = false,
         storageHaltAuto: Boolean = false,
+        charging: Boolean = true,
     ): PodcastForegroundStatus? {
         val active = episodes.firstOrNull {
             it.status == PodcastDownloadStatus.DOWNLOADING
@@ -1174,7 +1280,13 @@ object PodcastForegroundPolicy {
                     // alive; manual work still does. A
                     // running episode always keeps it
                     // (active check below).
-                    !(storageHaltAuto && it.autoQueued)
+                    !(storageHaltAuto && it.autoQueued) &&
+                    // v4.58 slice C: charging-held
+                    // auto work alone keeps no
+                    // foreground service; manual work
+                    // and a running episode still do.
+                    !(it.autoChargingOnly &&
+                        it.autoQueued && !charging)
             }
         }
         if (active == null && startableCandidates.isEmpty()) {
@@ -1307,6 +1419,10 @@ object PodcastEpisodeStoreCodec {
                 // only. Legacy rows have no field:
                 // false, old behaviour exactly.
                 episode.userDeleted.toString(),
+                // Field 21 (v4.58 slice C): charging-
+                // only auto flag, appended at the
+                // codec end only.
+                episode.autoChargingOnly.toString(),
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -1383,6 +1499,12 @@ object PodcastEpisodeStoreCodec {
                     // no field: false.
                     userDeleted =
                         fields.getOrNull(19)?.toBoolean()
+                            ?: false,
+                    // Field 21 arrived in v4.58 slice
+                    // C (charging-only). Legacy rows
+                    // have no field: false.
+                    autoChargingOnly =
+                        fields.getOrNull(20)?.toBoolean()
                             ?: false,
                 )
             }.getOrNull()

@@ -1253,6 +1253,15 @@ class PodcastViewModel(
     fun setSubscriptionAutoWifiOnly(url: String, enabled: Boolean) =
         PodcastSubscriptionManager.setAutoWifiOnly(url, enabled)
 
+    fun setSubscriptionAutoChargingOnly(
+        url: String,
+        enabled: Boolean,
+    ) = PodcastSubscriptionManager
+        .setAutoChargingOnly(url, enabled)
+
+    fun setSubscriptionAutoMaxQueue(url: String, choice: Int) =
+        PodcastSubscriptionManager.setAutoMaxQueue(url, choice)
+
     /**
      * Backlog prefetch trigger (v4.37): the toggle
      * turning on asks at once; the manager re-reads
@@ -1275,9 +1284,16 @@ class PodcastViewModel(
         }
     }
 
-    /** Played cleanup: only ever after explicit confirmation. */
-    fun cleanupPlayedEpisodes(confirmed: Boolean): Int =
-        PodcastSubscriptionManager.cleanupPlayed(confirmed)
+    /**
+     * Played cleanup: only ever after explicit
+     * confirmation of the review selection
+     * (v4.58 slice C), revalidated at confirm.
+     */
+    fun cleanupPlayedEpisodes(
+        confirmed: Boolean,
+        selectedIds: Set<String>? = null,
+    ): Int = PodcastSubscriptionManager
+        .cleanupPlayed(confirmed, selectedIds)
 
     fun updateEpisodePosition(
         id: String,
@@ -1309,8 +1325,26 @@ class PodcastViewModel(
      * Either way it is a single podcast item — never a library
      * queue, so Songs/Naat/Qawwali stay untouched.
      */
-    fun playEpisode(episode: PodcastEpisode) {
-        val resumeMs = PodcastEpisodePlanner.resumePositionMs(episode)
+    fun playEpisode(episode: PodcastEpisode) =
+        playEpisodeAt(
+            episode,
+            PodcastEpisodePlanner.resumePositionMs(episode),
+        )
+
+    /**
+     * Play an episode from an exact point (v4.58 note
+     * timeline tap): same single-podcast path as
+     * [playEpisode] — downloaded file offline, otherwise
+     * stream — only the start point is the caller's (a
+     * note's timestamp), clamped by the player request
+     * path exactly like a resume point. Never a library
+     * queue; sections stay untouched.
+     */
+    fun playEpisodeAt(
+        episode: PodcastEpisode,
+        startPositionMs: Long,
+    ) {
+        val resumeMs = startPositionMs.coerceAtLeast(0L)
         val file = episode.fileName
             ?.takeIf { isDownloadedEpisodePlayable(episode) }
             ?.let { File(downloadEngine.podcastDir, it) }

@@ -536,6 +536,20 @@ data class BackupPodcastSubscription(
     val autoDownload: Boolean = false,
     val autoWifiOnly: Boolean = true,
     val addedAtMs: Long = 0L,
+    /**
+     * Charging-only auto rule (v4.58 slice C).
+     * An older backup carries no key and reads
+     * false; the restrictive merge ORs it, so a
+     * backup can turn it on, never off.
+     */
+    val autoChargingOnly: Boolean = false,
+    /**
+     * Per-show auto queue choice 1/3/5 (v4.58
+     * slice C). An older backup reads the shipped
+     * default 3; the restrictive merge takes the
+     * minimum, so a backup can only lower it.
+     */
+    val autoMaxQueue: Int = 3,
 )
 
 /**
@@ -649,13 +663,35 @@ fun restrictiveBackupByUrl(
             .normalizeSubscriptionUrl(sub.url) ?: continue
         val prev = byUrl[url]
         byUrl[url] = if (prev == null) {
-            sub.copy(url = url)
+            sub.copy(
+                url = url,
+                autoMaxQueue = com.offerpk.musicdownloader
+                    .download.PodcastSubscriptionPlanner
+                    .normalizedAutoMaxQueue(sub.autoMaxQueue),
+            )
         } else {
             prev.copy(
                 autoDownload = prev.autoDownload &&
                     sub.autoDownload,
                 autoWifiOnly = prev.autoWifiOnly ||
                     sub.autoWifiOnly,
+                // v4.58 slice C: duplicates merge
+                // most-restrictive — charging OR,
+                // queue choice minimum.
+                autoChargingOnly = prev.autoChargingOnly ||
+                    sub.autoChargingOnly,
+                autoMaxQueue = minOf(
+                    com.offerpk.musicdownloader.download
+                        .PodcastSubscriptionPlanner
+                        .normalizedAutoMaxQueue(
+                            prev.autoMaxQueue,
+                        ),
+                    com.offerpk.musicdownloader.download
+                        .PodcastSubscriptionPlanner
+                        .normalizedAutoMaxQueue(
+                            sub.autoMaxQueue,
+                        ),
+                ),
                 // Earliest real add time wins (v4.44):
                 // a duplicate row with 0 must not erase
                 // the show's actual added-at.
@@ -687,6 +723,48 @@ fun restrictiveMergedToggles(
             (existingAutoDownload && incoming.autoDownload))
 
 /**
+ * The full auto rules an existing subscription
+ * ends with after the restrictive merge (v4.58
+ * slice C): auto AND, Wi-Fi OR, charging OR,
+ * queue choice minimum. A backup can never
+ * loosen any of them; lowering the queue choice
+ * never cancels already-queued work.
+ */
+data class RestrictiveMergedAutoRules(
+    val autoDownload: Boolean,
+    val autoWifiOnly: Boolean,
+    val autoChargingOnly: Boolean,
+    val autoMaxQueue: Int,
+)
+
+fun restrictiveMergedAutoRules(
+    existing: BackupPodcastSubscription,
+    incoming: BackupPodcastSubscription,
+): RestrictiveMergedAutoRules {
+    val (auto, wifi) = restrictiveMergedToggles(
+        existing.autoDownload,
+        existing.autoWifiOnly,
+        incoming,
+    )
+    val planner = com.offerpk.musicdownloader.download
+        .PodcastSubscriptionPlanner
+    return RestrictiveMergedAutoRules(
+        autoDownload = auto,
+        autoWifiOnly = wifi,
+        autoChargingOnly = existing.autoChargingOnly ||
+            incoming.autoChargingOnly,
+        autoMaxQueue = minOf(
+            planner.normalizedAutoMaxQueue(
+                existing.autoMaxQueue,
+            ),
+            planner.normalizedAutoMaxQueue(
+                incoming.autoMaxQueue,
+            ),
+        ),
+    )
+}
+
+/**
  * How many subscriptions already on this phone the
  * restrictive merge would tighten (v4.42): the preview
  * used to count only new subscriptions, so a restore
@@ -705,11 +783,17 @@ fun podcastSubscriptionsToRestrict(
     return existing.count { current ->
         val incoming = backupByUrl[current.url]
             ?: return@count false
-        restrictiveMergedToggles(
-            current.autoDownload,
-            current.autoWifiOnly,
-            incoming,
-        ) != (current.autoDownload to current.autoWifiOnly)
+        val merged = restrictiveMergedAutoRules(
+            current, incoming,
+        )
+        merged.autoDownload != current.autoDownload ||
+            merged.autoWifiOnly != current.autoWifiOnly ||
+            merged.autoChargingOnly !=
+            current.autoChargingOnly ||
+            merged.autoMaxQueue !=
+            com.offerpk.musicdownloader.download
+                .PodcastSubscriptionPlanner
+                .normalizedAutoMaxQueue(current.autoMaxQueue)
     }
 }
 
@@ -733,13 +817,17 @@ fun podcastToggleUndoEntries(
         if (!seen.add(current.url)) return@mapNotNull null
         val incoming = backupByUrl[current.url]
             ?: return@mapNotNull null
-        val (auto, wifi) = restrictiveMergedToggles(
-            current.autoDownload,
-            current.autoWifiOnly,
-            incoming,
+        val merged = restrictiveMergedAutoRules(
+            current, incoming,
         )
-        if (auto == current.autoDownload &&
-            wifi == current.autoWifiOnly
+        val beforeMax = com.offerpk.musicdownloader
+            .download.PodcastSubscriptionPlanner
+            .normalizedAutoMaxQueue(current.autoMaxQueue)
+        if (merged.autoDownload == current.autoDownload &&
+            merged.autoWifiOnly == current.autoWifiOnly &&
+            merged.autoChargingOnly ==
+            current.autoChargingOnly &&
+            merged.autoMaxQueue == beforeMax
         ) {
             null
         } else {
@@ -747,8 +835,14 @@ fun podcastToggleUndoEntries(
                 url = current.url,
                 beforeAutoDownload = current.autoDownload,
                 beforeAutoWifiOnly = current.autoWifiOnly,
-                afterAutoDownload = auto,
-                afterAutoWifiOnly = wifi,
+                afterAutoDownload = merged.autoDownload,
+                afterAutoWifiOnly = merged.autoWifiOnly,
+                beforeAutoChargingOnly =
+                    current.autoChargingOnly,
+                afterAutoChargingOnly =
+                    merged.autoChargingOnly,
+                beforeAutoMaxQueue = beforeMax,
+                afterAutoMaxQueue = merged.autoMaxQueue,
             )
         }
     }
@@ -766,6 +860,14 @@ data class BackupSettings(
     val hindiUrduOnly: Boolean? = null,
     val autoStartShareDownloads: Boolean? = null,
     val downloadQuality: String? = null,
+    // Per-section quality (v4.58 slice B), additive:
+    // absent in older backups = leave the phone's
+    // section choices alone; present = that section's
+    // own stored choice (never the global seed spread
+    // into a section the user never set apart).
+    val songsDownloadQuality: String? = null,
+    val naatDownloadQuality: String? = null,
+    val qawwaliDownloadQuality: String? = null,
     val wifiOnlyDownloads: Boolean? = null,
     val maxConcurrentDownloads: Int? = null,
     val autoRetryDownloads: Boolean? = null,
@@ -2366,6 +2468,24 @@ internal fun canonicalBackupSettings(
                     it == SettingsStore.QUALITY_MP3_320 ||
                     it == SettingsStore.QUALITY_M4A_BEST
             },
+        songsDownloadQuality =
+            string(settings.songsDownloadQuality)?.takeIf {
+                it == SettingsStore.QUALITY_MP3_128 ||
+                    it == SettingsStore.QUALITY_MP3_320 ||
+                    it == SettingsStore.QUALITY_M4A_BEST
+            },
+        naatDownloadQuality =
+            string(settings.naatDownloadQuality)?.takeIf {
+                it == SettingsStore.QUALITY_MP3_128 ||
+                    it == SettingsStore.QUALITY_MP3_320 ||
+                    it == SettingsStore.QUALITY_M4A_BEST
+            },
+        qawwaliDownloadQuality =
+            string(settings.qawwaliDownloadQuality)?.takeIf {
+                it == SettingsStore.QUALITY_MP3_128 ||
+                    it == SettingsStore.QUALITY_MP3_320 ||
+                    it == SettingsStore.QUALITY_M4A_BEST
+            },
         maxConcurrentDownloads =
             settings.maxConcurrentDownloads?.coerceIn(1, 3),
         downloadGlobalSpeedLimitKbPerSec =
@@ -2874,6 +2994,9 @@ object BackupFormat {
         "podcastSubscriptions"
     private const val KEY_AUTO_DOWNLOAD = "autoDownload"
     private const val KEY_AUTO_WIFI_ONLY = "autoWifiOnly"
+    private const val KEY_AUTO_CHARGING_ONLY =
+        "autoChargingOnly"
+    private const val KEY_AUTO_MAX_QUEUE = "autoMaxQueue"
     private const val KEY_ADDED_AT_MS = "addedAtMs"
     private const val KEY_URL = "url"
     private const val KEY_VIDEO_ID = "videoId"
@@ -3077,6 +3200,19 @@ object BackupFormat {
                         .put(KEY_URL, sub.url)
                         .put(KEY_AUTO_DOWNLOAD, sub.autoDownload)
                         .put(KEY_AUTO_WIFI_ONLY, sub.autoWifiOnly)
+                        .put(
+                            KEY_AUTO_CHARGING_ONLY,
+                            sub.autoChargingOnly,
+                        )
+                        .put(
+                            KEY_AUTO_MAX_QUEUE,
+                            com.offerpk.musicdownloader
+                                .download
+                                .PodcastSubscriptionPlanner
+                                .normalizedAutoMaxQueue(
+                                    sub.autoMaxQueue,
+                                ),
+                        )
                     if (sub.addedAtMs > 0L) {
                         obj.put(KEY_ADDED_AT_MS, sub.addedAtMs)
                     }
@@ -3136,6 +3272,15 @@ object BackupFormat {
         settings.hindiUrduOnly?.let { obj.put("hindiUrduOnly", it) }
         settings.autoStartShareDownloads?.let { obj.put("autoStartShareDownloads", it) }
         settings.downloadQuality?.let { obj.put("downloadQuality", it) }
+        settings.songsDownloadQuality?.let {
+            obj.put("songsDownloadQuality", it)
+        }
+        settings.naatDownloadQuality?.let {
+            obj.put("naatDownloadQuality", it)
+        }
+        settings.qawwaliDownloadQuality?.let {
+            obj.put("qawwaliDownloadQuality", it)
+        }
         settings.wifiOnlyDownloads?.let { obj.put("wifiOnlyDownloads", it) }
         settings.maxConcurrentDownloads?.let { obj.put("maxConcurrentDownloads", it) }
         settings.autoRetryDownloads?.let { obj.put("autoRetryDownloads", it) }
@@ -3636,6 +3781,23 @@ object BackupFormat {
                 autoWifiOnly = BackupImportPolicy.strictBoolean(
                     obj.opt(KEY_AUTO_WIFI_ONLY), true,
                 ),
+                // v4.58 slice C: older backups carry
+                // neither key — charging reads off,
+                // queue choice the shipped default;
+                // a hand-edited choice outside 1/3/5
+                // normalises to the default.
+                autoChargingOnly =
+                    BackupImportPolicy.strictBoolean(
+                        obj.opt(KEY_AUTO_CHARGING_ONLY),
+                        false,
+                    ),
+                autoMaxQueue = com.offerpk.musicdownloader
+                    .download.PodcastSubscriptionPlanner
+                    .normalizedAutoMaxQueue(
+                        BackupImportPolicy.strictLong(
+                            obj.opt(KEY_AUTO_MAX_QUEUE), 3L,
+                        ).toInt(),
+                    ),
                 addedAtMs = BackupImportPolicy.boundedTimestamp(
                     obj.opt(KEY_ADDED_AT_MS),
                 ),
@@ -3791,6 +3953,24 @@ object BackupFormat {
                     it == SettingsStore.QUALITY_MP3_320 ||
                     it == SettingsStore.QUALITY_M4A_BEST
             },
+            songsDownloadQuality =
+                string("songsDownloadQuality")?.takeIf {
+                    it == SettingsStore.QUALITY_MP3_128 ||
+                        it == SettingsStore.QUALITY_MP3_320 ||
+                        it == SettingsStore.QUALITY_M4A_BEST
+                },
+            naatDownloadQuality =
+                string("naatDownloadQuality")?.takeIf {
+                    it == SettingsStore.QUALITY_MP3_128 ||
+                        it == SettingsStore.QUALITY_MP3_320 ||
+                        it == SettingsStore.QUALITY_M4A_BEST
+                },
+            qawwaliDownloadQuality =
+                string("qawwaliDownloadQuality")?.takeIf {
+                    it == SettingsStore.QUALITY_MP3_128 ||
+                        it == SettingsStore.QUALITY_MP3_320 ||
+                        it == SettingsStore.QUALITY_M4A_BEST
+                },
             wifiOnlyDownloads = bool("wifiOnlyDownloads"),
             maxConcurrentDownloads = int("maxConcurrentDownloads")
                 ?.coerceIn(1, 3),
@@ -4131,7 +4311,9 @@ class BackupManager(
      */
     private val podcastToggleRestorer:
         ((url: String, autoDownload: Boolean,
-            autoWifiOnly: Boolean) -> Boolean)? = null,
+            autoWifiOnly: Boolean,
+            autoChargingOnly: Boolean,
+            autoMaxQueue: Int) -> Boolean)? = null,
     /**
      * Category move owner (v3.85), wired by MainActivity to
      * the same move the Library uses (audio file into the
@@ -4441,6 +4623,14 @@ class BackupManager(
             hindiUrduOnly = store.hindiUrduOnly,
             autoStartShareDownloads = store.autoStartShareDownloads,
             downloadQuality = store.downloadQuality,
+            songsDownloadQuality =
+                store.rawQualityForCategory(ContentCategory.SONGS),
+            naatDownloadQuality =
+                store.rawQualityForCategory(ContentCategory.NAAT),
+            qawwaliDownloadQuality =
+                store.rawQualityForCategory(
+                    ContentCategory.QAWWALI,
+                ),
             wifiOnlyDownloads = store.wifiOnlyDownloads,
             maxConcurrentDownloads = store.maxConcurrentDownloads,
             autoRetryDownloads = store.autoRetryDownloads,
@@ -6250,6 +6440,12 @@ class BackupManager(
                     entry,
                     current.autoDownload,
                     current.autoWifiOnly,
+                    current.autoChargingOnly,
+                    com.offerpk.musicdownloader.download
+                        .PodcastSubscriptionPlanner
+                        .normalizedAutoMaxQueue(
+                            current.autoMaxQueue,
+                        ),
                 )
                 kept += putBack.kept
                 if (!putBack.applies) return@forEach
@@ -6260,6 +6456,10 @@ class BackupManager(
                             ?: current.autoDownload,
                         putBack.autoWifiOnly
                             ?: current.autoWifiOnly,
+                        putBack.autoChargingOnly
+                            ?: current.autoChargingOnly,
+                        putBack.autoMaxQueue
+                            ?: current.autoMaxQueue,
                     )
                 }.getOrDefault(false)
                 if (applied) {
@@ -6399,6 +6599,22 @@ class BackupManager(
                 store.autoStartShareDownloads = bool()
             // downloadQuality's setter also keeps audioFormat in step.
             "downloadQuality" -> store.downloadQuality = string()
+            // Per-section quality (v4.58): each writes
+            // only its own key; null (undo of a section
+            // that was never set) removes the key, back
+            // to the global seed. Sections never mix.
+            "songsDownloadQuality" ->
+                store.setQualityForCategory(
+                    ContentCategory.SONGS, value as String?,
+                )
+            "naatDownloadQuality" ->
+                store.setQualityForCategory(
+                    ContentCategory.NAAT, value as String?,
+                )
+            "qawwaliDownloadQuality" ->
+                store.setQualityForCategory(
+                    ContentCategory.QAWWALI, value as String?,
+                )
             "wifiOnlyDownloads" -> store.wifiOnlyDownloads = bool()
             "maxConcurrentDownloads" ->
                 store.maxConcurrentDownloads = int()

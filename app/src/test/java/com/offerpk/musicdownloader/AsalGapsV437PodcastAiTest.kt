@@ -120,6 +120,11 @@ class AsalGapsV437PodcastAiTest {
     }
 
     @Test fun prefetchSkipsShowWithAutoAlreadyActive() {
+        // v4.58 slice C: the per-show autoMaxQueue
+        // choice bounds prefetch — a show at its
+        // choice (here 1, one already active) is
+        // skipped; the shipped default of 3 would
+        // still have room for one more.
         val episodes = listOf(
             ep(
                 "a-active", addedAtMs = 1, autoQueued = true,
@@ -128,8 +133,19 @@ class AsalGapsV437PodcastAiTest {
             ep("a-next", addedAtMs = 2),
             ep("b-next", source = showB, addedAtMs = 3),
         )
+        val capped = listOf(
+            PodcastSubscription(url = showA, autoMaxQueue = 1),
+            PodcastSubscription(url = showB),
+        )
         assertEquals(
             listOf("b-next"),
+            PodcastSubscriptionPlanner.backlogPrefetchIds(
+                episodes, capped,
+                enabled = true, existingAutoActive = 1,
+            ),
+        )
+        assertEquals(
+            listOf("a-next", "b-next"),
             PodcastSubscriptionPlanner.backlogPrefetchIds(
                 episodes, subs(showA, showB),
                 enabled = true, existingAutoActive = 1,
