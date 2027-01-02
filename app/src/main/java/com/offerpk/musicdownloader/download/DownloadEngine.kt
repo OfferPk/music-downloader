@@ -4928,6 +4928,263 @@ context.getString(R.string.err_link_unreadable),
     }
 
     /**
+     * Link Doctor inspection (v4.60 slice B): the
+     * metadata read for one link plus the exact
+     * sections already holding / queueing it.
+     * [metadata] null with [error] null means the
+     * read was honestly skipped (playlist link, or a
+     * non-YouTube link its own engine judges);
+     * [error] set means the read was tried and
+     * failed — the owned/queued marks still stand.
+     */
+    data class LinkDoctorInspection(
+        val metadata: LinkDoctorPolicy.Metadata?,
+        val ownedSections: Set<ContentCategory>,
+        val queuedSections: Set<ContentCategory>,
+        val error: String? = null,
+    )
+
+    /**
+     * Read-only Link Doctor preflight (v4.60 slice
+     * B): one bounded metadata read
+     * (`--dump-json --no-playlist`, the playlist
+     * preview's own route) plus exact-section
+     * owned/queued marking. It queues nothing,
+     * downloads nothing, never triggers the yt-dlp
+     * updater, never touches the download state and
+     * never writes a library row — the card warns,
+     * the existing download path still decides.
+     * Format stream URLs in the dump are read past,
+     * never stored or logged.
+     */
+    suspend fun inspectLink(
+        url: String,
+    ): LinkDoctorInspection {
+        val kind = LinkDoctorPolicy.urlKind(url)
+        val videoId = youtubeVideoIdFromUrl(url)
+        // Exact-section owned marking, same truth as
+        // the playlist preview: live row + real file.
+        // A DB hiccup marks nothing rather than
+        // failing the whole card.
+        val owned = if (videoId == null ||
+            kind == LinkDoctorPolicy.Kind.PLAYLIST
+        ) {
+            emptySet()
+        } else {
+            try {
+                repository.getSongsByVideoIds(
+                    listOf(videoId),
+                ).filter { repository.audioFileExists(it) }
+                    .mapNotNull {
+                        ContentCategory.parseStrict(it.category)
+                    }.toSet()
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                emptySet()
+            }
+        }
+        val queued = if (videoId == null ||
+            kind == LinkDoctorPolicy.Kind.PLAYLIST
+        ) {
+            emptySet()
+        } else {
+            queuedIdsByCategory(setOf(videoId)).keys
+        }
+        fun result(
+            metadata: LinkDoctorPolicy.Metadata?,
+            error: String? = null,
+        ) = LinkDoctorInspection(
+            metadata, owned, queued, error,
+        )
+        // Playlist entries are judged in the playlist
+        // preview; other platforms by their own
+        // engines. The card says so plainly.
+        if (kind == LinkDoctorPolicy.Kind.PLAYLIST ||
+            videoId == null
+        ) {
+            return result(null)
+        }
+        if (SensitiveLinkPolicy
+                .hasCredentialsOrSensitiveParams(url)
+        ) {
+            return result(
+                null,
+                context.getString(R.string.err_sensitive_link),
+            )
+        }
+        if (!_engineReady.value) {
+            return result(null, engineNotReadyMessage())
+        }
+        val watchUrl =
+            "https://www.youtube.com/watch?v=$videoId"
+        var lastFailure: DownloadFailure? = null
+        for (client in YoutubeClients.ORDERED) {
+            try {
+                val metadata = withTimeoutOrNull(
+                    NetworkTimeouts.INFO_CAP_MS,
+                ) {
+                    fetchLinkMetadata(watchUrl, client)
+                } ?: throw DownloadFailure(
+                    context.getString(
+                        R.string.err_timed_out_try_again,
+                    ),
+                    NetworkTimeouts.TIMEOUT_MARKER,
+                )
+                return result(metadata)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DownloadFailure) {
+                lastFailure = e
+                if (!YoutubeClients.isClientRelatedError(
+                        e.details ?: e.message ?: "",
+                    )
+                ) {
+                    break
+                }
+            }
+        }
+        return result(
+            null,
+            lastFailure?.message
+                ?: context.getString(
+                    R.string.err_video_unreadable,
+                ),
+        )
+    }
+
+    /** One bounded metadata dump for [inspectLink]. */
+    private suspend fun fetchLinkMetadata(
+        watchUrl: String,
+        client: String?,
+    ): LinkDoctorPolicy.Metadata =
+        suspendCancellableCoroutine { cont ->
+            val request = applyCookies(
+                YoutubeDLRequest(watchUrl), watchUrl,
+            )
+                .addOption("--dump-json")
+                .addOption("--no-playlist")
+                .apply {
+                    withNetworkTimeouts(
+                        NetworkTimeouts.Kind.METADATA,
+                    )
+                    YoutubeClients.extractorArgs(client)
+                        ?.let { args ->
+                            addOption(
+                                "--extractor-args", args,
+                            )
+                        }
+                }
+            val orphan = ExtractorUsers.beginProcess()
+            val job = startExtractorProcess(orphan, request) {
+                YoutubeDL.download(
+                    request = request,
+                    onEndProcess = { response ->
+                        orphan.finish()
+                        releaseCookies(request)
+                        if (cont.isActive) {
+                            val metadata =
+                                parseLinkMetadata(response.out)
+                            if (metadata == null) {
+                                val raw = response.err ?: ""
+                                cont.resumeWithException(
+                                    DownloadFailure(
+                                        friendlyErrorMessage(
+                                            raw, watchUrl,
+                                        ),
+                                        raw,
+                                    ),
+                                )
+                            } else {
+                                cont.resume(metadata)
+                            }
+                        }
+                    },
+                    onError = { error ->
+                        orphan.finish()
+                        releaseCookies(request)
+                        if (cont.isActive) {
+                            cont.resumeWithException(
+                                DownloadFailure(
+                                    friendlyError(
+                                        error, watchUrl,
+                                    ),
+                                    error.message,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+            cont.invokeOnCancellation {
+                job.cancel()
+                orphan.abandon()
+            }
+        }
+
+    /**
+     * Parse one `--dump-json` object into doctor
+     * metadata. Only title / uploader / duration /
+     * live state / format shape are kept — stream
+     * URLs are never read into the result.
+     */
+    private fun parseLinkMetadata(
+        out: String,
+    ): LinkDoctorPolicy.Metadata? {
+        val line = out.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("{") }
+            ?: return null
+        val json = try {
+            JSONObject(line)
+        } catch (_: JSONException) {
+            return null
+        }
+        val formats =
+            mutableListOf<LinkDoctorPolicy.FormatInfo>()
+        val array = json.optJSONArray("formats")
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                val format = array.optJSONObject(i)
+                    ?: continue
+                formats += LinkDoctorPolicy.FormatInfo(
+                    ext = format.optString("ext")
+                        .takeIf { it.isNotBlank() },
+                    acodec = format.optString("acodec")
+                        .takeIf { it.isNotBlank() },
+                    vcodec = format.optString("vcodec")
+                        .takeIf { it.isNotBlank() },
+                    abrKbps = format.optDouble("abr", 0.0)
+                        .takeIf { it.isFinite() && it > 0.0 }
+                        ?: format.optDouble("tbr", 0.0)
+                            .takeIf {
+                                it.isFinite() && it > 0.0
+                            } ?: 0.0,
+                )
+            }
+        }
+        val liveStatus = json.optString("live_status")
+            .takeIf { it.isNotBlank() }
+            ?: if (json.optBoolean("is_live", false)) {
+                "is_live"
+            } else {
+                null
+            }
+        return LinkDoctorPolicy.Metadata(
+            title = json.optString("fulltitle")
+                .takeIf { it.isNotBlank() }
+                ?: json.optString("title"),
+            uploader = json.optString("uploader")
+                .takeIf { it.isNotBlank() }
+                ?: json.optString("channel"),
+            durationSec = json.optDouble("duration", 0.0)
+                .takeIf { it.isFinite() && it > 0.0 }
+                ?.toLong() ?: 0L,
+            liveStatus = liveStatus,
+            formats = formats,
+        )
+    }
+
+    /**
      * Exact-section queued marking for a preview
      * (v4.59): active/queued queue cards, saved held
      * links and the gate-waiting slot, this engine
