@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -31,6 +34,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -38,6 +43,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,6 +69,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -118,6 +125,7 @@ import com.offerpk.musicdownloader.download.PodcastRepairReason
 import com.offerpk.musicdownloader.download.PodcastState
 import com.offerpk.musicdownloader.download.PodcastSubscription
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
+import com.offerpk.musicdownloader.download.PodcastUpNextPlanner
 import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.SavedPodcast
 import com.offerpk.musicdownloader.download.SavedPodcastStore
@@ -225,6 +233,15 @@ fun PodcastScreen(
         .collectAsState()
     val positionMs by playerViewModel.positionMs.collectAsState()
     val durationMs by playerViewModel.durationMs.collectAsState()
+    // Podcast sleep (v4.62 slice C): the same timer
+    // Now Playing arms, read here so the podcast card
+    // shows the true armed state and remaining time.
+    val sleepTimerMinutes by playerViewModel
+        .sleepTimerMinutes.collectAsState()
+    val sleepRemainingMs by playerViewModel
+        .sleepRemainingMs.collectAsState()
+    val sleepEndOfTrack by playerViewModel
+        .sleepEndOfTrack.collectAsState()
 
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -1573,6 +1590,40 @@ fun PodcastScreen(
                     // guessed field and never Songs.
                     val playingEpisode = episodes
                         .firstOrNull { it.id == track.videoId }
+                    // Local position mehfooz (v4.62): one
+                    // writer for seek, driving jump and
+                    // Agli, so the landing point is saved
+                    // on the phone at once, never only on
+                    // the next periodic save. Dekho-owned
+                    // and outro-finished points stay as
+                    // they were; nothing leaves the phone.
+                    fun persistPosition(targetMs: Long) {
+                        val clamped = StreamRecoveryPolicy
+                            .clampSeek(targetMs, durationMs)
+                        if (videoId != track.videoId &&
+                            clamped >= SAVE_MIN_POSITION_MS &&
+                            !(durationMs > 0 &&
+                                clamped >= durationMs -
+                                SavedPodcast.RESUME_END_MARGIN_MS)
+                        ) {
+                            val toSave = SavedPodcast(
+                                url = track.watchUrl,
+                                title = track.title,
+                                positionMs = clamped,
+                                durationMs = durationMs,
+                                speed = speed,
+                            )
+                            writeSavedPodcast(prefs, toSave)
+                            savedPodcast = toSave
+                            lastSavedPositionMs = clamped
+                            viewModel.updateEpisodePosition(
+                                track.videoId, clamped,
+                                durationMs, force = true,
+                            )
+                        }
+                    }
+                    val nextEpisode = PodcastSleepDrivingPolicy
+                        .nextEpisode(episodes, track.videoId)
                     PodcastNowPlayingCard(
                         track = track,
                         podcastCategory = playingEpisode?.let {
@@ -1588,31 +1639,7 @@ fun PodcastScreen(
                         onTogglePlayPause = { playerViewModel.togglePlayPause() },
                         onSeek = { target ->
                             playerViewModel.seekTo(target)
-                            // Persist the seek at once: leaving the tab
-                            // or the app dying right after a jump must
-                            // resume from the jumped-to point, not the
-                            // last periodic save.
-                            val clamped = StreamRecoveryPolicy.clampSeek(
-                                target, durationMs,
-                            )
-                            if (videoId != track.videoId &&
-                                clamped >= SAVE_MIN_POSITION_MS &&
-                                !(durationMs > 0 &&
-                                    clamped >=
-                                    durationMs -
-                                    SavedPodcast.RESUME_END_MARGIN_MS)
-                            ) {
-                                val toSave = SavedPodcast(
-                                    url = track.watchUrl,
-                                    title = track.title,
-                                    positionMs = clamped,
-                                    durationMs = durationMs,
-                                    speed = speed,
-                                )
-                                writeSavedPodcast(prefs, toSave)
-                                savedPodcast = toSave
-                                lastSavedPositionMs = clamped
-                            }
+                            persistPosition(target)
                         },
                         onJump = { deltaMs ->
                             if (transport != null) {
@@ -1624,6 +1651,38 @@ fun PodcastScreen(
                                         durationMs.coerceAtLeast(0L),
                                     ),
                                 )
+                            }
+                            // Jump landing point saved at
+                            // once (v4.62), same writer as
+                            // seek: a driving -15/+30 tap
+                            // survives the app dying.
+                            persistPosition(
+                                PodcastSleepDrivingPolicy
+                                    .jumpTargetMs(
+                                        positionMs, deltaMs,
+                                        durationMs,
+                                    ),
+                            )
+                        },
+                        sleepTimerMinutes = sleepTimerMinutes,
+                        sleepRemainingMs = sleepRemainingMs,
+                        sleepEndOfEpisode = sleepEndOfTrack,
+                        onSetSleepTimer = { minutes ->
+                            playerViewModel.setSleepTimer(minutes)
+                        },
+                        onSleepEndOfEpisode = {
+                            playerViewModel.setSleepEndOfTrack()
+                        },
+                        hasNextEpisode = nextEpisode != null,
+                        onNextEpisode = {
+                            // Agli (v4.62): save where
+                            // this episode was left, then
+                            // play the next episode from
+                            // its own resume point. Podcast
+                            // only; sections never mix.
+                            persistPosition(positionMs)
+                            nextEpisode?.let {
+                                viewModel.playEpisode(it)
                             }
                         },
                         onSpeedSelected = { selected ->
@@ -1899,6 +1958,47 @@ fun PodcastScreen(
                             )
                         }
                         viewModel.playEpisode(episode)
+                    },
+                )
+            }
+        }
+        if (episodes.isNotEmpty()) {
+            // Podcast Up Next (v4.62 slice A): the
+            // user's own listening order, drag + pin,
+            // bacha kul waqt, saved on this phone.
+            // Played episodes never re-enter alone.
+            item(key = "episodeUpNext") {
+                PodcastUpNextCard(
+                    episodes = episodes,
+                    onPlay = { episode ->
+                        transport?.setPlaybackSpeed(
+                            PodcastShowPrefPolicy.effectiveSpeed(
+                                showPrefsStore.read(
+                                    episode.sourceSubscriptionUrl,
+                                    episode.show,
+                                ),
+                                prefs.getFloat(
+                                    SavedPodcastStore.KEY_SPEED,
+                                    1f,
+                                ),
+                            ),
+                        )
+                        viewModel.playEpisode(episode)
+                    },
+                    onRemove = { episode ->
+                        viewModel.removeEpisodeFromUpNext(
+                            episode.id,
+                        )
+                    },
+                    onSetPinned = { episode, pinned ->
+                        viewModel.setEpisodeUpNextPinned(
+                            episode.id, pinned,
+                        )
+                    },
+                    onMoveBy = { episode, delta ->
+                        viewModel.moveEpisodeInUpNextBy(
+                            episode.id, delta,
+                        )
                     },
                 )
             }
@@ -2421,6 +2521,20 @@ fun PodcastScreen(
                             .clearEpisodeCategoryToAuto(
                                 episode.id,
                             )
+                    },
+                    onToggleUpNext = {
+                        if (PodcastUpNextPlanner
+                                .isQueued(episode)
+                        ) {
+                            viewModel
+                                .removeEpisodeFromUpNext(
+                                    episode.id,
+                                )
+                        } else {
+                            viewModel.addEpisodeToUpNext(
+                                episode.id,
+                            )
+                        }
                     },
                 )
             }
@@ -3452,6 +3566,18 @@ private fun PodcastNowPlayingCard(
     onJump: (Long) -> Unit,
     onSpeedSelected: (Float) -> Unit,
     onStop: () -> Unit,
+    // Podcast sleep (v4.62 slice C): same armed
+    // timer Now Playing shows; fade + pause stay in
+    // PlayerViewModel, this card only arms/cancels.
+    sleepTimerMinutes: Int? = null,
+    sleepRemainingMs: Long? = null,
+    sleepEndOfEpisode: Boolean = false,
+    onSetSleepTimer: (Int?) -> Unit = {},
+    onSleepEndOfEpisode: () -> Unit = {},
+    // Driving Agli (v4.62): next episode exists or
+    // the bare button disables with its reason.
+    hasNextEpisode: Boolean = false,
+    onNextEpisode: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Card(modifier = modifier.fillMaxWidth()) {
@@ -3729,6 +3855,267 @@ private fun PodcastNowPlayingCard(
                 }
             }
 
+            // Podcast sleep (v4.62 slice C): 15/30/45/60
+            // or qist khatam (end of this episode), with
+            // the existing fade before pause. Chips wrap
+            // at 360dp / large font; the armed choice and
+            // remaining time read from the same timer
+            // Now Playing shows, so the two never differ.
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(
+                    8.dp,
+                    Alignment.CenterHorizontally,
+                ),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.v462c_podcast_sleep,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+                PodcastSleepDrivingPolicy.SLEEP_MINUTES
+                    .forEach { minutes ->
+                        FilterChip(
+                            selected = sleepTimerMinutes ==
+                                minutes && !sleepEndOfEpisode,
+                            onClick = {
+                                onSetSleepTimer(minutes)
+                            },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string.sleep_minutes,
+                                        minutes,
+                                    ),
+                                )
+                            },
+                            modifier = Modifier.heightIn(
+                                min = 48.dp,
+                            ),
+                        )
+                    }
+                FilterChip(
+                    selected = sleepEndOfEpisode,
+                    onClick = onSleepEndOfEpisode,
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .v462c_sleep_end_episode,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+                FilterChip(
+                    selected = sleepTimerMinutes == null &&
+                        !sleepEndOfEpisode,
+                    onClick = { onSetSleepTimer(null) },
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string.v462c_sleep_off,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
+            if (sleepRemainingMs != null &&
+                (sleepTimerMinutes != null ||
+                    sleepEndOfEpisode)
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.sleep_in,
+                        formatDurationMillis(
+                            sleepRemainingMs,
+                        ),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+
+            // Driving mode (v4.62 slice C): bare thumb
+            // buttons only — -15, Play/Pause, +30, Agli.
+            // Normal controls above stay untouched; this
+            // row is added, nothing is removed.
+            var drivingMode by rememberSaveable {
+                mutableStateOf(false)
+            }
+            FilterChip(
+                selected = drivingMode,
+                onClick = { drivingMode = !drivingMode },
+                label = {
+                    Text(
+                        stringResource(
+                            R.string.v462c_driving_mode,
+                        ),
+                    )
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
+            if (drivingMode) {
+                val drivingHeight = PodcastSleepDrivingPolicy
+                    .DRIVING_BUTTON_HEIGHT_DP.dp
+                val backLabel = stringResource(
+                    R.string.podcast_jump_back, 15,
+                )
+                val forwardLabel = stringResource(
+                    R.string.podcast_jump_forward, 30,
+                )
+                val nextLabel = stringResource(
+                    if (hasNextEpisode) {
+                        R.string.v462c_next_episode
+                    } else {
+                        R.string.v462c_no_next_episode
+                    },
+                )
+                val drivingPlayPauseLabel = stringResource(
+                    if (isPlaying) {
+                        R.string.content_pause
+                    } else {
+                        R.string.content_play
+                    },
+                )
+                MediaLtr {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement
+                        .spacedBy(
+                            PodcastSleepDrivingPolicy
+                                .DRIVING_GAP_DP.dp,
+                        ),
+                    verticalAlignment = Alignment
+                        .CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            onJump(
+                                PodcastSleepDrivingPolicy
+                                    .DRIVING_BACK_MS,
+                            )
+                        },
+                        enabled = durationMs > 0,
+                        contentPadding = PaddingValues(
+                            horizontal = 2.dp,
+                        ),
+                        modifier = Modifier.weight(1f)
+                            .height(drivingHeight)
+                            .semantics {
+                                contentDescription = backLabel
+                            },
+                    ) {
+                        Text(
+                            "-15s",
+                            style = MaterialTheme.typography
+                                .titleMedium,
+                        )
+                    }
+                    FilledIconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.weight(1.4f)
+                            .height(drivingHeight)
+                            .semantics {
+                                contentDescription =
+                                    drivingPlayPauseLabel
+                            },
+                        colors = IconButtonDefaults
+                            .filledIconButtonColors(
+                                containerColor = MaterialTheme
+                                    .colorScheme.primary,
+                                contentColor = MaterialTheme
+                                    .colorScheme.onPrimary,
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) {
+                                Icons.Filled.Pause
+                            } else {
+                                Icons.Filled.PlayArrow
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(56.dp),
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onJump(
+                                PodcastSleepDrivingPolicy
+                                    .DRIVING_FORWARD_MS,
+                            )
+                        },
+                        enabled = durationMs > 0,
+                        contentPadding = PaddingValues(
+                            horizontal = 2.dp,
+                        ),
+                        modifier = Modifier.weight(1f)
+                            .height(drivingHeight)
+                            .semantics {
+                                contentDescription =
+                                    forwardLabel
+                            },
+                    ) {
+                        Text(
+                            "+30s",
+                            style = MaterialTheme.typography
+                                .titleMedium,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onNextEpisode,
+                        enabled = hasNextEpisode,
+                        contentPadding = PaddingValues(
+                            horizontal = 2.dp,
+                        ),
+                        modifier = Modifier.weight(1.2f)
+                            .height(drivingHeight)
+                            .semantics {
+                                contentDescription = nextLabel
+                            },
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment
+                                .CenterHorizontally,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled
+                                    .SkipNext,
+                                contentDescription = null,
+                                modifier = Modifier.size(32.dp),
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string
+                                        .v462c_next_episode,
+                                ),
+                                style = MaterialTheme
+                                    .typography.titleMedium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                }
+                if (!hasNextEpisode) {
+                    Text(
+                        text = stringResource(
+                            R.string.v462c_no_next_episode,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+            }
+
             // Pause/Play + Stop. Stop is the only way to end the
             // stream (besides the notification's Stop button) — it is
             // a full button, not a small icon, so it is easy to hit.
@@ -3847,6 +4234,8 @@ private fun PodcastEpisodeCard(
      * Wired to the ViewModel back-to-Auto method.
      */
     onResetCategoryToAuto: () -> Unit = {},
+    /** Add / remove this episode in Up Next (v4.62 A). */
+    onToggleUpNext: () -> Unit = {},
 ) {
     var showCategoryDialog by remember { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -4332,11 +4721,401 @@ private fun PodcastEpisodeCard(
                         ),
                     )
                 }
+                // Up Next toggle (v4.62 slice A): a
+                // played episode gets no Add button —
+                // suni hui khud nahi aati, and only
+                // the user's tap on an unplayed row
+                // ever adds one. Remove here is not
+                // a delete.
+                if (!episode.played) {
+                    OutlinedButton(onClick = onToggleUpNext) {
+                        Text(
+                            stringResource(
+                                if (PodcastUpNextPlanner
+                                        .isQueued(episode)
+                                ) {
+                                    R.string
+                                        .v462a_upnext_remove
+                                } else {
+                                    R.string.v462a_upnext_add
+                                },
+                            ),
+                        )
+                    }
+                }
             }
         }
     }
 }
 
+
+
+/**
+ * Podcast Up Next card (v4.62 slice A): drag the
+ * handle (or use the up/down arrows, same path)
+ * to reorder, pin important episodes on top, and
+ * see the bacha kul waqt before starting. Order
+ * and pin are already persisted on each episode
+ * row by the manager, so this card is display +
+ * callbacks only — a restart restores it exactly.
+ * Pinned rows stay in the top segment; a drag
+ * stops at the pin line instead of crossing it.
+ * Played episodes are never listed here and never
+ * re-enter alone. Remove is not a delete: the
+ * episode, its download and its place in the list
+ * below stay untouched. Stacked rows and wrapping
+ * control rows keep 360dp / RTL / large font
+ * clear; every control is a 48dp target.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PodcastUpNextCard(
+    episodes: List<PodcastEpisode>,
+    onPlay: (PodcastEpisode) -> Unit,
+    onRemove: (PodcastEpisode) -> Unit,
+    onSetPinned: (PodcastEpisode, Boolean) -> Unit,
+    onMoveBy: (PodcastEpisode, Int) -> Unit,
+) {
+    val summary = remember(episodes) {
+        PodcastUpNextPlanner.summary(episodes)
+    }
+    val density = LocalDensity.current
+    val dragStepPx = with(density) { 56.dp.toPx() }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.v462a_upnext_title,
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(
+                    R.string.v462a_upnext_note,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            if (summary.items.isEmpty()) {
+                Text(
+                    text = stringResource(
+                        R.string.v462a_upnext_empty,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = stringResource(
+                        R.string.v462a_upnext_summary,
+                        summary.items.size,
+                        formatDurationMillis(
+                            summary.totalRemainingMs,
+                        ),
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+                if (summary.pinnedCount > 0) {
+                    Text(
+                        text = stringResource(
+                            R.string
+                                .v462a_upnext_pinned_count,
+                            summary.pinnedCount,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                if (summary.unknownDurationCount > 0) {
+                    Text(
+                        text = stringResource(
+                            R.string.v462a_upnext_unknown,
+                            summary.unknownDurationCount,
+                        ),
+                        style = MaterialTheme.typography
+                            .bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                summary.items.forEachIndexed { index, item ->
+                    val episode = item.episode
+                    val title = episode.title
+                        .ifBlank { episode.id }
+                    val show = episode.show.ifBlank {
+                        stringResource(
+                            R.string
+                                .pc_episode_unknown_show,
+                        )
+                    }
+                    val rowA11y = if (item.remainingMs != null) {
+                        stringResource(
+                            R.string.v462a_upnext_row_a11y,
+                            title, show, index + 1,
+                            summary.items.size,
+                            formatDurationMillis(
+                                item.remainingMs,
+                            ),
+                        )
+                    } else {
+                        stringResource(
+                            R.string
+                                .v462a_upnext_row_a11y_unknown,
+                            title, show, index + 1,
+                            summary.items.size,
+                        )
+                    }
+                    val canUp = PodcastUpNextPlanner
+                        .canMoveBy(episodes, episode.id, -1)
+                    val canDown = PodcastUpNextPlanner
+                        .canMoveBy(episodes, episode.id, 1)
+                    Column(
+                        verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                            .semantics {
+                                contentDescription = rowA11y
+                            }
+                            .padding(vertical = 4.dp),
+                    ) {
+                        Row(
+                            verticalAlignment =
+                                Alignment.CenterVertically,
+                            horizontalArrangement =
+                                Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string
+                                        .v462a_upnext_position,
+                                    index + 1,
+                                    summary.items.size,
+                                ),
+                                style = MaterialTheme
+                                    .typography.labelMedium,
+                                color = MaterialTheme
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme
+                                        .typography.bodyLarge,
+                                    maxLines = 2,
+                                    overflow =
+                                        TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = show + if (
+                                        episode.upNextPinned
+                                    ) {
+                                        " • " + stringResource(
+                                            R.string
+                                                .v462a_upnext_pinned_badge,
+                                        )
+                                    } else {
+                                        ""
+                                    } + if (
+                                        item.remainingMs != null
+                                    ) {
+                                        " • " +
+                                            formatDurationMillis(
+                                                item.remainingMs,
+                                            )
+                                    } else {
+                                        ""
+                                    },
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow =
+                                        TextOverflow.Ellipsis,
+                                )
+                            }
+                            // Drag handle: each 56dp of
+                            // travel swaps one place
+                            // through the same moveBy
+                            // path as the arrows, so
+                            // the pin segment and the
+                            // saved order stay one
+                            // truth. Keyed by episode
+                            // id so a reorder under
+                            // the finger never cancels
+                            // the gesture.
+                            val dragAccum = remember(
+                                episode.id,
+                            ) { mutableFloatStateOf(0f) }
+                            Icon(
+                                imageVector =
+                                    Icons.Filled.DragHandle,
+                                contentDescription =
+                                    stringResource(
+                                        R.string
+                                            .v462a_upnext_drag,
+                                    ),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .padding(12.dp)
+                                    .pointerInput(episode.id) {
+                                        detectVerticalDragGestures(
+                                            onDragEnd = {
+                                                dragAccum.floatValue = 0f
+                                            },
+                                            onDragCancel = {
+                                                dragAccum.floatValue = 0f
+                                            },
+                                        ) { change, dragAmount ->
+                                            change.consume()
+                                            dragAccum.floatValue += dragAmount
+                                            while (
+                                                dragAccum.floatValue >=
+                                                dragStepPx
+                                            ) {
+                                                onMoveBy(
+                                                    episode, 1,
+                                                )
+                                                dragAccum.floatValue -=
+                                                    dragStepPx
+                                            }
+                                            while (
+                                                dragAccum.floatValue <=
+                                                -dragStepPx
+                                            ) {
+                                                onMoveBy(
+                                                    episode, -1,
+                                                )
+                                                dragAccum.floatValue +=
+                                                    dragStepPx
+                                            }
+                                        }
+                                    },
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(4.dp),
+                            verticalArrangement =
+                                Arrangement.spacedBy(4.dp),
+                        ) {
+                            TextButton(
+                                onClick = { onPlay(episode) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .v462a_upnext_play,
+                                    ),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onMoveBy(episode, -1)
+                                },
+                                enabled = canUp,
+                                modifier = Modifier
+                                    .size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled
+                                        .KeyboardArrowUp,
+                                    contentDescription =
+                                        stringResource(
+                                            R.string
+                                                .v462a_upnext_move_up,
+                                        ),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onMoveBy(episode, 1)
+                                },
+                                enabled = canDown,
+                                modifier = Modifier
+                                    .size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled
+                                        .KeyboardArrowDown,
+                                    contentDescription =
+                                        stringResource(
+                                            R.string
+                                                .v462a_upnext_move_down,
+                                        ),
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    onSetPinned(
+                                        episode,
+                                        !episode.upNextPinned,
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector =
+                                        Icons.Filled.PushPin,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(18.dp),
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (episode
+                                                .upNextPinned
+                                        ) {
+                                            R.string
+                                                .v462a_upnext_unpin
+                                        } else {
+                                            R.string
+                                                .v462a_upnext_pin
+                                        },
+                                    ),
+                                    modifier = Modifier
+                                        .padding(start = 4.dp),
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    onRemove(episode)
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .v462a_upnext_remove,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 
 /**

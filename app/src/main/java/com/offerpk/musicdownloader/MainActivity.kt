@@ -2832,6 +2832,69 @@ private fun MainScreen(
                     },
                 ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 DownloadsQueueScreen(
+                    // v4.62 slice B: confirmed delete of one
+                    // failed Songs job's incomplete file.
+                    // Only identity-proven .part files in the
+                    // music folder go; a busy copy, an
+                    // unprovable link or a finished song
+                    // deletes nothing.
+                    onDeleteSongsPartial = { job ->
+                        val recovery = com.offerpk
+                            .musicdownloader.download
+                            .SongsFailedRecovery
+                        val identity = recovery
+                            .partialIdentityOf(job.owner, job.url)
+                        val busy = com.offerpk.musicdownloader
+                            .download.DownloadQueue
+                            .snapshots.value.any {
+                                it !== job &&
+                                    (it.status == com.offerpk
+                                        .musicdownloader.download
+                                        .DownloadQueue.JobStatus
+                                        .ACTIVE ||
+                                        it.status == com.offerpk
+                                            .musicdownloader
+                                            .download.DownloadQueue
+                                            .JobStatus.QUEUED) &&
+                                    recovery.sameSong(
+                                        job.url, it.url,
+                                    )
+                            }
+                        if (identity == null || busy ||
+                            job.category != com.offerpk
+                                .musicdownloader.data
+                                .ContentCategory.SONGS
+                        ) {
+                            0
+                        } else {
+                            // A YouTube song partial sits in
+                            // the music folder root as
+                            // <videoId>.<ext>.part; finished
+                            // songs move into Songs/.
+                            val dir =
+                                app.downloadEngine.musicDir
+                            var removed = 0
+                            dir.listFiles()?.forEach { file ->
+                                if (file.isFile &&
+                                    recovery.canDeletePartial(
+                                        confirmed = true,
+                                        fileName = file.name,
+                                        identity = identity,
+                                        duplicate = com.offerpk
+                                            .musicdownloader
+                                            .download
+                                            .SongsFailedRecovery
+                                            .Duplicate.NONE,
+                                    ) &&
+                                    runCatching { file.delete() }
+                                        .getOrDefault(false)
+                                ) {
+                                    removed++
+                                }
+                            }
+                            removed
+                        }
+                    },
                     onRetry = { job ->
                         // Retry keeps the job's category chip
                         // choice. v4.32: a still-live explicit

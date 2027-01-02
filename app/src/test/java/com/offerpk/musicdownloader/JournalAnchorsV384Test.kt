@@ -234,6 +234,8 @@ class JournalAnchorsV384Test {
             .substringBeforeLast("\t")
             .substringBeforeLast("\t")
             .substringBeforeLast("\t")
+            .substringBeforeLast("\t")
+            .substringBeforeLast("\t")
         val legacyDecoded = PodcastEpisodeStoreCodec.decode(legacy)
         assertEquals(1, legacyDecoded.size)
         assertFalse(legacyDecoded[0].capHeld)

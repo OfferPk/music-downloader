@@ -149,7 +149,7 @@ class PodcastCategoryV446SliceATest {
         // v4.50 Core 5: field 20 is userDeleted;
         // v4.61 slice C appended field 22 (cleaned
         // description) at the codec end only.
-        assertEquals(22, fields.size)
+        assertEquals(24, fields.size)
         fields[17] = "SONGS"
         val decoded = PodcastEpisodeStoreCodec
             .decode(fields.joinToString("\t")).single()

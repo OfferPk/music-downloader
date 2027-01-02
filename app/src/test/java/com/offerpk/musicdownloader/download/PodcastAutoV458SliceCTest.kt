@@ -132,6 +132,8 @@ class PodcastAutoV458SliceCTest {
         val legacy = PodcastEpisodeStoreCodec
             .encode(listOf(ep)).substringBeforeLast("\t")
             .substringBeforeLast("\t")
+            .substringBeforeLast("\t")
+            .substringBeforeLast("\t")
         assertFalse(
             PodcastEpisodeStoreCodec.decode(legacy)[0]
                 .autoChargingOnly,

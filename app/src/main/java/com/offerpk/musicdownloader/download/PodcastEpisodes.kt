@@ -133,6 +133,22 @@ data class PodcastEpisode(
      * title/show exactly as before.
      */
     val description: String = "",
+    /**
+     * Podcast Up Next slot (v4.62 slice A): -1 =
+     * not in Up Next, else the 0-based listening
+     * order. Local only, on this row, so a restart
+     * restores the exact queue from the existing
+     * episode store. Legacy rows decode -1: an old
+     * save never invents a queue.
+     */
+    val upNextOrder: Int = -1,
+    /**
+     * Pinned in Up Next (v4.62 slice A): pinned
+     * rows form the top segment. Only meaningful
+     * while [upNextOrder] >= 0 and unplayed;
+     * finishing clears both, the row stays.
+     */
+    val upNextPinned: Boolean = false,
 )
 
 /**
@@ -1000,6 +1016,17 @@ object PodcastEpisodePlanner {
             durationMs = duration,
             positionMs = if (finished) 0L else position,
             played = finished,
+            // v4.62 slice A: a finished (suni hui)
+            // episode leaves Up Next by itself and
+            // never re-enters on its own. Only the
+            // slot clears — row/download stay.
+            upNextOrder = if (finished) {
+                -1
+            } else {
+                episode.upNextOrder
+            },
+            upNextPinned = !finished &&
+                episode.upNextPinned,
         )
     }
 
@@ -1056,6 +1083,12 @@ object PodcastEpisodePlanner {
             // Marking unplayed starts again from the beginning;
             // marking played drops the resume point too.
             positionMs = 0L,
+            // v4.62 slice A: marking played clears
+            // the Up Next slot; marking unplayed
+            // never puts it back by itself — only
+            // the user's own Add tap does.
+            upNextOrder = if (played) -1 else it.upNextOrder,
+            upNextPinned = !played && it.upNextPinned,
         )
     }
 
@@ -1460,6 +1493,19 @@ object PodcastEpisodeStoreCodec {
                 // links/e-mails or an uncapped text.
                 PodcastTopicGuestFilter
                     .cleanDescription(episode.description),
+                // Fields 23/24 (v4.62 slice A): Up
+                // Next order + pin, appended at the
+                // codec end only. A played row never
+                // persists a slot, whatever a stale
+                // in-memory copy still holds.
+                if (episode.played) {
+                    "-1"
+                } else {
+                    episode.upNextOrder.toString()
+                },
+                (!episode.played &&
+                    episode.upNextOrder >= 0 &&
+                    episode.upNextPinned).toString(),
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -1552,6 +1598,25 @@ object PodcastEpisodeStoreCodec {
                         .cleanDescription(
                             fields.getOrNull(21),
                         ),
+                    // Fields 23/24 arrived in v4.62
+                    // slice A (Up Next order + pin).
+                    // Legacy rows have neither: -1 /
+                    // false, no invented queue. A
+                    // played row decodes slotless.
+                    upNextOrder = if (
+                        fields[6].toBoolean()
+                    ) {
+                        -1
+                    } else {
+                        fields.getOrNull(22)
+                            ?.toIntOrNull()
+                            ?.coerceAtLeast(-1) ?: -1
+                    },
+                    upNextPinned = !fields[6].toBoolean() &&
+                        (fields.getOrNull(22)
+                            ?.toIntOrNull() ?: -1) >= 0 &&
+                        fields.getOrNull(23)
+                            ?.toBoolean() == true,
                 )
             }.getOrNull()
         }
@@ -1622,6 +1687,18 @@ internal fun sanitizeDecodedEpisode(
         } else {
             episode.categorySource
         },
+        // v4.62 slice A: a played or slotless row
+        // holds no pin, whatever a hand-edited
+        // save claims; order itself is normalised
+        // by PodcastUpNextPlanner on first use.
+        upNextOrder = if (episode.played) {
+            -1
+        } else {
+            episode.upNextOrder.coerceAtLeast(-1)
+        },
+        upNextPinned = !episode.played &&
+            episode.upNextOrder >= 0 &&
+            episode.upNextPinned,
     )
 }
 
